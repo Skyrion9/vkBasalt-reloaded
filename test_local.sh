@@ -28,5 +28,6 @@ EOF
 # Clear previous logs
 rm -f /tmp/validation_errors.log
 
-# Run the harness (it will detect $DISPLAY and skip Xvfb, and force X11 if on Wayland)
+# Run the harness. It runs vkcube headless (no focus stealing) once on X11 (Xvfb) and once on Wayland (KWin, real HDR);
+# VKBASALT_TEST_WSI=x11/wayland picks one, VKBASALT_TEST_VISIBLE=1 runs on the desktop.
 ./test_runtime_transitions.sh

@@ -1,6 +1,34 @@
 #!/bin/bash
 set -euo pipefail
 
+# vkcube runs on a private headless display (tools/headless_display.sh). VKBASALT_TEST_WSI selects x11, wayland,
+# both, or auto (default: both when kwin_wayland is installed, else x11). X11 and Wayland exercise different
+# surface and input paths, and only Wayland offers HDR swapchains. Each WSI gets a full, independent pass;
+# a single WSI (always the case in CI, which has no KWin) runs in this process exactly as before.
+# shellcheck source=tools/headless_display.sh
+source "$(dirname "${BASH_SOURCE[0]}")/tools/headless_display.sh"
+if [ -z "${VKBASALT_TEST_WSI_RUN:-}" ]; then
+    WSI_LIST="$(headless_wsi_list)"
+    if [ "$WSI_LIST" = x11 ] || [ "$WSI_LIST" = wayland ]; then
+        export VKBASALT_TEST_WSI_RUN="$WSI_LIST"
+    else
+        overall=0
+        for wsi in $WSI_LIST; do
+            echo ""
+            echo "################ WSI: $wsi ################"
+            VKBASALT_TEST_WSI_RUN="$wsi" "$0" "$@" || overall=1
+            # Keep each pass's logs; the next pass reuses the /tmp paths.
+            for f in /tmp/validation_stages.log /tmp/validation_errors.log /tmp/vkcube_stderr.log /tmp/vkcube_stdout.log; do
+                [ -f "$f" ] && cp "$f" "${f%.log}_$wsi.log"
+            done
+        done
+        echo ""
+        [ "$overall" = 0 ] && echo "✅ All WSIs passed: $WSI_LIST" || echo "❌ At least one WSI failed: $WSI_LIST (logs: /tmp/*_<wsi>.log)"
+        exit "$overall"
+    fi
+fi
+WSI="$VKBASALT_TEST_WSI_RUN"
+
 # --- Setup ---
 CONFIG_DIR="${HOME}/.config/vkBasalt-reloaded"
 CONFIG_PATH="${CONFIG_DIR}/vkBasalt-reloaded.conf"
@@ -16,6 +44,10 @@ chmod 700 "$XDG_RUNTIME_DIR"
 
 export ENABLE_VKBASALT_RELOADED=1
 export VKBASALT_FORCE_HDR_PGO=1
+# Wayland offers real HDR swapchains, so autoHdr in each stage decides on its own; forcing would mutate every
+# stage to HDR and hide the SDR <-> HDR transitions. X11 keeps the flag (CI behaviour), although X11 servers
+# offer no HDR color spaces.
+[ "$WSI" = wayland ] && unset VKBASALT_FORCE_HDR_PGO
 export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LOADER_DEBUG=all
 export VKBASALT_LOG_LEVEL=debug
@@ -38,7 +70,7 @@ rm -f "$VAL_LOG" "$STDERR_LOG" "$STAGE_LOG"
 touch "$VAL_LOG" "$STDERR_LOG" "$STAGE_LOG"
 
 VK_PID=""
-XVFB_PID=""
+
 
 # Installed before vkcube launches. Any early exit under set -e must still reap the child,
 cleanup() {
@@ -52,17 +84,9 @@ cleanup() {
         if kill -0 "$VK_PID" 2>/dev/null; then kill -KILL "$VK_PID" 2>/dev/null || true; fi
         wait "$VK_PID" 2>/dev/null || true
     fi
-    if [ -n "${XVFB_PID:-}" ]; then
-        kill -KILL "$XVFB_PID" 2>/dev/null || true
-        wait "$XVFB_PID" 2>/dev/null || true
-    fi
+    headless_display_stop
 }
 trap cleanup EXIT INT TERM
-
-if [ -n "${WAYLAND_DISPLAY:-}" ]; then
-    echo "Wayland session detected; forcing X11/XWayland for vkcube for consistent window and validation behavior."
-    unset WAYLAND_DISPLAY
-fi
 
 VALIDATION_AVAILABLE=true
 if ! ls /usr/share/vulkan/explicit_layer.d/*khronos*validation* >/dev/null 2>&1; then
@@ -70,19 +94,14 @@ if ! ls /usr/share/vulkan/explicit_layer.d/*khronos*validation* >/dev/null 2>&1;
     VALIDATION_AVAILABLE=false
 fi
 
-if [ -z "${DISPLAY:-}" ]; then
-    # Clean up stale X11 locks from previous CI runs
-    rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 2>/dev/null || true
-    Xvfb :99 -screen 0 1920x1080x24 &
-    XVFB_PID=$!
-    # Increased sleep time for slow CI containers
-    sleep 3
-    export DISPLAY=:99
-fi
+# Headless by default (no focus stealing); VKBASALT_TEST_VISIBLE=1 runs on the desktop. CI containers have no
+# DISPLAY and get the same private Xvfb as local runs.
+headless_display_start "$WSI" 1920x1080
 
 # 300 seconds (5 mins) is enough for all 12 scenarios + sleep times.
 # Don't use a short timeout, or vkcube will be killed early.
-timeout --signal=TERM --kill-after=5 300 vkcube > /tmp/vkcube_stdout.log 2> "$STDERR_LOG" &
+# shellcheck disable=SC2086 # VKCUBE_WSI_ARGS is empty or "--wsi wayland"
+timeout --signal=TERM --kill-after=5 300 vkcube $VKCUBE_WSI_ARGS > /tmp/vkcube_stdout.log 2> "$STDERR_LOG" &
 VK_PID=$!
 sleep 3
 
@@ -128,6 +147,7 @@ run_stage() {
     if ! kill -0 "$VK_PID" 2>/dev/null; then
         echo "  [FATAL] vkcube is no longer running! Aborting test suite." >> "$STAGE_LOG"
         echo "❌ FATAL: vkcube crashed or exited prematurely during reloads."
+        headless_display_report
         echo "--- Last 20 lines of vkcube stderr ---"
         tail -n 20 "$STDERR_LOG"
         exit 1
@@ -287,7 +307,18 @@ run_stage "Depth Capture Off" "effects=cas\ndepthCapture=off\nautoHdr=false\nena
 
 # --- Verification ---
 echo ""
-echo "=== Final Verification ==="
+echo "=== Final Verification ($WSI) ==="
+
+# On Wayland the HDR stages must really switch the swapchain to HDR10 and build the AutoHDR pipeline,
+# otherwise they pass without exercising anything (as they always do on X11, which has no HDR).
+if [ "$WSI" = wayland ]; then
+    if grep -q 'colorSpace=1000104008' "$STDERR_LOG" && grep -q 'AutoHdrAnalyzer initialized' "$STDERR_LOG"; then
+        echo "  [OK] HDR10 swapchain and AutoHDR analyzer exercised."
+    else
+        echo "❌ FATAL: Wayland run never created an HDR10 swapchain with the AutoHDR analyzer."
+        STAGE_FAILURES=$((STAGE_FAILURES + 1))
+    fi
+fi
 
 if [ "${VALIDATION_AVAILABLE}" = false ]; then
     echo "⚠️  Khronos validation layer not installed; skipping validation checks."

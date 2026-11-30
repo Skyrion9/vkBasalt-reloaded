@@ -45,6 +45,9 @@
 #   --tolerance PCT       allowed static metric increase in percent (default: 0)
 #   --ms-tolerance PCT    also fail when gpu_ms regresses by more than PCT percent (off by default)
 #   --keep-logs DIR       keep per case logs in DIR
+#   --wsi x11|wayland     window system for vkcube (default: x11). wayland runs on a private headless KWin and is
+#                         the only way to get a real HDR10 swapchain (add --set autoHdr=on); x11 runs on Xvfb
+#   --visible             run vkcube on the current desktop instead of a private headless server
 #   --list                print the native effects and the default matrix, then exit
 #   -i, --interactive     force the interactive prompts
 #   -h, --help            show this help
@@ -58,6 +61,11 @@
 #   ./test_perf.sh --list --matrix crystalclear      show the generated cases without running anything
 #
 # Notes:
+#   By default vkcube runs on its own Xvfb server sized to the requested resolution (tools/headless_display.sh):
+#   nothing appears on the desktop, focus is never stolen, and the compositor cannot clamp the window.
+#   Rendering stays on the GPU; presentation becomes a CPU copy, which lowers the frame rate, so with automatic
+#   clocks gpu_ms reads high. Pin clocks (see below) or use --visible for timing; static stats and captures
+#   are unaffected.
 #   Static stats need the RADV driver (RADV_DEBUG=shaderstats). Other drivers report gpu_ms only.
 #   The compositor may clamp the window (e.g. display scaling); the script warns when the swapchain extent
 #   differs from the request. For stable gpu_ms pin the clocks first, e.g. as root:
@@ -79,6 +87,8 @@ COMPARE_CSV=""
 TOLERANCE=0
 MS_TOLERANCE=""
 KEEP_LOGS=""
+VISIBLE=0
+PERF_WSI=x11
 HDR_MODE=""
 CAPTURE_DIR=""
 CAPTURE_FRAME=300
@@ -236,6 +246,8 @@ while [ $# -gt 0 ]; do
         --tolerance) TOLERANCE="$2"; shift 2 ;;
         --ms-tolerance) MS_TOLERANCE="$2"; shift 2 ;;
         --keep-logs) KEEP_LOGS="$2"; shift 2 ;;
+        --visible) VISIBLE=1; shift ;;
+        --wsi) PERF_WSI="$2"; shift 2 ;;
         --list) LIST_ONLY=1; shift ;;
         -i | --interactive) INTERACTIVE=1; shift ;;
         -h | --help) usage; exit 0 ;;
@@ -295,6 +307,7 @@ if [ "$INTERACTIVE" = 1 ]; then
         for k in "${kv[@]}"; do [ -n "${k// /}" ] && GLOBAL_KEYS+=("$(echo "$k" | tr -d ' ')"); done
     fi
 
+    ask PERF_WSI "Window system: x11 (Xvfb) or wayland (headless KWin, real HDR with autoHdr=on)" "$PERF_WSI"
     ask HDR_MODE "Effect color path: sdr, pq, hlg or scrgb" "sdr"
     [ "$HDR_MODE" = "sdr" ] && HDR_MODE=""
     ask CAPTURE_DIR "Capture EXR before/after images into DIR instead of timing ('-' = no capture)" "-"
@@ -335,6 +348,8 @@ for k in "${GLOBAL_KEYS[@]}"; do cmd+=" --set $k"; done
 [ -n "$COMPARE_CSV" ] && cmd+=" --compare $COMPARE_CSV --tolerance $TOLERANCE"
 [ -n "$MS_TOLERANCE" ] && cmd+=" --ms-tolerance $MS_TOLERANCE"
 [ -n "$KEEP_LOGS" ] && cmd+=" --keep-logs $KEEP_LOGS"
+[ "$VISIBLE" = 1 ] && cmd+=" --visible"
+[ "$PERF_WSI" != x11 ] && cmd+=" --wsi $PERF_WSI"
 for c in "${CASES[@]}"; do cmd+=" '$c'"; done
 echo "Command: $cmd"
 
@@ -344,7 +359,6 @@ MANIFEST="$BUILD_DIR/config/VkLayer_Basalt_reloaded.json"
 [ -f "$LIB" ] || { echo "Layer not found: $LIB (run: meson compile -C $BUILD_DIR)" >&2; exit 2; }
 [ -f "$MANIFEST" ] || { echo "Manifest not found: $MANIFEST" >&2; exit 2; }
 command -v vkcube >/dev/null || { echo "vkcube not found (vulkan-tools)" >&2; exit 2; }
-[ -n "${DISPLAY:-}" ] || { echo "DISPLAY is not set; vkcube needs an X11/XWayland display" >&2; exit 2; }
 [ -n "$COMPARE_CSV" ] && [ ! -f "$COMPARE_CSV" ] && { echo "Compare file not found: $COMPARE_CSV" >&2; exit 2; }
 if [ -n "$CAPTURE_DIR" ]; then
     mkdir -p "$CAPTURE_DIR"
@@ -352,7 +366,13 @@ if [ -n "$CAPTURE_DIR" ]; then
 fi
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# Headless by default (private Xvfb at the requested size); --visible runs on the desktop.
+# shellcheck source=tools/headless_display.sh
+source tools/headless_display.sh
+trap 'headless_display_stop; rm -rf "$WORK"' EXIT
+[ "$VISIBLE" = 1 ] && export VKBASALT_TEST_VISIBLE=1
+case "$PERF_WSI" in x11 | wayland) ;; *) echo "--wsi must be x11 or wayland" >&2; exit 2 ;; esac
+headless_display_start "$PERF_WSI" "${WIDTH}x${HEIGHT}" || exit 2
 mkdir -p "$WORK/layer"
 # The generated manifest has a relative library_path; implicit layers resolve it via the loader search path,
 # which would pick up an installed copy instead of this build.
@@ -395,16 +415,16 @@ run_vkcube() {
     [ -n "$capdir" ] && envs+=(VKBASALT_SCREENSHOT_AT_FRAME="$CAPTURE_FRAME")
 
     if [ -z "$capdir" ]; then
-        env -u WAYLAND_DISPLAY "${envs[@]}" timeout --signal=TERM --kill-after=5 "$DURATION" \
-            vkcube --width "$WIDTH" --height "$HEIGHT" --present_mode 0 > "$log" 2>&1 || true
+        env "${envs[@]}" timeout --signal=TERM --kill-after=5 "$DURATION" \
+            vkcube $VKCUBE_WSI_ARGS --width "$WIDTH" --height "$HEIGHT" --present_mode 0 > "$log" 2>&1 || true
         return
     fi
 
     # The background writer encodes after.exr then before.exr; each takes seconds at 4K, so allow a separate
     # budget on top of --duration and only stop once both are reported saved. Killing vkcube earlier would
     # leave truncated files behind.
-    env -u WAYLAND_DISPLAY "${envs[@]}" timeout --signal=TERM --kill-after=5 $((DURATION + CAPTURE_WRITE_BUDGET)) \
-        vkcube --width "$WIDTH" --height "$HEIGHT" --present_mode 0 > "$log" 2>&1 &
+    env "${envs[@]}" timeout --signal=TERM --kill-after=5 $((DURATION + CAPTURE_WRITE_BUDGET)) \
+        vkcube $VKCUBE_WSI_ARGS --width "$WIDTH" --height "$HEIGHT" --present_mode 0 > "$log" 2>&1 &
     local pid=$!
     while kill -0 "$pid" 2>/dev/null; do
         [ "$(grep -c 'Screenshot saved' "$log" 2>/dev/null || true)" -ge 2 ] && break
