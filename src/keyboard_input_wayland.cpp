@@ -90,7 +90,11 @@ namespace vkBasalt
         }
     };
 
-    static std::map<struct wl_display*, wayland_display> displays;
+    // Intentionally never destroyed. The loader unloads the layer at vkDestroyInstance, and by then the app may
+    // already have called wl_display_disconnect: destroying the proxies from a static destructor would marshal
+    // requests on a freed display and crash the app on exit. shutdownWaylandInput() still releases everything
+    // while the display is alive; at unload the objects are simply left to the exiting process.
+    static std::map<struct wl_display*, wayland_display>& displays = *new std::map<struct wl_display*, wayland_display>();
     static int g_outputScale      = 1; // Tracks the maximum scale across all displays
     static bool g_winePointerOnly = false;
 
