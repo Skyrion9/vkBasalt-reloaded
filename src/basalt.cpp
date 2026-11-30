@@ -1403,12 +1403,12 @@ namespace vkBasalt
                 return vr;
             }
 
-            // Only the chain actually submitted has had its query range reset. Reading the other one
-            // would query never-reset queries.
+            // Only the chain and image index actually submitted have had their query range reset.
+            // Reading any other range would query never reset queries.
             if (useEffectChain) {
-                pLogicalSwapchain->timingMain.submitted = true;
+                pLogicalSwapchain->timingMain.markSubmitted(index);
             } else if (useNoEffectChain) {
-                pLogicalSwapchain->timingBypass.submitted = true;
+                pLogicalSwapchain->timingBypass.markSubmitted(index);
             }
 
             // ImGui use return value to decide semaphore swap not isOverlayOpen() as the overlay may close itself during rendering.

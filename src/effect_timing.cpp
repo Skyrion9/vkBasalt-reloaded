@@ -61,6 +61,7 @@ namespace vkBasalt
 
         queriesPerImage = wantQueries;
         imageCount      = images;
+        submitted.assign(images, 0); // Fresh pool: every query starts uninitialized
         slots.clear();
         slots.reserve(names.size());
         for (const auto& n : names) {
@@ -76,7 +77,7 @@ namespace vkBasalt
         pool            = VK_NULL_HANDLE;
         queriesPerImage = 0;
         imageCount      = 0;
-        submitted       = false;
+        submitted.clear();
         slots.clear();
         totalGpuMs = 0.0f;
         totalCpuMs = 0.0f;
@@ -99,7 +100,9 @@ namespace vkBasalt
 
     void ChainTiming::read(LogicalDevice* dev, uint32_t imageIndex)
     {
-        if (!active() || !submitted || imageIndex >= imageCount || dev->timestampPeriod <= 0.0f) return;
+        if (!active() || imageIndex >= imageCount || imageIndex >= submitted.size() || !submitted[imageIndex]
+            || dev->timestampPeriod <= 0.0f)
+            return;
 
         std::vector<uint64_t> raw(queriesPerImage);
         VkResult r = dev->vkd.GetQueryPoolResults(
