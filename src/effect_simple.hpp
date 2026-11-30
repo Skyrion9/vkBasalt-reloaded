@@ -74,11 +74,22 @@ namespace vkBasalt
 
         // UBO support for per-frame data (e.g., temporal frame counters)
         // Subclasses can set needsUniformBuffer = true and uniformSize = sizeof(Struct) in their constructor.
+        // The buffer holds one slot per swapchain image, each bound by that image's descriptor set, so writing
+        // frame N's data never touches a slot a still in flight frame is reading. Use uniformSlot(imageIndex).
         VkBuffer uniformBuffer       = VK_NULL_HANDLE;
         VkDeviceMemory uniformMemory = VK_NULL_HANDLE;
         void* mappedUniform          = nullptr;
         size_t uniformSize           = 0;
+        VkDeviceSize uniformStride   = 0; // uniformSize rounded up to minUniformBufferOffsetAlignment
+        uint32_t uniformSlotCount    = 0;
         bool needsUniformBuffer      = false;
+
+        // Mapped slot of imageIndex, or nullptr without a UBO.
+        void* uniformSlot(uint32_t imageIndex) const
+        {
+            if (!mappedUniform || imageIndex >= uniformSlotCount) return nullptr;
+            return static_cast<uint8_t*>(mappedUniform) + imageIndex * uniformStride;
+        }
 
         bool needsClear           = false;
         VkImageLayout finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;

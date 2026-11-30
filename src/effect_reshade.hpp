@@ -34,7 +34,7 @@ namespace vkBasalt
             Config* pConfig,
             std::string effectName);
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
-        void updateEffect() override;
+        void updateEffect(uint32_t imageIndex) override;
         void useDepthImage(VkImageView depthImageView) override;
         ~ReshadeEffect() override;
 
@@ -95,7 +95,10 @@ namespace vkBasalt
         VkBuffer stagingBuffer{};
         VkDeviceMemory stagingBufferMemory{};
         uint32_t bufferSize;
-        VkDescriptorSet bufferDescriptorSet;
+        // One uniform slot per swapchain image, each bound by that image's descriptor set, so updateEffect never
+        // writes memory a still in flight frame is reading.
+        VkDeviceSize bufferStride = 0;
+        std::vector<VkDescriptorSet> bufferDescriptorSets;
 
         std::vector<std::shared_ptr<ReshadeUniform>> uniforms;
 

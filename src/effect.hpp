@@ -35,7 +35,9 @@ namespace vkBasalt
     {
     public:
         virtual void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) = 0;
-        virtual void updateEffect() {}
+        // Called every frame before the command buffer for imageIndex is submitted. Per frame GPU data must be
+        // written to imageIndex's own copy: earlier frames for other images may still be in flight.
+        virtual void updateEffect(uint32_t imageIndex) {}
         virtual void useDepthImage(VkImageView depthImageView) {};
 
         virtual void setChainPosition(bool isFirst, bool isLast)
@@ -62,7 +64,8 @@ namespace vkBasalt
             return empty;
         }
 
-        virtual void updateHdrMetadata(VkSwapchainKHR swapchain) {}
+        // Called every frame before imageIndex is submitted; reads back that image's completed GPU results.
+        virtual void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) {}
         virtual AutoHdrAnalyzer* getAutoHdrAnalyzer() { return nullptr; }
 
         // Gets current live value of a parameter by key.

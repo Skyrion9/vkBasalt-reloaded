@@ -65,7 +65,9 @@ namespace vkBasalt
         LogicalDevice* pLogicalDevice,
         VkDescriptorPool descriptorPool,
         VkDescriptorSetLayout descriptorSetLayout,
-        VkBuffer buffer)
+        VkBuffer buffer,
+        VkDeviceSize offset,
+        VkDeviceSize range)
     {
         VkDescriptorSet descriptorSet = nullptr;
 
@@ -82,8 +84,8 @@ namespace vkBasalt
 
         VkDescriptorBufferInfo bufferInfo;
         bufferInfo.buffer = buffer;
-        bufferInfo.offset = 0;
-        bufferInfo.range  = VK_WHOLE_SIZE;
+        bufferInfo.offset = offset;
+        bufferInfo.range  = range;
 
         VkWriteDescriptorSet writeDescriptorSet = {};
 

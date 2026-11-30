@@ -71,8 +71,11 @@ namespace vkBasalt
         uniforms = createReshadeUniforms(module);
 
         if (bufferSize) {
+            const VkDeviceSize align = std::max<VkDeviceSize>(
+                pLogicalDevice->physicalDeviceProperties.limits.minUniformBufferOffsetAlignment, 1);
+            bufferStride = (bufferSize + align - 1) / align * align;
             createBuffer(
-                pLogicalDevice, bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                pLogicalDevice, bufferStride * inputImages.size(), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer,
                 stagingBufferMemory);
         }
@@ -282,7 +285,7 @@ namespace vkBasalt
 
         VkDescriptorPoolSize bufferPoolSize;
         bufferPoolSize.type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        bufferPoolSize.descriptorCount = 3;
+        bufferPoolSize.descriptorCount = static_cast<uint32_t>(inputImages.size()) + 3;
 
         std::vector<VkDescriptorPoolSize> poolSizes = {imagePoolSize, bufferPoolSize};
 
@@ -298,8 +301,11 @@ namespace vkBasalt
 
         Logger::debug("output writes: " + std::to_string(outputWrites));
         if (bufferSize) {
-            bufferDescriptorSet =
-                writeBufferDescriptorSet(pLogicalDevice, descriptorPool, uniformDescriptorSetLayout, stagingBuffer);
+            for (size_t i = 0; i < inputImages.size(); i++) {
+                bufferDescriptorSets.push_back(writeBufferDescriptorSet(
+                    pLogicalDevice, descriptorPool, uniformDescriptorSetLayout, stagingBuffer, i * bufferStride,
+                    bufferSize));
+            }
         }
 
         inputDescriptorSets = allocateAndWriteImageSamplerDescriptorSets(
@@ -752,12 +758,12 @@ namespace vkBasalt
         Logger::debug("finished creating Reshade effect");
     }
 
-    void ReshadeEffect::updateEffect()
+    void ReshadeEffect::updateEffect(uint32_t imageIndex)
     {
-        if (bufferSize) {
-            void* data = nullptr;
-            VkResult result =
-                pLogicalDevice->vkd.MapMemory(pLogicalDevice->device, stagingBufferMemory, 0, bufferSize, 0, &data);
+        if (bufferSize && imageIndex < bufferDescriptorSets.size()) {
+            void* data      = nullptr;
+            VkResult result = pLogicalDevice->vkd.MapMemory(
+                pLogicalDevice->device, stagingBufferMemory, imageIndex * bufferStride, bufferSize, 0, &data);
             ASSERT_VULKAN(result);
             for (auto& uniform : uniforms) {
                 uniform->update(data);
@@ -883,7 +889,8 @@ namespace vkBasalt
 
         if (bufferSize) {
             pLogicalDevice->vkd.CmdBindDescriptorSets(
-                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &bufferDescriptorSet, 0, nullptr);
+                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &bufferDescriptorSets[imageIndex], 0,
+                nullptr);
             Logger::debug("after binding uniform buffer");
         }
 

@@ -1347,7 +1347,7 @@ namespace vkBasalt
 
                 for (size_t ei = 0; ei < pLogicalSwapchain->effects.size(); ei++) {
                     auto t0 = std::chrono::steady_clock::now();
-                    pLogicalSwapchain->effects[ei]->updateEffect();
+                    pLogicalSwapchain->effects[ei]->updateEffect(index);
                     if (sampleCpu) {
                         cpuTiming.addCpuSample(
                             static_cast<uint32_t>(ei),
@@ -1375,13 +1375,13 @@ namespace vkBasalt
                 // Main chain's effect reads from the last processed slice (correct when effects are enabled).
                 // Bypassed effect chain's effect reads from slice 0.
                 if (g_effectsEnabled.load() && pLogicalSwapchain->nitCalibrationEffect) {
-                    pLogicalSwapchain->nitCalibrationEffect->updateHdrMetadata(swapchain);
+                    pLogicalSwapchain->nitCalibrationEffect->updateHdrMetadata(swapchain, index);
                 } else if (!g_effectsEnabled.load()) {
                     if (pLogicalSwapchain->defaultHdrDebugEffect) {
-                        pLogicalSwapchain->defaultHdrDebugEffect->updateEffect();
+                        pLogicalSwapchain->defaultHdrDebugEffect->updateEffect(index);
                     }
                     if (pLogicalSwapchain->defaultHdrEffect) {
-                        pLogicalSwapchain->defaultHdrEffect->updateHdrMetadata(swapchain);
+                        pLogicalSwapchain->defaultHdrEffect->updateHdrMetadata(swapchain, index);
                     }
                 }
             }

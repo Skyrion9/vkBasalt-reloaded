@@ -123,15 +123,17 @@ namespace vkBasalt
             createBuffer(32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, m_metricsMemory);
 
         // Staging buffer for CPU readback of dynamic HDR metadata
+        // One slot per swapchain image: each frame copies into its own slot, so the CPU never reads memory an
+        // in flight frame is still writing.
         m_stagingMetricsBuffer = createBuffer(
-            32, VK_BUFFER_USAGE_TRANSFER_DST_BIT, m_stagingMetricsMemory,
+            kMetricsSlotSize * m_imageCount, VK_BUFFER_USAGE_TRANSFER_DST_BIT, m_stagingMetricsMemory,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         pLogicalDevice->vkd.MapMemory(
             pLogicalDevice->device, m_stagingMetricsMemory, 0, VK_WHOLE_SIZE, 0, &m_mappedMetrics);
 
         // Zero init to prevent reading uninitialized VRAM garbage on the first frame before the GPU copy completes.
         if (m_mappedMetrics) {
-            std::memset(m_mappedMetrics, 0, 32);
+            std::memset(m_mappedMetrics, 0, kMetricsSlotSize * m_imageCount);
         }
 
         // 3. Create Sampler
@@ -381,25 +383,28 @@ namespace vkBasalt
         Logger::debug("AutoHdrAnalyzer initialized");
     }
 
+    void AutoHdrAnalyzer::readbackMetrics(uint32_t imageIndex)
+    {
+        if (!m_mappedMetrics || imageIndex >= m_imageCount) return;
+        const auto* slot = reinterpret_cast<const float*>(
+            static_cast<const uint8_t*>(m_mappedMetrics) + imageIndex * kMetricsSlotSize);
+        // A slot stays zero until its image's first submission completes; keep the previous values meanwhile
+        // instead of feeding zeros to the HDR metadata.
+        if (slot[0] == 0.0f && slot[1] == 0.0f) return;
+        std::memcpy(m_metrics, slot, sizeof(m_metrics));
+    }
+
     void AutoHdrAnalyzer::getCurrentMetrics(float& outWhite, float& outPeak, float& outIntensity) const
     {
-        if (!m_mappedMetrics) {
-            outWhite = outPeak = outIntensity = 0.0f;
-            return;
-        }
-        const auto* data = static_cast<const float*>(m_mappedMetrics);
-        outWhite         = data[3] * 100.0f; // measuredWhite (nits * 0.01 -> nits)
+        const float* data = m_metrics;
+        outWhite          = data[3] * 100.0f; // measuredWhite (nits * 0.01 -> nits)
         outPeak          = data[4] * 100.0f; // measuredPeak
         outIntensity     = data[2];
     }
 
     void AutoHdrAnalyzer::getTargetMetrics(float& outWhite, float& outPeak) const
     {
-        if (!m_mappedMetrics) {
-            outWhite = outPeak = 0.0f;
-            return;
-        }
-        const auto* data = static_cast<const float*>(m_mappedMetrics);
+        const float* data = m_metrics;
         outWhite         = data[0] * 100.0f; // targetWhite (what is actually sent to display)
         outPeak          = data[1] * 100.0f; // targetPeak
     }
@@ -407,7 +412,7 @@ namespace vkBasalt
     bool AutoHdrAnalyzer::getUpdatedMetadata(float& outPeak, float& outWhite)
     {
         if (!m_mappedMetrics) return false;
-        const auto* data = static_cast<const float*>(m_mappedMetrics);
+        const float* data = m_metrics;
         // Shader stores nits * 0.01f, multiply by 100 to get actual nits
         float peak  = data[1] * 100.0f;
         float white = data[0] * 100.0f;
@@ -539,7 +544,7 @@ namespace vkBasalt
             cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1,
             &reduceToCopyBarrier, 0, nullptr);
 
-        VkBufferCopy copyRegion = {.srcOffset = 0, .dstOffset = 0, .size = 32};
+        VkBufferCopy copyRegion = {.srcOffset = 0, .dstOffset = imageIndex * kMetricsSlotSize, .size = kMetricsSlotSize};
         pLogicalDevice->vkd.CmdCopyBuffer(cmdBuf, m_metricsBuffer, m_stagingMetricsBuffer, 1, &copyRegion);
     }
 } // namespace vkBasalt

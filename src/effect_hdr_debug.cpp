@@ -1,5 +1,6 @@
 #include "effect_hdr_debug.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 #include "shader_sources.hpp"
@@ -24,10 +25,16 @@ namespace vkBasalt
         // Create image views for output images (Storage Images)
         m_outImageViews = createImageViews(pLogicalDevice, format, outputImages);
 
-        // Create UBO for live slider updates
+        // Create UBO for live slider updates: one aligned slot per output image, so writing the next frame's
+        // values never touches a slot an in flight frame is reading.
+        const VkDeviceSize align =
+            std::max<VkDeviceSize>(m_dev->physicalDeviceProperties.limits.minUniformBufferOffsetAlignment, 1);
+        m_uboStride                = (sizeof(UboData) + align - 1) / align * align;
+        const VkDeviceSize uboSize = m_uboStride * outputImages.size();
+
         VkBufferCreateInfo uboInfo = {};
         uboInfo.sType              = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        uboInfo.size               = sizeof(UboData);
+        uboInfo.size               = uboSize;
         uboInfo.usage              = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         m_dev->vkd.CreateBuffer(m_dev->device, &uboInfo, nullptr, &m_ubo);
 
@@ -48,7 +55,8 @@ namespace vkBasalt
         }
         m_dev->vkd.AllocateMemory(m_dev->device, &allocInfo, nullptr, &m_uboMemory);
         m_dev->vkd.BindBufferMemory(m_dev->device, m_ubo, m_uboMemory, 0);
-        m_dev->vkd.MapMemory(m_dev->device, m_uboMemory, 0, sizeof(UboData), 0, &m_mappedUbo);
+        m_dev->vkd.MapMemory(m_dev->device, m_uboMemory, 0, uboSize, 0, &m_mappedUbo);
+        if (m_mappedUbo) std::memset(m_mappedUbo, 0, uboSize);
 
         // Create descriptor set layout for output storage image + UBO
         VkDescriptorSetLayoutBinding bindings[2] = {};
@@ -90,8 +98,8 @@ namespace vkBasalt
         m_dev->vkd.AllocateDescriptorSets(m_dev->device, &descAllocInfo, m_descSets.data());
 
         // Update descriptor sets
-        VkDescriptorBufferInfo uboBufInfo = {.buffer = m_ubo, .offset = 0, .range = sizeof(UboData)};
         for (size_t i = 0; i < m_outImages.size(); i++) {
+            VkDescriptorBufferInfo uboBufInfo = {.buffer = m_ubo, .offset = i * m_uboStride, .range = sizeof(UboData)};
             VkDescriptorImageInfo imgInfo = {};
             imgInfo.imageView             = m_outImageViews[i];
             imgInfo.imageLayout           = VK_IMAGE_LAYOUT_GENERAL;
@@ -228,15 +236,15 @@ namespace vkBasalt
         }
     }
 
-    void HdrDebugEffect::updateEffect()
+    void HdrDebugEffect::updateEffect(uint32_t imageIndex)
     {
-        if (m_mappedUbo) {
+        if (m_mappedUbo && imageIndex < m_descSets.size()) {
             UboData data = {
                 .peakNits    = s_debugPeakNits.load(),
                 .windowSize  = s_windowSize.load(),
                 .patternType = s_patternType.load(),
                 .padding     = 0};
-            std::memcpy(m_mappedUbo, &data, sizeof(UboData));
+            std::memcpy(static_cast<uint8_t*>(m_mappedUbo) + imageIndex * m_uboStride, &data, sizeof(UboData));
         }
     }
 } // namespace vkBasalt

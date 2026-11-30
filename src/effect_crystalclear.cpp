@@ -203,10 +203,10 @@ namespace vkBasalt
 
     CrystalClearEffect::~CrystalClearEffect() = default;
 
-    void CrystalClearEffect::updateEffect()
+    void CrystalClearEffect::updateEffect(uint32_t imageIndex)
     {
-        if (mappedUniform) {
-            auto* data         = static_cast<FrameData*>(mappedUniform);
+        // Each image has its own UBO slot, so this never races a frame still in flight for another image.
+        if (auto* data = static_cast<FrameData*>(uniformSlot(imageIndex))) {
             data->frameCounter = m_frameCounter++;
         }
     }

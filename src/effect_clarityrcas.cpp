@@ -119,11 +119,10 @@ namespace vkBasalt
         // Base class SimpleEffect::~SimpleEffect() handles UBO cleanup
     }
 
-    void ClarityRcasEffect::updateEffect()
+    void ClarityRcasEffect::updateEffect(uint32_t imageIndex)
     {
-        // Write the new frame counter directly to the mapped GPU memory.
-        if (mappedUniform) {
-            auto* data         = static_cast<FrameData*>(mappedUniform);
+        // Each image has its own UBO slot, so this never races a frame still in flight for another image.
+        if (auto* data = static_cast<FrameData*>(uniformSlot(imageIndex))) {
             data->frameCounter = m_frameCounter++;
         }
     }

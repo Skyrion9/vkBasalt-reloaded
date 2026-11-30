@@ -35,6 +35,10 @@ namespace vkBasalt
 
         void recordCommands(VkCommandBuffer cmdBuf, VkImageView inputImageView, uint32_t imageIndex);
         void updateInputViews(const std::vector<VkImageView>& inputImageViews);
+        // Copies imageIndex's readback slot into the CPU side cache. Call before submitting imageIndex: its
+        // previous submission has completed (the image was re-acquired), so the slot holds finished results
+        // while slots of in flight frames are left alone. All getters read the cache.
+        void readbackMetrics(uint32_t imageIndex);
         void getCurrentMetrics(float& outWhite, float& outPeak, float& outIntensity) const;
         void getTargetMetrics(float& outWhite, float& outPeak) const;
         bool getUpdatedMetadata(float& outPeak, float& outWhite);
@@ -88,7 +92,9 @@ namespace vkBasalt
         VkBuffer m_metricsBuffer              = VK_NULL_HANDLE;
         VkBuffer m_stagingMetricsBuffer       = VK_NULL_HANDLE;
         VkDeviceMemory m_stagingMetricsMemory = VK_NULL_HANDLE;
-        void* m_mappedMetrics                 = nullptr;
+        void* m_mappedMetrics                 = nullptr; // kMetricsSlotSize bytes per swapchain image
+        static constexpr VkDeviceSize kMetricsSlotSize = 32;
+        float m_metrics[8]                    = {};      // last completed readback, see readbackMetrics
         float m_lastPeak                      = -1.0f;
         float m_lastWhite                     = -1.0f;
         VkDeviceMemory m_histogramMemory      = VK_NULL_HANDLE;

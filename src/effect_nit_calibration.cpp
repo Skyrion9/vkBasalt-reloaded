@@ -327,10 +327,12 @@ namespace vkBasalt
             pLogicalDevice->vkd.DestroyDescriptorPool(pLogicalDevice->device, m_dummyMetricsPool, nullptr);
     }
 
-    void NitCalibrationEffect::updateEffect() {}
+    void NitCalibrationEffect::updateEffect(uint32_t /*imageIndex*/) {}
 
-    void NitCalibrationEffect::updateHdrMetadata(VkSwapchainKHR swapchain)
+    void NitCalibrationEffect::updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex)
     {
+        // Read back even without HDR metadata support: the AutoHDR tab shows the same cached metrics.
+        if (m_autoHdrAnalyzer) m_autoHdrAnalyzer->readbackMetrics(imageIndex);
         if (!pLogicalDevice->supportsHdrMetadata) return;
 
         float peak = 0.0f, white = 0.0f;

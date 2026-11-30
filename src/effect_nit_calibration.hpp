@@ -31,13 +31,13 @@ namespace vkBasalt
         ~NitCalibrationEffect() override;
 
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
-        void updateEffect() override;
+        void updateEffect(uint32_t imageIndex) override;
         const std::vector<EffectParamDesc>& getParamDescs() const override { return getCalibrationParams(); }
 
         std::string getName() const override { return "nitcalibration"; }
         static const std::vector<EffectParamDesc>& getCalibrationParams();
 
-        void updateHdrMetadata(VkSwapchainKHR swapchain) override;
+        void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) override;
         AutoHdrAnalyzer* getAutoHdrAnalyzer() override { return m_autoHdrAnalyzer.get(); }
 
     private:

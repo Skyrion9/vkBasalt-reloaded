@@ -1,5 +1,6 @@
 #include "effect_simple.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -77,10 +78,15 @@ namespace vkBasalt
                 pLogicalDevice->device, &layoutInfo, nullptr, &imageSamplerDescriptorSetLayout);
             Logger::debug("created descriptorSetLayout with UBO");
 
-            // Create UBO
+            // Create UBO: one aligned slot per swapchain image (one descriptor set per input image).
+            const VkDeviceSize align =
+                std::max<VkDeviceSize>(pLogicalDevice->physicalDeviceProperties.limits.minUniformBufferOffsetAlignment, 1);
+            uniformStride    = (uniformSize + align - 1) / align * align;
+            uniformSlotCount = static_cast<uint32_t>(inputImages.size());
+
             VkBufferCreateInfo bufferInfo = {};
             bufferInfo.sType              = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-            bufferInfo.size               = uniformSize;
+            bufferInfo.size               = uniformStride * uniformSlotCount;
             bufferInfo.usage              = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
             bufferInfo.sharingMode        = VK_SHARING_MODE_EXCLUSIVE;
             pLogicalDevice->vkd.CreateBuffer(pLogicalDevice->device, &bufferInfo, nullptr, &uniformBuffer);
@@ -107,10 +113,11 @@ namespace vkBasalt
             allocInfo.memoryTypeIndex      = memoryTypeIndex;
             pLogicalDevice->vkd.AllocateMemory(pLogicalDevice->device, &allocInfo, nullptr, &uniformMemory);
             pLogicalDevice->vkd.BindBufferMemory(pLogicalDevice->device, uniformBuffer, uniformMemory, 0);
-            pLogicalDevice->vkd.MapMemory(pLogicalDevice->device, uniformMemory, 0, uniformSize, 0, &mappedUniform);
+            pLogicalDevice->vkd.MapMemory(
+                pLogicalDevice->device, uniformMemory, 0, uniformStride * uniformSlotCount, 0, &mappedUniform);
 
             // Zero out the mapped memory to prevent garbage data on frame 0
-            memset(mappedUniform, 0, uniformSize);
+            memset(mappedUniform, 0, uniformStride * uniformSlotCount);
         } else {
             imageSamplerDescriptorSetLayout = createImageSamplerDescriptorSetLayout(pLogicalDevice, 1);
             Logger::debug("created descriptorSetLayouts (Sampler only)");
@@ -158,7 +165,7 @@ namespace vkBasalt
 
             for (size_t i = 0; i < imageDescriptorSets.size(); i++) {
                 bufferInfos[i].buffer = uniformBuffer;
-                bufferInfos[i].offset = 0;
+                bufferInfos[i].offset = i * uniformStride; // image i reads only its own slot
                 bufferInfos[i].range  = uniformSize;
 
                 uboWrites[i].sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;

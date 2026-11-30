@@ -22,7 +22,7 @@ namespace vkBasalt
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
 
         // Override to update UBO every frame
-        void updateEffect() override;
+        void updateEffect(uint32_t imageIndex) override;
 
         // Declarative parameter interface
         std::string getName() const override { return "clarityrcas"; }

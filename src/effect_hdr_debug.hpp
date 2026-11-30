@@ -41,8 +41,10 @@ namespace vkBasalt
         VkBuffer m_ubo             = VK_NULL_HANDLE;
         VkDeviceMemory m_uboMemory = VK_NULL_HANDLE;
         void* m_mappedUbo          = nullptr;
+        // One UBO slot per output image (bound by m_descSets[i]); written only for the image being submitted.
+        VkDeviceSize m_uboStride = 0;
 
-        void updateEffect() override;
+        void updateEffect(uint32_t imageIndex) override;
 
         struct UboData
         {

@@ -27,7 +27,7 @@ namespace vkBasalt
         ~CrystalClearEffect() override;
 
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
-        void updateEffect() override;
+        void updateEffect(uint32_t imageIndex) override;
 
         // Declarative parameter interface
         std::string getName() const override { return "crystalclear"; }

@@ -22,7 +22,9 @@ namespace vkBasalt
         LogicalDevice* pLogicalDevice,
         VkDescriptorPool descriptorPool,
         VkDescriptorSetLayout descriptorSetLayout,
-        VkBuffer buffer);
+        VkBuffer buffer,
+        VkDeviceSize offset = 0,
+        VkDeviceSize range  = VK_WHOLE_SIZE);
 
     VkDescriptorSetLayout createImageSamplerDescriptorSetLayout(LogicalDevice* pLogicalDevice, uint32_t count);
 
