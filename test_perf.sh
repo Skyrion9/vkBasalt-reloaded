@@ -82,6 +82,7 @@ KEEP_LOGS=""
 HDR_MODE=""
 CAPTURE_DIR=""
 CAPTURE_FRAME=300
+CAPTURE_WRITE_BUDGET=90 # seconds the screenshot writer may take after the capture frame
 INTERACTIVE=""
 LIST_ONLY=0
 WANT_ALL=0
@@ -399,19 +400,14 @@ run_vkcube() {
         return
     fi
 
-    env -u WAYLAND_DISPLAY "${envs[@]}" timeout --signal=TERM --kill-after=5 "$DURATION" \
+    # The background writer encodes after.exr then before.exr; each takes seconds at 4K, so allow a separate
+    # budget on top of --duration and only stop once both are reported saved. Killing vkcube earlier would
+    # leave truncated files behind.
+    env -u WAYLAND_DISPLAY "${envs[@]}" timeout --signal=TERM --kill-after=5 $((DURATION + CAPTURE_WRITE_BUDGET)) \
         vkcube --width "$WIDTH" --height "$HEIGHT" --present_mode 0 > "$log" 2>&1 &
-    local pid=$! first_saved=""
+    local pid=$!
     while kill -0 "$pid" 2>/dev/null; do
-        local saved
-        saved="$(grep -c 'Screenshot saved' "$log" 2>/dev/null || true)"
-        [ "${saved:-0}" -ge 2 ] && break
-        # Only an after image exists when the chain writes straight to the swapchain; give a before image
-        # two more seconds to show up, then stop.
-        if [ "${saved:-0}" -ge 1 ]; then
-            [ -z "$first_saved" ] && first_saved=$SECONDS
-            [ $((SECONDS - first_saved)) -ge 2 ] && break
-        fi
+        [ "$(grep -c 'Screenshot saved' "$log" 2>/dev/null || true)" -ge 2 ] && break
         sleep 0.2
     done
     kill -TERM "$pid" 2>/dev/null || true
@@ -490,15 +486,18 @@ for spec in "${CASES[@]}"; do
 
     if [ -n "$capdir" ]; then
         ms="n/a"
+        # Only files the layer reported as saved are complete; anything else is a truncated write.
+        saved_count="$(grep -c 'Screenshot saved' "$log" || true)"
+        if [ "${saved_count:-0}" -lt 2 ]; then
+            echo "FAILED (layer reported ${saved_count:-0}/2 screenshots saved at frame $CAPTURE_FRAME; see $capdir/layer.log)"
+            cp "$log" "$capdir/layer.log"
+            exit 1
+        fi
         # Normalize the timestamped file names so capture directories from two builds line up.
         for kind in after before; do
             f="$(ls "$capdir"/*_"$kind"_*.exr 2>/dev/null | head -1 || true)"
             [ -n "$f" ] && mv "$f" "$capdir/$kind.exr"
         done
-        if [ ! -f "$capdir/after.exr" ]; then
-            echo "FAILED (no screenshot captured at frame $CAPTURE_FRAME; raise --duration?)"
-            exit 1
-        fi
         cp "$log" "$capdir/layer.log"
     else
         ms="$(median_ms "$log")"
