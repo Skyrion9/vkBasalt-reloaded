@@ -99,3 +99,7 @@ endif
 if get_option('with_json')
     subdir('config')
 endif
+
+if get_option('tools')
+    subdir('tools')
+endif

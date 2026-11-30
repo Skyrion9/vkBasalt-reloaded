@@ -11,3 +11,5 @@ option('pgo', type: 'combo', choices: ['off', 'generate', 'use'], value: 'off',
        description: 'Profile-Guided Optimization mode')
 option('pgo_dir', type: 'string', value: '/tmp/vkbasalt-pgo',
        description: 'Absolute directory for PGO profile data')
+option('tools', type: 'boolean', value: false,
+       description: 'Build developer tools (vkbasalt-image-diff for test_perf.sh --capture)')

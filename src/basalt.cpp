@@ -1112,7 +1112,19 @@ namespace vkBasalt
                 g_triggerHotReload.store(true);
             }
 
-            g_globalFrameCounter.fetch_add(1, std::memory_order_relaxed);
+            uint64_t frameNumber = g_globalFrameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
+
+            // Test only: VKBASALT_SCREENSHOT_AT_FRAME=N captures frame N. The frame number pins both the content
+            // (vkcube spins per frame) and the dither/grain seed, so two builds can be compared pixel for pixel.
+            static const uint64_t s_screenshotFrame = []() -> uint64_t {
+                const char* v = std::getenv("VKBASALT_SCREENSHOT_AT_FRAME");
+                return v ? std::strtoull(v, nullptr, 10) : 0;
+            }();
+            if (s_screenshotFrame != 0 && frameNumber == s_screenshotFrame) {
+                Logger::info("Test capture: screenshot at frame " + std::to_string(frameNumber));
+                g_triggerScreenshot.store(true);
+            }
+
             if (processHotkeysAndReloads(pConfig, swapchainMap, g_overlayManager)) {
                 LogicalDevice* pDev = deviceMap[GetKey(queue)].get();
                 l.unlock(); // Release lock before blocking GPU work to prevent deadlock with CreateSwapchainKHR

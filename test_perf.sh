@@ -1,5 +1,5 @@
 #!/bin/bash
-# test_perf.sh - Per effect performance benchmark for vkBasalt-reloaded.
+# test_perf.sh - Per effect performance benchmark and image capture for vkBasalt-reloaded.
 #
 # Runs vkcube once per test case with only that case's effect chain and reports:
 #   gpu_ms   median GPU time of the effect chain from the layer's own timestamp queries (effectTiming)
@@ -8,6 +8,9 @@
 #
 # Static stats are deterministic for a given driver, so they are the regression gate. GPU ms depends on
 # clocks and system load; treat it as informational unless --ms-tolerance is given.
+# With --capture, each case instead saves EXR before/after screenshots of one fixed frame for pixel exact
+# comparison between builds (vkbasalt-image-diff, built with -Dtools=true). Static stats are still
+# collected, gpu_ms is not.
 # The user's config is never touched: every run uses a throwaway HOME.
 #
 # Two ways to run:
@@ -15,9 +18,13 @@
 #   ./test_perf.sh [options] ...   scripted: everything comes from flags, nothing is asked
 #
 # Selecting what to test (combinable):
-#   --all                 the default matrix: every native effect at defaults + all CrystalClear quality levels
+#   --all                 the default matrix: every native effect at defaults, per quality level where it has one
+#   --matrix LIST         comma separated effects; generates each effect's full matrix from its source:
+#                         every quality level, every preset of its preset table, one case with every off by
+#                         default feature switched on, and every value of small Int ranges (e.g. blend modes)
 #   --effects LIST        comma separated effects, one case each; chain several with '+'
 #                         e.g. --effects cas,smaa+crystalclear
+#   --cases-file FILE     case strings, one per line ('#' starts a comment)
 #   case ...              full case strings  name:effect[:key=value,key=value...]
 #                         e.g. cc_ultra:crystalclear:crystalclearQualityLevel=Ultra
 #                              aa_chain:smaa+crystalclear
@@ -25,9 +32,14 @@
 #
 # Options:
 #   --set KEY=VALUE       extra config key for every case (repeatable), e.g. --set crystalclearContrast=0
+#   --hdr MODE            run the effects' HDR path: pq, hlg or scrgb (VKBASALT_TEST_FORCE_COLORSPACE).
+#                         vkcube stays SDR, so the image looks wrong but is deterministic and the HDR shader
+#                         variant is what gets measured. Case names get an @MODE suffix.
+#   --capture DIR         save EXR before/after screenshots per case into DIR/<case>/ instead of timing
+#   --capture-frame N     frame to capture (default: 300)
 #   --build-dir DIR       build directory with src/ and config/ (default: build)
 #   --width N --height N  requested swapchain size (default: 3840x2160)
-#   --duration S          seconds per case (default: 10)
+#   --duration S          seconds per case, upper bound for --capture (default: 10)
 #   --out FILE            write results as CSV
 #   --compare FILE        compare against a previous CSV; exits 1 when a static metric regresses
 #   --tolerance PCT       allowed static metric increase in percent (default: 0)
@@ -40,7 +52,10 @@
 # Examples:
 #   ./test_perf.sh --effects crystalclear --set crystalclearQualityLevel=High --out build/perf_baseline.csv
 #   ./test_perf.sh --effects crystalclear --set crystalclearQualityLevel=High --compare build/perf_baseline.csv
-#   ./test_perf.sh --all --width 3072 --height 1728 --out build/perf_baseline.csv
+#   ./test_perf.sh --matrix crystalclear --hdr pq --out build/perf_pq.csv
+#   ./test_perf.sh --matrix crystalclear --capture build/cap_before
+#   build/tools/vkbasalt-image-diff build/cap_before build/cap_after
+#   ./test_perf.sh --list --matrix crystalclear      show the generated cases without running anything
 #
 # Notes:
 #   Static stats need the RADV driver (RADV_DEBUG=shaderstats). Other drivers report gpu_ms only.
@@ -64,7 +79,11 @@ COMPARE_CSV=""
 TOLERANCE=0
 MS_TOLERANCE=""
 KEEP_LOGS=""
+HDR_MODE=""
+CAPTURE_DIR=""
+CAPTURE_FRAME=300
 INTERACTIVE=""
+LIST_ONLY=0
 WANT_ALL=0
 CASES=()
 GLOBAL_KEYS=()
@@ -78,18 +97,96 @@ native_effects() {
     [ -n "$list" ] && echo "$list" || printf '%s\n' fxaa cas deband smaa lut dls clarity clarityrcas crystalclear cmaa2
 }
 
+# Parameter descriptors of an effect, read from its getParamDescs() source (src/<effect>_params.cpp or
+# src/effect_<effect>.cpp), so generated cases follow the code. One TSV line per parameter:
+#   key  type  default  min  max  category  combo|options
+effect_params() {
+    local f
+    for f in "src/$1_params.cpp" "src/effect_$1.cpp"; do
+        [ -f "$f" ] && grep -q 'getParamDescs() const' "$f" || continue
+        awk '
+            function flush() { if (key != "") print key "\t" type "\t" def "\t" mn "\t" mx "\t" cat "\t" combo; key = "" }
+            function num(s) { sub(/^[^=]*=[ \t]*/, "", s); sub(/[ \t]*,.*$/, "", s); return s }
+            /getParamDescs\(\) const/ { inside = 1 }
+            !inside { next }
+            /\.key[ \t]*=[ \t]*"/ { flush(); key = $0; sub(/.*\.key[ \t]*=[ \t]*"/, "", key); sub(/".*/, "", key)
+                                    type = ""; def = ""; mn = ""; mx = ""; cat = ""; combo = ""; incombo = 0 }
+            /\.type[ \t]*=/ { type = $0; sub(/.*ParamType::/, "", type); sub(/[^A-Za-z].*/, "", type) }
+            /\.defaultVal[ \t]*=/ { def = num($0) }
+            /\.minVal[ \t]*=/ { mn = num($0) }
+            /\.maxVal[ \t]*=/ { mx = num($0) }
+            /\.category[ \t]*=/ { cat = $0; sub(/.*\.category[ \t]*=[ \t]*"/, "", cat); sub(/".*/, "", cat) }
+            /\.comboOptions[ \t]*=/ { incombo = 1 }
+            incombo { s = $0; sub(/.*\.comboOptions[ \t]*=/, "", s)
+                      while (match(s, /"[^"]*"/)) { combo = combo (combo == "" ? "" : "|") substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH) }
+                      if ($0 ~ /\}/) incombo = 0 }
+            END { flush() }
+        ' "$f"
+        return
+    done
+}
+
+# Preset names, read from the keys of getPresetTable() in src/<effect>_presets.cpp (top level entries only).
+effect_presets() {
+    [ -f "src/$1_presets.cpp" ] || return 0
+    grep -oE '^[[:space:]]*\{"[A-Za-z0-9_]+",[[:space:]]*$' "src/$1_presets.cpp" | grep -oE '[A-Za-z0-9_]+' || true
+}
+
+# Quality level cases of an effect (one per option of its *QualityLevel combo), or a single default case.
+matrix_quality() {
+    local e="$1" key opts o
+    # Readers consume all input instead of exiting early: under pipefail an early exit would SIGPIPE the writer
+    # and abort the generator silently.
+    IFS=$'\t' read -r key _ _ _ _ _ opts < <(effect_params "$e" | awk -F'\t' '!f && $1 ~ /QualityLevel$/ && $7 != "" {print; f = 1}') || true
+    if [ -z "${key:-}" ]; then
+        echo "$e:$e"
+        return
+    fi
+    IFS='|' read -ra levels <<< "$opts"
+    for o in "${levels[@]}"; do
+        echo "${e}_q_$(echo "$o" | tr '[:upper:]' '[:lower:]'):$e:$key=$o"
+    done
+}
+
+# Full generated matrix of one effect, derived from its descriptors and preset table:
+#   quality   every quality level at defaults
+#   presets   every preset in the preset table
+#   features  every off by default feature switched on at the highest quality level: Bool params that default
+#             to 0 (except Debug and *OnlyMode) set to 1, Float params that default to 0 set to a quarter of max
+#   enums     every non default value of small Int ranges (e.g. blend modes)
+matrix_cases() {
+    local e="$1"
+    matrix_quality "$e"
+
+    local presetKey p
+    presetKey="$(effect_params "$e" | awk -F'\t' '!f && $1 ~ /Preset$/ && $2 == "Combo" {print $1; f = 1}')"
+    if [ -n "$presetKey" ]; then
+        for p in $(effect_presets "$e"); do echo "${e}_p_$p:$e:$presetKey=$p"; done
+    fi
+
+    local features
+    features="$(effect_params "$e" | awk -F'\t' '
+        $1 ~ /QualityLevel$/ && $7 != "" { split($7, o, "|"); kv[++n] = $1 "=" o[1]; next }
+        $2 == "Bool" && $3 + 0 == 0 && $6 != "Debug" && $1 !~ /OnlyMode$/ { kv[++n] = $1 "=1"; next }
+        $2 == "Float" && $3 + 0 == 0 && $5 + 0 > 0 { kv[++n] = $1 "=" sprintf("%.3g", $5 * 0.25) }
+        END { for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? "," : ""), kv[i] }')"
+    [ -n "$features" ] && echo "${e}_features:$e:$features"
+
+    effect_params "$e" | awk -F'\t' -v e="$e" '
+        $2 == "Int" && $4 + 0 >= 0 && $5 - $4 <= 8 {
+            # Strip the effect prefix; keys with a different prefix (clarityRBlendMode) lose their lowercase head.
+            if (index($1, e) == 1) short = substr($1, length(e) + 1)
+            else { match($1, /^[a-z]+/); short = substr($1, RLENGTH + 1) }
+            short = tolower(short)
+            for (v = $4 + 0; v <= $5 + 0; v++) if (v != $3 + 0) printf "%s_%s_%d:%s:%s=%d\n", e, short, v, e, $1, v
+        }'
+}
+
 # lut needs a cube file to be useful, so the default matrix skips it.
 default_matrix() {
     local e
     for e in $(native_effects); do
-        case "$e" in
-            lut | crystalclear) ;;
-            *) echo "$e:$e" ;;
-        esac
-    done
-    local q
-    for q in Perfect Ultra High Medium iGPU; do
-        echo "cc_$(echo "$q" | tr '[:upper:]' '[:lower:]'):crystalclear:crystalclearQualityLevel=$q"
+        [ "$e" = "lut" ] || matrix_quality "$e"
     done
 }
 
@@ -101,6 +198,11 @@ effects_to_cases() {
         item="$(echo "$item" | tr -d ' ')"
         [ -n "$item" ] && echo "$(echo "$item" | tr '+' '_'):$item"
     done
+}
+
+read_cases_file() {
+    [ -f "$1" ] || { echo "Cases file not found: $1" >&2; exit 2; }
+    sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" | grep -v '^$' || true
 }
 
 ask() { # ask VAR "prompt" "default"
@@ -115,7 +217,15 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --all) WANT_ALL=1; shift ;;
         --effects) while read -r c; do CASES+=("$c"); done < <(effects_to_cases "$2"); shift 2 ;;
+        --matrix)
+            IFS=',' read -ra mx <<< "$2"
+            for m in "${mx[@]}"; do while read -r c; do CASES+=("$c"); done < <(matrix_cases "$m"); done
+            shift 2 ;;
+        --cases-file) while read -r c; do CASES+=("$c"); done < <(read_cases_file "$2"); shift 2 ;;
         --set) GLOBAL_KEYS+=("$2"); shift 2 ;;
+        --hdr) HDR_MODE="$2"; shift 2 ;;
+        --capture) CAPTURE_DIR="$2"; shift 2 ;;
+        --capture-frame) CAPTURE_FRAME="$2"; shift 2 ;;
         --build-dir) BUILD_DIR="$2"; shift 2 ;;
         --width) WIDTH="$2"; shift 2 ;;
         --height) HEIGHT="$2"; shift 2 ;;
@@ -125,16 +235,24 @@ while [ $# -gt 0 ]; do
         --tolerance) TOLERANCE="$2"; shift 2 ;;
         --ms-tolerance) MS_TOLERANCE="$2"; shift 2 ;;
         --keep-logs) KEEP_LOGS="$2"; shift 2 ;;
-        --list)
-            echo "Native effects:"; native_effects | sed 's/^/  /'
-            echo "Default matrix (--all):"; default_matrix | sed 's/^/  /'
-            exit 0 ;;
+        --list) LIST_ONLY=1; shift ;;
         -i | --interactive) INTERACTIVE=1; shift ;;
         -h | --help) usage; exit 0 ;;
         -*) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
         *) CASES+=("$1"); shift ;;
     esac
 done
+
+if [ "$LIST_ONLY" = 1 ]; then
+    if [ ${#CASES[@]} -gt 0 ]; then
+        printf '%s\n' "${CASES[@]}"
+    else
+        echo "Native effects:"; native_effects | sed 's/^/  /'
+        echo "Default matrix (--all):"; default_matrix | sed 's/^/  /'
+        echo "Full matrix of one effect: --list --matrix EFFECT"
+    fi
+    exit 0
+fi
 
 if [ -z "$INTERACTIVE" ] && [ "$ARGC" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
     INTERACTIVE=1
@@ -147,15 +265,22 @@ if [ "$INTERACTIVE" = 1 ]; then
     echo "What do you want to test?"
     echo "  1) default matrix: every native effect + all CrystalClear quality levels (~2.5 min)"
     echo "  2) specific effects or chains"
-    echo "  3) CrystalClear quality levels only"
+    echo "  3) full generated matrix of an effect (quality levels, presets, features, enums)"
     echo "  4) custom case strings (name:effect[:key=value,...])"
+    echo "  5) cases from a file (one case string per line)"
     ask choice "Choice" "2"
     case "$choice" in
         1) WANT_ALL=1 ;;
-        3) while read -r c; do CASES+=("$c"); done < <(default_matrix | grep '^cc_') ;;
+        3)
+            echo "Native effects: $(native_effects | tr '\n' ' ')"
+            ask meffect "Effect" "crystalclear"
+            while read -r c; do CASES+=("$c"); done < <(matrix_cases "$meffect") ;;
         4)
             echo "Enter one case per line, empty line to finish:"
             while read -r -p "  case: " c && [ -n "$c" ]; do CASES+=("$c"); done ;;
+        5)
+            ask cases_file "Cases file" ""
+            while read -r c; do CASES+=("$c"); done < <(read_cases_file "$cases_file") ;;
         *)
             echo "Native effects: $(native_effects | tr '\n' ' ')"
             echo "Comma separates cases, '+' chains effects within one case (e.g. cas,smaa+crystalclear)."
@@ -168,6 +293,12 @@ if [ "$INTERACTIVE" = 1 ]; then
         IFS=',' read -ra kv <<< "$keys"
         for k in "${kv[@]}"; do [ -n "${k// /}" ] && GLOBAL_KEYS+=("$(echo "$k" | tr -d ' ')"); done
     fi
+
+    ask HDR_MODE "Effect color path: sdr, pq, hlg or scrgb" "sdr"
+    [ "$HDR_MODE" = "sdr" ] && HDR_MODE=""
+    ask CAPTURE_DIR "Capture EXR before/after images into DIR instead of timing ('-' = no capture)" "-"
+    [ "$CAPTURE_DIR" = "-" ] && CAPTURE_DIR=""
+    [ -n "$CAPTURE_DIR" ] && ask CAPTURE_FRAME "Frame to capture" "$CAPTURE_FRAME"
 
     ask res "Resolution WIDTHxHEIGHT" "${WIDTH}x${HEIGHT}"
     WIDTH="${res%x*}"
@@ -183,6 +314,11 @@ if [ "$INTERACTIVE" = 1 ]; then
     echo ""
 fi
 
+case "$HDR_MODE" in
+    "" | pq | hlg | scrgb) ;;
+    *) echo "--hdr must be pq, hlg or scrgb (got '$HDR_MODE')" >&2; exit 2 ;;
+esac
+
 if [ ${#CASES[@]} -eq 0 ] || [ "$WANT_ALL" = 1 ]; then
     while read -r c; do CASES+=("$c"); done < <(default_matrix)
 fi
@@ -192,6 +328,8 @@ cmd="./test_perf.sh"
 [ "$BUILD_DIR" != "build" ] && cmd+=" --build-dir $BUILD_DIR"
 cmd+=" --width $WIDTH --height $HEIGHT --duration $DURATION"
 for k in "${GLOBAL_KEYS[@]}"; do cmd+=" --set $k"; done
+[ -n "$HDR_MODE" ] && cmd+=" --hdr $HDR_MODE"
+[ -n "$CAPTURE_DIR" ] && cmd+=" --capture $CAPTURE_DIR --capture-frame $CAPTURE_FRAME"
 [ -n "$OUT_CSV" ] && cmd+=" --out $OUT_CSV"
 [ -n "$COMPARE_CSV" ] && cmd+=" --compare $COMPARE_CSV --tolerance $TOLERANCE"
 [ -n "$MS_TOLERANCE" ] && cmd+=" --ms-tolerance $MS_TOLERANCE"
@@ -207,6 +345,10 @@ MANIFEST="$BUILD_DIR/config/VkLayer_Basalt_reloaded.json"
 command -v vkcube >/dev/null || { echo "vkcube not found (vulkan-tools)" >&2; exit 2; }
 [ -n "${DISPLAY:-}" ] || { echo "DISPLAY is not set; vkcube needs an X11/XWayland display" >&2; exit 2; }
 [ -n "$COMPARE_CSV" ] && [ ! -f "$COMPARE_CSV" ] && { echo "Compare file not found: $COMPARE_CSV" >&2; exit 2; }
+if [ -n "$CAPTURE_DIR" ]; then
+    mkdir -p "$CAPTURE_DIR"
+    CAPTURE_DIR="$(cd "$CAPTURE_DIR" && pwd)"
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -220,9 +362,11 @@ for f in /sys/class/drm/card*/device/power_dpm_force_performance_level; do
     [ -r "$f" ] && echo "GPU power level ($f): $(cat "$f")"
 done
 
-# Run one vkcube session. $1 = log path, $2 = effects string, $3 = extra config lines (newline separated)
+# Run one vkcube session. $1 = log path, $2 = effects string, $3 = extra config lines (newline separated),
+# $4 = capture directory (optional). With a capture directory, vkcube runs until the layer reports the
+# screenshots as saved (they are written on a background thread) or the duration runs out.
 run_vkcube() {
-    local log="$1" effects="$2" extra="$3"
+    local log="$1" effects="$2" extra="$3" capdir="${4:-}"
     local home="$WORK/home"
     rm -rf "$home"
     mkdir -p "$home/.config/vkBasalt-reloaded"
@@ -233,15 +377,45 @@ run_vkcube() {
         echo "autoHdr=false"
         echo "scopesEnabled=false"
         echo "hdrCalibrationMode=off"
+        if [ -n "$capdir" ]; then
+            echo "screenshotFormat=exr"
+            echo "screenshotBeforeAfter=true"
+            echo "screenshotPath=$capdir"
+        fi
         printf '%b' "$extra"
     } > "$home/.config/vkBasalt-reloaded/vkBasalt-reloaded.conf"
 
-    env -u WAYLAND_DISPLAY \
-        HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" \
-        ENABLE_VKBASALT_RELOADED=1 VK_IMPLICIT_LAYER_PATH="$WORK/layer" \
-        VKBASALT_LOG_LEVEL=debug RADV_DEBUG=shaderstats MESA_SHADER_CACHE_DISABLE=true \
-        timeout --signal=TERM --kill-after=5 "$DURATION" \
-        vkcube --width "$WIDTH" --height "$HEIGHT" --present_mode 0 > "$log" 2>&1 || true
+    local envs=(
+        HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache"
+        ENABLE_VKBASALT_RELOADED=1 VK_IMPLICIT_LAYER_PATH="$WORK/layer"
+        VKBASALT_LOG_LEVEL=debug RADV_DEBUG=shaderstats MESA_SHADER_CACHE_DISABLE=true
+    )
+    [ -n "$HDR_MODE" ] && envs+=(VKBASALT_TEST_FORCE_COLORSPACE="$HDR_MODE")
+    [ -n "$capdir" ] && envs+=(VKBASALT_SCREENSHOT_AT_FRAME="$CAPTURE_FRAME")
+
+    if [ -z "$capdir" ]; then
+        env -u WAYLAND_DISPLAY "${envs[@]}" timeout --signal=TERM --kill-after=5 "$DURATION" \
+            vkcube --width "$WIDTH" --height "$HEIGHT" --present_mode 0 > "$log" 2>&1 || true
+        return
+    fi
+
+    env -u WAYLAND_DISPLAY "${envs[@]}" timeout --signal=TERM --kill-after=5 "$DURATION" \
+        vkcube --width "$WIDTH" --height "$HEIGHT" --present_mode 0 > "$log" 2>&1 &
+    local pid=$! first_saved=""
+    while kill -0 "$pid" 2>/dev/null; do
+        local saved
+        saved="$(grep -c 'Screenshot saved' "$log" 2>/dev/null || true)"
+        [ "${saved:-0}" -ge 2 ] && break
+        # Only an after image exists when the chain writes straight to the swapchain; give a before image
+        # two more seconds to show up, then stop.
+        if [ "${saved:-0}" -ge 1 ]; then
+            [ -z "$first_saved" ] && first_saved=$SECONDS
+            [ $((SECONDS - first_saved)) -ge 2 ] && break
+        fi
+        sleep 0.2
+    done
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
 }
 
 # Emit "pipelineHash/shaderHash VALU instr VGPR invThroughput" per RADV stats block, deduplicated.
@@ -276,6 +450,7 @@ echo "case,effect,extent,gpu_ms,valu,instructions,vgprs,inv_throughput,shaders" 
 for spec in "${CASES[@]}"; do
     IFS=':' read -r name effect keys <<< "$spec"
     [ -n "$name" ] && [ -n "$effect" ] || { echo "Bad case '$spec' (expected name:effect[:k=v,...])" >&2; exit 2; }
+    [ -n "$HDR_MODE" ] && name="$name@$HDR_MODE"
     chain="$(echo "$effect" | tr '+' ':')"
 
     extra=""
@@ -286,8 +461,14 @@ for spec in "${CASES[@]}"; do
     fi
 
     log="$WORK/$name.log"
+    capdir=""
+    if [ -n "$CAPTURE_DIR" ]; then
+        capdir="$CAPTURE_DIR/$name"
+        rm -rf "$capdir"
+        mkdir -p "$capdir"
+    fi
     printf 'Running %-18s ' "$name"
-    run_vkcube "$log" "$chain" "$extra"
+    run_vkcube "$log" "$chain" "$extra" "$capdir"
     [ -n "$KEEP_LOGS" ] && cp "$log" "$KEEP_LOGS/$name.log"
 
     missing=""
@@ -306,7 +487,22 @@ for spec in "${CASES[@]}"; do
     if [ -n "$extent" ] && [ "$extent" != "${WIDTH}x${HEIGHT}" ]; then
         echo "(warning: swapchain is $extent, not ${WIDTH}x${HEIGHT}; gpu_ms scales with pixel count) "
     fi
-    ms="$(median_ms "$log")"
+
+    if [ -n "$capdir" ]; then
+        ms="n/a"
+        # Normalize the timestamped file names so capture directories from two builds line up.
+        for kind in after before; do
+            f="$(ls "$capdir"/*_"$kind"_*.exr 2>/dev/null | head -1 || true)"
+            [ -n "$f" ] && mv "$f" "$capdir/$kind.exr"
+        done
+        if [ ! -f "$capdir/after.exr" ]; then
+            echo "FAILED (no screenshot captured at frame $CAPTURE_FRAME; raise --duration?)"
+            exit 1
+        fi
+        cp "$log" "$capdir/layer.log"
+    else
+        ms="$(median_ms "$log")"
+    fi
 
     if [ "$HAVE_STATS" = 1 ]; then
         read -r valu ins vg thr n < <(shader_stats "$log" | grep -vF -f "$WORK/baseline.keys" |
@@ -315,7 +511,9 @@ for spec in "${CASES[@]}"; do
         valu="" ins="" vg="" thr="" n=""
     fi
 
-    echo "gpu=${ms}ms valu=${valu} instr=${ins} vgpr=${vg} invthr=${thr} (${n} shaders, ${extent})"
+    capinfo=""
+    [ -n "$capdir" ] && capinfo=" captured: $(cd "$capdir" && ls -- *.exr | tr '\n' ' ')"
+    echo "gpu=${ms}ms valu=${valu} instr=${ins} vgpr=${vg} invthr=${thr} (${n} shaders, ${extent})${capinfo}"
     echo "$name,$effect,$extent,$ms,$valu,$ins,$vg,$thr,$n" >> "$RESULTS"
 done
 
@@ -326,6 +524,7 @@ if [ -n "$OUT_CSV" ]; then
     cp "$RESULTS" "$OUT_CSV"
     echo "Saved $OUT_CSV"
 fi
+[ -n "$CAPTURE_DIR" ] && echo "Captures in $CAPTURE_DIR (compare with: $BUILD_DIR/tools/vkbasalt-image-diff <ref_dir> <test_dir>, needs -Dtools=true)"
 
 # --- Regression check ---
 if [ -n "$COMPARE_CSV" ]; then

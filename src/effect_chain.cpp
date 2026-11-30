@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -178,6 +180,26 @@ namespace vkBasalt
         pLogicalSwapchain->defaultHdrEffect.reset();
         pLogicalSwapchain->defaultHdrDebugEffect.reset();
         buildDefaultNoEffectChain(pLogicalDevice, pLogicalSwapchain, pConfig);
+    }
+
+    // Test only: VKBASALT_TEST_FORCE_COLORSPACE=pq|hlg|scrgb hands built in effects an HDR color space on an SDR
+    // swapchain, so their HDR spec constant path can be compiled, measured (test_perf.sh --hdr) and compared
+    // between builds. The output is not meant to look right, only to be deterministic. Swapchain, AutoHDR and
+    // screenshot handling keep using the real color space.
+    static VkColorSpaceKHR effectColorSpace(VkColorSpaceKHR actual)
+    {
+        static const VkColorSpaceKHR forced = []() {
+            const char* v = std::getenv("VKBASALT_TEST_FORCE_COLORSPACE");
+            if (!v || !*v) return VK_COLOR_SPACE_MAX_ENUM_KHR;
+            if (!std::strcmp(v, "pq")) return VK_COLOR_SPACE_HDR10_ST2084_EXT;
+            if (!std::strcmp(v, "hlg")) return VK_COLOR_SPACE_HDR10_HLG_EXT;
+            if (!std::strcmp(v, "scrgb")) return VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
+            Logger::warn(std::string("VKBASALT_TEST_FORCE_COLORSPACE: unknown value '") + v + "', ignored");
+            return VK_COLOR_SPACE_MAX_ENUM_KHR;
+        }();
+        if (forced == VK_COLOR_SPACE_MAX_ENUM_KHR) return actual;
+        Logger::debug("Test override: effects use forced color space " + std::to_string(static_cast<int>(forced)));
+        return forced;
     }
 
     // Effect Factory metadata
@@ -472,7 +494,7 @@ namespace vkBasalt
                 if (it != builtinEffects.end()) {
                     auto effect = it->second.creator(
                         pLogicalDevice, unormFormat, srgbFormat, pLogicalSwapchain->imageExtent, firstImages,
-                        secondImages, pConfig, pLogicalSwapchain->sourceColorSpace, effectStrings[i]);
+                        secondImages, pConfig, effectColorSpace(pLogicalSwapchain->sourceColorSpace), effectStrings[i]);
                     effect->setInPlace(isInPlace);
                     pLogicalSwapchain->effects.push_back(effect);
                     Logger::debug("created " + effectStrings[i] + " effect" + (isInPlace ? " (in-place)" : ""));
