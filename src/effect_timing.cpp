@@ -76,6 +76,7 @@ namespace vkBasalt
         pool            = VK_NULL_HANDLE;
         queriesPerImage = 0;
         imageCount      = 0;
+        submitted       = false;
         slots.clear();
         totalGpuMs = 0.0f;
         totalCpuMs = 0.0f;
@@ -98,7 +99,7 @@ namespace vkBasalt
 
     void ChainTiming::read(LogicalDevice* dev, uint32_t imageIndex)
     {
-        if (!active() || imageIndex >= imageCount || dev->timestampPeriod <= 0.0f) return;
+        if (!active() || !submitted || imageIndex >= imageCount || dev->timestampPeriod <= 0.0f) return;
 
         std::vector<uint64_t> raw(queriesPerImage);
         VkResult r = dev->vkd.GetQueryPoolResults(

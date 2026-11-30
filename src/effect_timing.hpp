@@ -34,6 +34,11 @@ namespace vkBasalt
         float totalCpuMs = 0.0f;
         float buildMs    = 0.0f;
 
+        // Set once a command buffer carrying this chain's CmdResetQueryPool has been submitted.
+        // Reading before that trips VUID-vkGetQueryPoolResults-None-09401, and the bypass chain may
+        // never be submitted at all while effects are enabled.
+        bool submitted = false;
+
         bool active() const { return pool != VK_NULL_HANDLE && queriesPerImage > 0; }
 
         void ensure(LogicalDevice* dev, const std::vector<std::string>& names, uint32_t images);

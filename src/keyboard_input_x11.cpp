@@ -111,6 +111,29 @@ namespace vkBasalt
         return g_targetDisplay || g_gameDisplay || g_fallbackDisplay || getenv("DISPLAY");
     }
 
+    // Games that create their surface through XCB (GLFW prefers VK_KHR_xcb_surface) never reach our
+    // Xlib hook, so we have no window handle. Recover one from the input focus and walk up to the
+    // top level, otherwise coordinates would be relative to an inner client area instead of the
+    // whole game window. Returns 0 when focus is None/PointerRoot.
+    static Window resolveTopLevelWindow(Display* dpy)
+    {
+        Window focus = 0;
+        int revert   = 0;
+        XGetInputFocus(dpy, &focus, &revert);
+        if (focus == 0 || focus == PointerRoot) return 0;
+
+        const Window rootWin = DefaultRootWindow(dpy);
+        for (int depth = 0; depth < 8 && focus != rootWin; depth++) {
+            Window rootRet = 0, parent = 0, *children = nullptr;
+            unsigned int childCount = 0;
+            if (!XQueryTree(dpy, focus, &rootRet, &parent, &children, &childCount)) break;
+            if (children) XFree(children);
+            if (parent == 0 || parent == rootWin) break;
+            focus = parent;
+        }
+        return focus;
+    }
+
     uint32_t convertToKeySymX11(const std::string& key)
     {
         return static_cast<uint32_t>(XStringToKeysym(key.c_str()));
@@ -200,17 +223,9 @@ namespace vkBasalt
             dpy = g_fallbackDisplay;
         }
 
-        Window win = g_gameWindow;
-        if (win == 0) {
-            Window focus_win = 0;
-            int revert_to    = 0;
-            XGetInputFocus(dpy, &focus_win, &revert_to);
-            if (focus_win != 0 && focus_win != PointerRoot) {
-                win = focus_win;
-            } else {
-                win = DefaultRootWindow(dpy);
-            }
-        }
+        Window win = g_targetWindow ? g_targetWindow : g_gameWindow;
+        if (win == 0) win = resolveTopLevelWindow(dpy);
+        if (win == 0) win = DefaultRootWindow(dpy);
 
         Window root = 0, child = 0;
         int root_x = 0, root_y = 0, win_x = 0, win_y = 0;
@@ -256,59 +271,60 @@ namespace vkBasalt
             dpy = g_fallbackDisplay;
         }
 
-        // Determine the query window.Under Wine in WAYLAND mode (g_gameWindow == 0), no X11 window exists for the game.
-        // So we must fall back to the root window for absolute screen coordinates.
-        // Under Wine in X11 mode (g_gameWindow != 0), the game has a real X11 window.
-        // So we must use window relative coordinates via XQueryPointer on that window.
-        if (win == 0) {
-            if (isWineEnv) {
-                // No X11 surface was created (Wayland mode under winewayland.drv).
-                // Use root window for absolute screen coordinates.
-                win = DefaultRootWindow(dpy);
-            } else {
-                Window focus_win = 0;
-                int revert_to    = 0;
-                XGetInputFocus(dpy, &focus_win, &revert_to);
-                if (focus_win != 0 && focus_win != PointerRoot) {
-                    win = focus_win;
-                } else {
-                    win = DefaultRootWindow(dpy);
-                }
-            }
-        }
+        // Coordinates must end up relative to the window we render into, never to the root.
+        // The X11 root spans every monitor, so a game window at x=1920 would otherwise get the
+        // pointer offset by that much and the cursor would only appear in the right part of the
+        // overlay. Under Wine/winewayland there is no X11 window at all, so win stays 0
+        // and we deliberately keep absolute screen coordinates.
+        const Window rootWin = DefaultRootWindow(dpy);
+        if (win == 0 && !isWineEnv) win = resolveTopLevelWindow(dpy);
 
         Window root = 0, child = 0;
         int root_x = 0, root_y = 0, win_x = 0, win_y = 0;
         unsigned int mask = 0;
 
-        bool useRootCoords = (win == DefaultRootWindow(dpy));
-        bool havePointer   = XQueryPointer(dpy, win, &root, &child, &root_x, &root_y, &win_x, &win_y, &mask);
+        bool havePointer = false;
+        bool translated  = false;
+        int localX = 0, localY = 0;
+
+        if (win != 0 && win != rootWin) {
+            havePointer = XQueryPointer(dpy, win, &root, &child, &root_x, &root_y, &win_x, &win_y, &mask);
+            if (havePointer) {
+                localX = win_x;
+                localY = win_y;
+            }
+        }
 
         if (!havePointer) {
-            // XQueryPointer fails if the window died (CEF recreates its host windows) or lives on
-            // another screen. Root is serverwide and always queryable, so fall back to it rather
-            // than leaving io.MousePos at -FLT_MAX, which makes ImGui drop the cursor entirely.
+            // Root is server wide and always queryable, so fall back to it rather than leaving
+            // io.MousePos at -FLT_MAX, which makes ImGui drop the cursor entirely.
             Window rootChild = 0;
-            havePointer =
-                XQueryPointer(dpy, DefaultRootWindow(dpy), &root, &rootChild, &root_x, &root_y, &win_x, &win_y, &mask);
-            useRootCoords = true;
+            havePointer      = XQueryPointer(dpy, rootWin, &root, &rootChild, &root_x, &root_y, &win_x, &win_y, &mask);
+            localX           = root_x;
+            localY           = root_y;
+
+            // Convert into the game window's space. Without this the monitor offset leaks in.
+            if (havePointer && win != 0 && win != rootWin) {
+                int tx = 0, ty = 0;
+                Window tc = 0;
+                if (XTranslateCoordinates(dpy, rootWin, win, root_x, root_y, &tx, &ty, &tc)) {
+                    localX     = tx;
+                    localY     = ty;
+                    translated = true;
+                }
+            }
         }
 
         static uint32_t s_ptrLogCounter = 0;
         if ((s_ptrLogCounter++ % 60) == 0) {
-            Logger::trace(
+            Logger::debug(
                 "X11 pointer: win=" + std::to_string(win) + " have=" + (havePointer ? "1" : "0")
-                + " root=" + std::to_string(root_x) + "," + std::to_string(root_y) + " winxy=" + std::to_string(win_x)
-                + "," + std::to_string(win_y) + " useRoot=" + (useRootCoords ? "1" : "0"));
+                + " translated=" + (translated ? "1" : "0") + " root=" + std::to_string(root_x) + ","
+                + std::to_string(root_y) + " local=" + std::to_string(localX) + "," + std::to_string(localY));
         }
 
         if (havePointer) {
-            // XQueryPointer already reports win_x/win_y relative to the queried window.
-            // Only the root fallback needs absolute coordinates.
-            float mx = static_cast<float>(useRootCoords ? root_x : win_x);
-            float my = static_cast<float>(useRootCoords ? root_y : win_y);
-
-            io.MousePos     = ImVec2(mx * scale, my * scale);
+            io.MousePos     = ImVec2(static_cast<float>(localX) * scale, static_cast<float>(localY) * scale);
             io.MouseDown[0] = (mask & Button1Mask) != 0; // Left
             io.MouseDown[1] = (mask & Button3Mask) != 0; // Right
             io.MouseDown[2] = (mask & Button2Mask) != 0; // Middle

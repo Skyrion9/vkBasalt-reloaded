@@ -14,6 +14,11 @@
 #include <X11/Xlib.h>
 #include <X11/extensions/Xrandr.h>
 #include <vulkan/vulkan_xlib.h>
+// GLFW and Mesa zink (kopper) create X11 surfaces through XCB, so this hook is the only place
+// those games reveal their window. Header only, no xcb calls.
+#define VK_USE_PLATFORM_XCB_KHR
+#include <xcb/xcb.h>
+#include <vulkan/vulkan_xcb.h>
 #undef None
 #undef Bool
 #undef Status
@@ -349,11 +354,24 @@ namespace vkBasalt
         if (modifiedCreateInfo.pEnabledFeatures) {
             deviceFeatures = *(modifiedCreateInfo.pEnabledFeatures);
         }
-        deviceFeatures.shaderImageGatherExtended = VK_TRUE;
-        // Required for CMAA2 to write to BGRA8 swapchain images without explicit rgba8 format qualifiers,
-        // Fixes 0x13365b2 validation warning without using illegal storage image swizzles.
+        deviceFeatures.shaderImageGatherExtended            = VK_TRUE;
         deviceFeatures.shaderStorageImageWriteWithoutFormat = VK_TRUE;
-        modifiedCreateInfo.pEnabledFeatures                 = &deviceFeatures;
+
+        // VUID-VkDeviceCreateInfo-pNext-00373: pEnabledFeatures must be NULL when Features2 is chained.
+        // zink/Mesa chain Features2 with a long feature list, so patch it in place. Both bits we force
+        // are Vulkan 1.0 core features and live in Features2::features.
+        bool patchedFeatures2 = false;
+        for (auto* s = reinterpret_cast<VkBaseOutStructure*>(const_cast<void*>(modifiedCreateInfo.pNext)); s;
+             s       = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
+                auto* f2                                          = reinterpret_cast<VkPhysicalDeviceFeatures2*>(s);
+                f2->features.shaderImageGatherExtended            = VK_TRUE;
+                f2->features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+                patchedFeatures2                                  = true;
+                break;
+            }
+        }
+        modifiedCreateInfo.pEnabledFeatures = patchedFeatures2 ? nullptr : &deviceFeatures;
 
         // Force enable vulkanMemoryModelDeviceScope to prevent VUID-RuntimeSpirv-vulkanMemoryModel-06265.
         // Some of our shaders use atomic operations with Device scope.
@@ -573,6 +591,38 @@ namespace vkBasalt
             return res;
         }
         return VK_ERROR_EXTENSION_NOT_PRESENT;
+    }
+#endif
+#ifdef VK_USE_PLATFORM_XCB_KHR
+    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateXcbSurfaceKHR(
+        VkInstance instance,
+        const VkXcbSurfaceCreateInfoKHR* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkSurfaceKHR* pSurface)
+    {
+        std::scoped_lock l(globalLock);
+        Logger::trace("vkCreateXcbSurfaceKHR");
+
+        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        auto fpCreateXcbSurfaceKHR     = reinterpret_cast<PFN_vkCreateXcbSurfaceKHR>(
+            dispatchTable.GetInstanceProcAddr(instance, "vkCreateXcbSurfaceKHR"));
+        if (!fpCreateXcbSurfaceKHR) return VK_ERROR_EXTENSION_NOT_PRESENT;
+
+        VkResult res = fpCreateXcbSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+        if (res == VK_SUCCESS && pCreateInfo && pCreateInfo->window != 0) {
+            setInputBackend(false); // An X11 surface implies native X11 or XWayland input
+
+            // xcb_window_t shares the server wide XID space with Xlib Window, so it works with
+            // XQueryPointer on any connection. An xcb_connection_t can't become a Display*, so
+            // display stays null and X11 input uses its own DISPLAY connection.
+            // initX11Input is deliberately not called: a null display would clobber g_gameDisplay.
+            SurfacePlatformInfo info;
+            info.type               = SurfacePlatformInfo::Type::Xlib;
+            info.window             = reinterpret_cast<void*>(static_cast<uintptr_t>(pCreateInfo->window));
+            g_surfaceMap[*pSurface] = info;
+            Logger::debug("XCB surface window: " + std::to_string(pCreateInfo->window));
+        }
+        return res;
     }
 #endif
 
@@ -1353,6 +1403,14 @@ namespace vkBasalt
                 return vr;
             }
 
+            // Only the chain actually submitted has had its query range reset. Reading the other one
+            // would query never-reset queries.
+            if (useEffectChain) {
+                pLogicalSwapchain->timingMain.submitted = true;
+            } else if (useNoEffectChain) {
+                pLogicalSwapchain->timingBypass.submitted = true;
+            }
+
             // ImGui use return value to decide semaphore swap not isOverlayOpen() as the overlay may close itself during rendering.
             if (g_overlayManager.renderOverlay(pLogicalDevice.get(), pLogicalSwapchain, swapchain, index)) {
                 presentSemaphores[presentSemCount - 1] = g_overlayManager.getOverlaySemaphore(swapchain, index);
@@ -1765,6 +1823,11 @@ extern "C"
 #else
 #define VKBASALT_INTERCEPT_XLIB
 #endif
+#ifdef VK_USE_PLATFORM_XCB_KHR
+#define VKBASALT_INTERCEPT_XCB GETPROCADDR(CreateXcbSurfaceKHR);
+#else
+#define VKBASALT_INTERCEPT_XCB
+#endif
 
 #define INTERCEPT_CALLS \
     /* instance chain functions we intercept */ \
@@ -1773,6 +1836,7 @@ extern "C"
     GETPROCADDR(DestroyInstance); \
     VKBASALT_INTERCEPT_WAYLAND \
     VKBASALT_INTERCEPT_XLIB \
+    VKBASALT_INTERCEPT_XCB \
 \
     /* device chain functions we intercept*/ \
     if (!std::strcmp(pName, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction) & vkBasalt_GetDeviceProcAddr; \
