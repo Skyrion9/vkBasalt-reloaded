@@ -3,10 +3,20 @@
 
 namespace vkBasalt
 {
+    struct LogicalDevice;
+    class Config;
+
+    // Returns fp16 when the device enabled shaderFloat16 and neither VKBASALT_FP16=0 nor shaderFp16=off disable
+    // it, else fp32. The FP32 variant is the shader as it was before FP16 variants existed. Call once at effect
+    // creation; nothing here runs per frame.
+    const CompressedShader& pickFp16Shader(
+        LogicalDevice* pLogicalDevice, Config* pConfig, const CompressedShader& fp32, const CompressedShader& fp16);
+
     extern const CompressedShader cas_frag;
     extern const CompressedShader clarity_frag;
     extern const CompressedShader clarityrcas_frag;
     extern const CompressedShader crystalclear_frag;
+    extern const CompressedShader crystalclear_fp16_frag;
     extern const CompressedShader deband_frag;
     extern const CompressedShader dls_frag;
     extern const CompressedShader full_screen_triangle_vert;

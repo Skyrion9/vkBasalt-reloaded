@@ -1,9 +1,16 @@
 #include "shader_sources.hpp"
 
+#include "config.hpp"
+#include "logical_device.hpp"
+#include "logger.hpp"
+
+#include <cstdlib>
+
 #include "cas.frag.h"
 #include "clarity.frag.h"
 #include "clarityrcas.frag.h"
 #include "crystalclear.frag.h"
+#include "crystalclear_fp16.frag.h"
 #include "deband.frag.h"
 #include "dls.frag.h"
 #include "full_screen_triangle.vert.h"
@@ -43,6 +50,10 @@ namespace vkBasalt
         .data           = crystalclear_frag_zst,
         .compressedSize = sizeof(crystalclear_frag_zst),
         .originalSize   = crystalclear_frag_spirv_size};
+    const CompressedShader crystalclear_fp16_frag = {
+        .data           = crystalclear_fp16_frag_zst,
+        .compressedSize = sizeof(crystalclear_fp16_frag_zst),
+        .originalSize   = crystalclear_fp16_frag_spirv_size};
     const CompressedShader deband_frag = {
         .data = deband_frag_zst, .compressedSize = sizeof(deband_frag_zst), .originalSize = deband_frag_spirv_size};
     const CompressedShader dls_frag = {
@@ -131,4 +142,20 @@ namespace vkBasalt
         .data           = hdr_debug_pattern_comp_zst,
         .compressedSize = sizeof(hdr_debug_pattern_comp_zst),
         .originalSize   = hdr_debug_pattern_comp_spirv_size};
+
+    const CompressedShader& pickFp16Shader(
+        LogicalDevice* pLogicalDevice, Config* pConfig, const CompressedShader& fp32, const CompressedShader& fp16)
+    {
+        // The env var wins so test scripts can measure both variants on one build without touching the config.
+        bool wanted = true;
+        if (const char* env = std::getenv("VKBASALT_FP16")) {
+            wanted = env[0] != '0';
+        } else if (pConfig) {
+            const auto opt = pConfig->getOption<std::string>("shaderFp16", "auto");
+            wanted         = opt != "off" && opt != "false" && opt != "0";
+        }
+        const bool use = wanted && pLogicalDevice->supportsFloat16;
+        Logger::debug(std::string("shader variant: ") + (use ? "fp16" : "fp32"));
+        return use ? fp16 : fp32;
+    }
 } // namespace vkBasalt
