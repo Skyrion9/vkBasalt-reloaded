@@ -86,6 +86,19 @@ jobs:
         run: |
           chmod +x test_runtime_transitions.sh
           ./test_runtime_transitions.sh
+          grep -ho 'shader variant: fp[0-9]*' /tmp/vkcube_stderr*.log | sort | uniq -c || true
+
+      # lavapipe reports shaderFloat16, so the run above uses the FP16 shader variants. Run again with them
+      # disabled so the FP32 variants and the untouched device feature chain stay covered too.
+      - name: Run validation transition tests (FP32 shaders)
+        env:
+          ENABLE_VKBASALT_RELOADED: "1"
+          VKBASALT_FORCE_HDR_PGO: "1"
+          VKBASALT_FP16: "0"
+          VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.json"
+        run: |
+          ./test_runtime_transitions.sh
+          grep -ho 'shader variant: fp[0-9]*' /tmp/vkcube_stderr*.log | sort | uniq -c || true
 
       - name: Prepare logs for upload
         if: always()
