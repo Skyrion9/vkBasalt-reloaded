@@ -136,29 +136,6 @@ void main()
         qe2 = ComputeEdgeLuma(0, 1, pixelLumas);
         qe3 = ComputeEdgeLuma(1, 1, pixelLumas);
     }
-    if (cmaa2EdgeDetectionMode == 1) {
-        // Path 0: Color-based edge detection (catches chromatic transitions luma misses)
-        vec3 pixelColors[8];
-        for (uint i = 0u; i < 8u; i++) {
-            vec3 color     = LoadSourceColor(pixelPos, ivec2(int(i % 3u), int(i / 3u)));
-            pixelColors[i] = getEdgeColor(color);
-        }
-        qe0 = ComputeEdgeColor(0, 0, pixelColors);
-        qe1 = ComputeEdgeColor(1, 0, pixelColors);
-        qe2 = ComputeEdgeColor(0, 1, pixelColors);
-        qe3 = ComputeEdgeColor(1, 1, pixelColors);
-    } else {
-        // Path 1: Inplace Luma-based edge detection (default, faster intel recommendation)
-        float pixelLumas[8];
-        for (uint i = 0u; i < 8u; i++) {
-            vec3 color    = LoadSourceColor(pixelPos, ivec2(int(i % 3u), int(i / 3u)));
-            pixelLumas[i] = getEdgeLuma(color);
-        }
-        qe0 = ComputeEdgeLuma(0, 0, pixelLumas);
-        qe1 = ComputeEdgeLuma(1, 0, pixelLumas);
-        qe2 = ComputeEdgeLuma(0, 1, pixelLumas);
-        qe3 = ComputeEdgeLuma(1, 1, pixelLumas);
-    }
 
     g_groupShared2x2FracEdgesV[centerAddr2x2] = vec4(qe0.x, qe1.x, qe2.x, qe3.x);
     g_groupShared2x2FracEdgesH[centerAddr2x2] = vec4(qe0.y, qe1.y, qe2.y, qe3.y);
