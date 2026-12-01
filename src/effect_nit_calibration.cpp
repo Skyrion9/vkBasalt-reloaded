@@ -1,4 +1,5 @@
 #include "effect_nit_calibration.hpp"
+#include "effect_params.hpp"
 
 #include <math.h>
 #include <vulkan/vulkan_core.h>
@@ -99,50 +100,16 @@ namespace vkBasalt
         // Fetch system-detected display values to use as intelligent fallbacks
         DisplayHdrInfo detected = detectDisplayHdrCalibration(pConfig, monitorName);
 
-        for (const auto& p : params) {
-            if (p.specId < 0) continue;
-            double def = p.defaultVal;
-
-            // Override hardcoded defaults with system-detected values if available and not 0 since it might be default
-            if (p.key == "sdrWhitePointNits" && detected.detected && detected.sdrWhitePointNits > 0.0f)
-                def = detected.sdrWhitePointNits;
-            if (p.key == "hdrPeakNits" && detected.detected && detected.peakBrightnessNits > 0.0f)
-                def = detected.peakBrightnessNits;
-
-            double val = NAN;
-
-            if (p.type == ParamType::Combo) {
-                auto strVal = pConfig->getOption<std::string>(p.key, "");
-                int idx     = static_cast<int>(p.defaultVal);
-                for (size_t ci = 0; ci < p.comboOptions.size(); ci++) {
-                    if (p.comboOptions[ci] == strVal) {
-                        idx = static_cast<int>(ci);
-                        break;
-                    }
-                }
-                val = static_cast<double>(idx);
-            } else if (p.type == ParamType::Float) {
-                val = static_cast<double>(pConfig->getOption<float>(p.key, static_cast<float>(def)));
-            } else {
-                val = static_cast<double>(pConfig->getOption<int32_t>(p.key, static_cast<int32_t>(def)));
-            }
-
-            val                  = std::clamp(val, p.minVal, p.maxVal);
-            m_paramValues[p.key] = val;
-
-            if (p.type == ParamType::Float) {
-                auto f = static_cast<float>(val);
-                std::memcpy(reinterpret_cast<uint8_t*>(&specData) + p.specOffset, &f, sizeof(float));
-            } else {
-                auto i = static_cast<int32_t>(val);
-                std::memcpy(reinterpret_cast<uint8_t*>(&specData) + p.specOffset, &i, sizeof(int32_t));
-            }
-
-            mapEntries.push_back(
-                {.constantID = static_cast<uint32_t>(p.specId),
-                 .offset     = static_cast<uint32_t>(p.specOffset),
-                 .size       = p.specSize});
-        }
+        loadSpecParams(
+            pConfig, params, &specData, mapEntries, m_paramValues, ComboFallback::Default,
+            [&](const EffectParamDesc& p) {
+                // System detected display values replace the hardcoded defaults when available and not 0.
+                if (p.key == "sdrWhitePointNits" && detected.detected && detected.sdrWhitePointNits > 0.0f)
+                    return static_cast<double>(detected.sdrWhitePointNits);
+                if (p.key == "hdrPeakNits" && detected.detected && detected.peakBrightnessNits > 0.0f)
+                    return static_cast<double>(detected.peakBrightnessNits);
+                return p.defaultVal;
+            });
 
         // Add non-user-configurable specialization constants
         specData.autoHdrEnabled = autoHdrActive ? 1 : 0;

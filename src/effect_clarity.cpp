@@ -1,4 +1,5 @@
 #include "effect_clarity.hpp"
+#include "effect_params.hpp"
 
 #include <cstdint>
 #include <cmath>
@@ -45,32 +46,7 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size() + 1);
 
-        for (const auto& p : params) {
-            if (p.specId < 0) continue;
-
-            double val = NAN;
-            if (p.type == ParamType::Float) {
-                val = static_cast<double>(pConfig->getOption<float>(p.key, static_cast<float>(p.defaultVal)));
-            } else {
-                val = static_cast<double>(pConfig->getOption<int32_t>(p.key, static_cast<int32_t>(p.defaultVal)));
-            }
-
-            val                  = std::clamp(val, p.minVal, p.maxVal);
-            m_paramValues[p.key] = val;
-
-            if (p.type == ParamType::Float) {
-                auto f = static_cast<float>(val);
-                std::memcpy(reinterpret_cast<uint8_t*>(&specData) + p.specOffset, &f, sizeof(float));
-            } else {
-                auto i = static_cast<int32_t>(val);
-                std::memcpy(reinterpret_cast<uint8_t*>(&specData) + p.specOffset, &i, sizeof(int32_t));
-            }
-
-            mapEntries.push_back(
-                {.constantID = static_cast<uint32_t>(p.specId),
-                 .offset     = static_cast<uint32_t>(p.specOffset),
-                 .size       = p.specSize});
-        }
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, ComboFallback::FirstOption);
 
         mapEntries.push_back({.constantID = 9, .offset = offsetof(ClaritySpecData, step1_x), .size = sizeof(float)});
         mapEntries.push_back({.constantID = 10, .offset = offsetof(ClaritySpecData, step1_y), .size = sizeof(float)});

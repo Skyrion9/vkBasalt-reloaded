@@ -27,6 +27,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "effect_cmaa2.hpp"
+#include "effect_params.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -288,39 +289,7 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size() + 2);
 
-        for (const auto& p : params) {
-            if (p.specId < 0) continue;
-            double val = NAN;
-            if (p.type == ParamType::Combo) {
-                auto strVal = pConfig->getOption<std::string>(p.key, "");
-                int idx     = 0;
-                for (size_t ci = 0; ci < p.comboOptions.size(); ci++) {
-                    if (p.comboOptions[ci] == strVal) {
-                        idx = static_cast<int>(ci);
-                        break;
-                    }
-                }
-                val = static_cast<double>(idx);
-            } else if (p.type == ParamType::Bool || p.type == ParamType::Int) {
-                val = static_cast<double>(pConfig->getOption<int32_t>(p.key, static_cast<int32_t>(p.defaultVal)));
-            } else {
-                val = static_cast<double>(pConfig->getOption<float>(p.key, static_cast<float>(p.defaultVal)));
-            }
-            val                  = std::clamp(val, p.minVal, p.maxVal);
-            m_paramValues[p.key] = val;
-
-            if (p.type == ParamType::Float) {
-                auto f = static_cast<float>(val);
-                std::memcpy(reinterpret_cast<uint8_t*>(&specDataLocal) + p.specOffset, &f, sizeof(float));
-            } else {
-                auto i = static_cast<int32_t>(val);
-                std::memcpy(reinterpret_cast<uint8_t*>(&specDataLocal) + p.specOffset, &i, sizeof(int32_t));
-            }
-            mapEntries.push_back(
-                {.constantID = static_cast<uint32_t>(p.specId),
-                 .offset     = static_cast<uint32_t>(p.specOffset),
-                 .size       = p.specSize});
-        }
+        loadSpecParams(pConfig, params, &specDataLocal, mapEntries, m_paramValues, ComboFallback::FirstOption);
 
         // extraSharpness has no specId, so it isn't written to specDataLocal by the loop.
         // We read it from m_paramValues (populated in Stage 1) and apply derived values.

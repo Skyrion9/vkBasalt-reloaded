@@ -1,4 +1,5 @@
 #include "effect_crystalclear.hpp"
+#include "effect_params.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -106,44 +107,7 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size());
 
-        for (const auto& p : params) {
-            if (p.specId < 0) continue;
-
-            double def = p.defaultVal;
-            double val = NAN;
-
-            if (p.type == ParamType::Combo) {
-                auto strVal = pConfig->getOption<std::string>(p.key, "");
-                int idx     = 0;
-                for (size_t ci = 0; ci < p.comboOptions.size(); ci++) {
-                    if (p.comboOptions[ci] == strVal) {
-                        idx = static_cast<int>(ci);
-                        break;
-                    }
-                }
-                val = static_cast<double>(idx);
-            } else if (p.type == ParamType::Float) {
-                val = static_cast<double>(pConfig->getOption<float>(p.key, static_cast<float>(def)));
-            } else {
-                val = static_cast<double>(pConfig->getOption<int32_t>(p.key, static_cast<int32_t>(def)));
-            }
-
-            val                  = std::clamp(val, p.minVal, p.maxVal);
-            m_paramValues[p.key] = val;
-
-            if (p.type == ParamType::Float) {
-                auto f = static_cast<float>(val);
-                std::memcpy(reinterpret_cast<uint8_t*>(&specData) + p.specOffset, &f, sizeof(float));
-            } else {
-                auto i = static_cast<int32_t>(val);
-                std::memcpy(reinterpret_cast<uint8_t*>(&specData) + p.specOffset, &i, sizeof(int32_t));
-            }
-
-            mapEntries.push_back(
-                {.constantID = static_cast<uint32_t>(p.specId),
-                 .offset     = static_cast<uint32_t>(p.specOffset),
-                 .size       = p.specSize});
-        }
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, ComboFallback::FirstOption);
 
         {
             float shadowNeutral = (specData.stShadowR + specData.stShadowG + specData.stShadowB) * 0.33333333f;

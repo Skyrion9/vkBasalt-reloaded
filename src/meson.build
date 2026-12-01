@@ -19,6 +19,7 @@ vkBasalt_src = [
     'effect_fxaa.cpp',
     'effect_lut.cpp',
     'effect_reshade.cpp',
+    'effect_params.cpp',
     'effect_simple.cpp',
     'effect_smaa.cpp',
     'effect_cmaa2.cpp',
