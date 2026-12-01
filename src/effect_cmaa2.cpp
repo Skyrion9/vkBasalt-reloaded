@@ -783,6 +783,27 @@ namespace vkBasalt
                     nullptr, 0, nullptr, scratchBarrierCount, scratchBarriers);
             }
 
+            // The control and indirect buffers are shared by every frame in flight. The previous frame's compute
+            // passes read and write them and its indirect dispatches read them, and work from consecutive submits may
+            // overlap, so the fill has to wait for those accesses (SYNC-HAZARD-WRITE-AFTER-READ/WRITE otherwise).
+            VkBufferMemoryBarrier reuseBarriers[2] = {};
+            for (int i = 0; i < 2; i++) {
+                reuseBarriers[i].sType         = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                reuseBarriers[i].srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
+                                                 | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                reuseBarriers[i].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                reuseBarriers[i].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                reuseBarriers[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                reuseBarriers[i].size                = VK_WHOLE_SIZE;
+            }
+            reuseBarriers[0].buffer = controlBuffer;
+            reuseBarriers[1].buffer = executeIndirectBuffer;
+            pLogicalDevice->vkd.CmdPipelineBarrier(
+                commandBuffer,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
+                    | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 2, reuseBarriers, 0, nullptr);
+
             pLogicalDevice->vkd.CmdFillBuffer(commandBuffer, controlBuffer, 0, VK_WHOLE_SIZE, 0);
             pLogicalDevice->vkd.CmdFillBuffer(commandBuffer, executeIndirectBuffer, 0, VK_WHOLE_SIZE, 0);
 
