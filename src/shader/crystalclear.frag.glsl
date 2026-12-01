@@ -184,11 +184,11 @@ vec4 bilateralDiff4(vec4 d, vec4 weights, float threshLow, float invThreshRange)
 
 // HDR: 'norm' is the adaptation factor (hdrNorm). Mode 5 (Linear Light) is additive, self-normalizing via the downstream luma ratio, so it stays on raw values.
 // The other modes are evaluated on normalized NEUTRAL luma in HDR so their 1.0/clamp/step reference points remain valid above SDR white.
-float applyBlendMode(float luma, float sharp, float norm)
+float applyBlendMode(float luma, float sharp, float norm, float invNorm)
 {
     if (blendMode == 5) return luma + (sharp - 0.5) * norm;
 
-    float nl = (isHDR) ? luma / norm : luma;
+    float nl = (isHDR) ? luma * invNorm : luma;
     float r;
     if (blendMode == 0)
         r =
@@ -231,6 +231,9 @@ void main()
     // Floor avoids division blowup in shadows; ceiling avoids absurd thresholds in extreme highlights.
     float hdrNorm       = (isHDR) ? clamp(lE, 0.18, 16.0) : 1.0;
     float hdrNormCapped = min(hdrNorm, 1.0); // SDR=1.0, HDR=caps at SDR white
+    // One reciprocal per pixel: HDR thresholds compare normalized values (x / hdrNorm against constant edges)
+    // instead of scaling each edge pair, which turns every smoothstep and division into a multiply. SDR folds to 1.
+    float invHdrNorm = (isHDR) ? 1.0 / hdrNorm : 1.0;
 
     // phase 1: shared 3x3 grid fetch
     vec3 a = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(-1, -1)).rgb);
@@ -264,23 +267,22 @@ void main()
     vec3 mxRGB2    = max(max(max(mxRGB, a), max(g, c)), i);
     vec3 trueMxRGB = mxRGB2;
     mxRGB += mxRGB2;
-    vec3 rgbRange       = trueMxRGB - trueMnRGB;
-    float localContrast = getLuma(rgbRange);
-    float bpLow         = 0.013 * hdrNorm;
-    float bpFadeIn      = 0.052 * hdrNorm;
-    float bpHigh        = bandPassWidth * hdrNorm;
-    float bpFadeOut     = 1.50 * hdrNorm;
-    float lowFreqFade   = smoothstep(bpLow, bpLow + bpFadeIn, localContrast);
+    // Luma is linear, so this equals getLuma(trueMxRGB - trueMnRGB). The per channel range is only formed late
+    // (chroma penalty, overshoot) from the min/max that stay live anyway, instead of keeping a third vec3 live.
+    float localMinLuma  = getLuma(trueMnRGB);
+    float localContrast = getLuma(trueMxRGB) - localMinLuma;
+    float lcN           = localContrast * invHdrNorm;
+    float lowFreqFade   = smoothstep(0.013, 0.013 + 0.052, lcN);
     float bandPassMask  = lowFreqFade;
 
     // SDR input is UNORM (float formats resolve to scRGB in getColorSpaceMode), so localContrast <= 1. With
     // bandPassWidth >= 1 the high frequency fade and the extreme contrast fade are then constant 1. Spec constant
     // conditions, so the dead code is removed at pipeline creation.
     if (isHDR || bandPassWidth < 1.0) {
-        bandPassMask *= 1.0 - smoothstep(bpHigh, bpHigh + bpFadeOut, localContrast);
+        bandPassMask *= 1.0 - smoothstep(bandPassWidth, bandPassWidth + 1.50, lcN);
     }
     if (isHDR) {
-        bandPassMask *= 1.0 - smoothstep(3.0 * hdrNorm, 5.0 * hdrNorm, localContrast);
+        bandPassMask *= 1.0 - smoothstep(3.0, 5.0, lcN);
     }
 
     // phase 1.2: full edge detection, edge mask, and micro texture mask
@@ -314,13 +316,17 @@ void main()
     float edgeVert4       = pureLumaEdgeV * 2.0 + abs(edgeVert2);
     float edgeH           = abs(edgeHorz3) + edgeHorz4;
     float edgeV           = abs(edgeVert3) + edgeVert4;
-    vec3 edgeH_rgb        = vec3(0.0);
-    vec3 edgeV_rgb        = vec3(0.0);
+    // Per channel edge disagreement for the fringe fix (phase 1.8). Reduced here so the two RGB edge vectors
+    // do not stay live through the source corrections.
+    float fringeRange     = 0.0;
     if ((enableRGBEdgeDetection == 1 || enableFringeFix == 1) && qualityLevel == 0) {
-        edgeH_rgb       = abs(b + h - 2.0 * e);
-        edgeV_rgb       = abs(d + f - 2.0 * e);
+        vec3 edgeH_rgb  = abs(b + h - 2.0 * e);
+        vec3 edgeV_rgb  = abs(d + f - 2.0 * e);
         edgeH           = max(edgeH_rgb.r, max(edgeH_rgb.g, edgeH_rgb.b));
         edgeV           = max(edgeV_rgb.r, max(edgeV_rgb.g, edgeV_rgb.b));
+        float hMin      = min(edgeH_rgb.r, min(edgeH_rgb.g, edgeH_rgb.b));
+        float vMin      = min(edgeV_rgb.r, min(edgeV_rgb.g, edgeV_rgb.b));
+        fringeRange     = max(edgeH - hMin, edgeV - vMin);
         vec3 edgeD1_rgb = abs(a + i - 2.0 * e);
         vec3 edgeD2_rgb = abs(c + g - 2.0 * e);
         lumaEdgeD1      = max(edgeD1_rgb.r, max(edgeD1_rgb.g, edgeD1_rgb.b));
@@ -362,11 +368,11 @@ void main()
         // Checkerboard transparency correction (structured alternating pattern)
         if (enableCheckerboardFix == 1) {
             float isolation    = abs(lE - crossAvg);
-            float crossUniform = 1.0 - smoothstep(0.04 * hdrNorm, 0.15 * hdrNorm, neighborSpread);
+            float crossUniform = 1.0 - smoothstep(0.04, 0.15, neighborSpread * invHdrNorm);
 
             vec3 diagAvgRGB     = (a + c + g + i) * 0.25;
-            float diagAgree     = 1.0 - smoothstep(0.03 * hdrNorm, 0.12 * hdrNorm, abs(lE - getLuma(diagAvgRGB)));
-            float crossMismatch = smoothstep(0.04 * hdrNorm, 0.15 * hdrNorm, isolation);
+            float diagAgree     = 1.0 - smoothstep(0.03, 0.12, abs(lE - getLuma(diagAvgRGB)) * invHdrNorm);
+            float crossMismatch = smoothstep(0.04, 0.15, isolation * invHdrNorm);
 
             float checkerMask = diagAgree * crossMismatch * crossUniform;
             e                 = mix(e, crossAvgRGB, checkerMask * checkerboardStrength);
@@ -376,9 +382,9 @@ void main()
         // Impulse noise despeckle (random isolated outliers)
         if (enableDespeckle == 1) {
             float isolation     = abs(lE - crossAvg); // recomputed if checkerboard modified lE
-            float neighborAgree = 1.0 - smoothstep(0.05 * hdrNorm, 0.2 * hdrNorm, neighborSpread);
+            float neighborAgree = 1.0 - smoothstep(0.05, 0.2, neighborSpread * invHdrNorm);
             float outlierMask =
-                smoothstep(despeckleThreshold * hdrNorm, despeckleThreshold * 2.5 * hdrNorm, isolation) * neighborAgree;
+                smoothstep(despeckleThreshold, despeckleThreshold * 2.5, isolation * invHdrNorm) * neighborAgree;
             float targetLuma = mix(lE, crossAvg, outlierMask);
             e                = e * (targetLuma / max(lE, 0.0001));
             lE               = targetLuma;
@@ -399,14 +405,14 @@ void main()
     // Detects artifacts by measuring green bias disagreement between center and neighbors as BC1 artifacts cause inconsistent bias within 4x4 block
     if (enableBC1Fix == 1 && qualityLevel <= 2) {
         if (localSaturation < 0.08 * hdrNorm) {
-            float bc1SatGate = 1.0 - smoothstep(0.02 * hdrNorm, 0.08 * hdrNorm, localSaturation);
+            float bc1SatGate = 1.0 - smoothstep(0.02, 0.08, localSaturation * invHdrNorm);
 
             // Bias disagreement: BC1 artifacts cause the center pixel's green bias to
             // differ from its neighbors. Intentional color has uniform bias across the area.
             float centerBias      = e.g - (e.r + e.b) * 0.5;
             float neighborBias    = crossAvgRGB.g - (crossAvgRGB.r + crossAvgRGB.b) * 0.5;
             float biasDiff        = abs(centerBias - neighborBias);
-            float bc1ArtifactMask = smoothstep(0.003 * hdrNorm, 0.015 * hdrNorm, biasDiff);
+            float bc1ArtifactMask = smoothstep(0.003, 0.015, biasDiff * invHdrNorm);
 
             float correction = clamp(centerBias, -bc1FixStrength * 0.03 * hdrNorm, bc1FixStrength * 0.03 * hdrNorm);
             e.g -= correction * bc1SatGate * bc1ArtifactMask * guardStrength;
@@ -422,7 +428,7 @@ void main()
     if (enableChromaSmooth == 1) {
         float cross_luma   = getNeutralLuma(crossAvgRGB);
         float center_luma  = getNeutralLuma(e);
-        float flatMask     = 1.0 - smoothstep(0.05 * hdrNorm, 0.25 * hdrNorm, localContrast);
+        float flatMask     = 1.0 - smoothstep(0.05, 0.25, lcN);
         float smoothAmount = flatMask * edgeMask * chromaSmoothStrength;
         // Chroma discontinuities are sharpest at BC1 block boundaries, so boost chroma smoothing there.
         if (enableBC1Fix == 1 && qualityLevel <= 2) {
@@ -436,14 +442,10 @@ void main()
     // Detects per-channel edge disagreement and desaturates fringing zones BEFORE
     // sharpening amplifies them.
     if (enableFringeFix == 1 && qualityLevel == 0) {
-        float hMax    = max(edgeH_rgb.r, max(edgeH_rgb.g, edgeH_rgb.b));
-        float hMin    = min(edgeH_rgb.r, min(edgeH_rgb.g, edgeH_rgb.b));
-        float vMax    = max(edgeV_rgb.r, max(edgeV_rgb.g, edgeV_rgb.b));
-        float vMin    = min(edgeV_rgb.r, min(edgeV_rgb.g, edgeV_rgb.b));
-        float fringe  = max(hMax - hMin, vMax - vMin);
-        float satGate = 1.0 - smoothstep(0.15 * hdrNorm, 0.4 * hdrNorm, localSaturation);
+        float fringe  = fringeRange;
+        float satGate = 1.0 - smoothstep(0.15, 0.4, localSaturation * invHdrNorm);
         float fringeMask =
-            smoothstep(0.1 * hdrNorm, 0.3 * hdrNorm, fringe) * fringeStrength * bandPassMask * satGate * edgeMask;
+            smoothstep(0.1, 0.3, fringe * invHdrNorm) * fringeStrength * bandPassMask * satGate * edgeMask;
         float lumaHere = getNeutralLuma(e);
         e              = mix(e, vec3(lumaHere), fringeMask);
         lE             = getLuma(e);
@@ -453,8 +455,8 @@ void main()
     // Removes isolated flicker pixels BEFORE sharpening amplifies them.
     if (qualityLevel <= 3 && shimmerReduction > 0.0) {
         float isolation    = abs(lE - crossAvg);
-        float shimmerChoke = 1.0 - smoothstep(0.2 * hdrNorm, 0.4 * hdrNorm, localContrast);
-        float shimmerMask  = smoothstep(0.08 * hdrNorm, 0.2 * hdrNorm, isolation) * microTextureMask * edgeMask
+        float shimmerChoke = 1.0 - smoothstep(0.2, 0.4, lcN);
+        float shimmerMask  = smoothstep(0.08, 0.2, isolation * invHdrNorm) * microTextureMask * edgeMask
                              * shimmerChoke * shimmerReduction;
         if (shimmerMask > 0.0) {
             float clampedLuma  = mix(lE, crossAvg, shimmerMask * 0.5);
@@ -619,7 +621,7 @@ void main()
     float bilateralThreshLow      = edgeThreshLow * hdrNorm;
     float bilateralThreshHighBase = edgeThreshHigh * hdrNorm;
 
-    float edgeChoke         = smoothstep(0.195 * hdrNorm, 0.585 * hdrNorm, localContrast);
+    float edgeChoke         = smoothstep(0.195, 0.585, lcN);
     float dynamicThreshHigh = mix(bilateralThreshHighBase, bilateralThreshLow + 0.026 * hdrNorm, edgeChoke);
 
     float invThreshRange = 1.0 / max(dynamicThreshHigh - bilateralThreshLow, 0.0001);
@@ -638,7 +640,7 @@ void main()
     // it's likely on the other side of an edge. Suppress its contribution to prevent halos.
     vec4 dStep1         = lumaAA - vec4(h1_raw, h2_raw, v1_raw, v2_raw);
     vec4 step1CrossDist = abs(vec4(h1_raw, h2_raw, v1_raw, v2_raw) - vec4(crossAvg));
-    vec4 step1EdgeGate  = 1.0 - smoothstep(0.12 * hdrNorm, 0.35 * hdrNorm, step1CrossDist);
+    vec4 step1EdgeGate  = 1.0 - smoothstep(0.12, 0.35, step1CrossDist * invHdrNorm);
     vec4 step1Weights   = vec4(0.5) * step1EdgeGate;
     diff += dot(bilateralDiff4(dStep1, step1Weights, bilateralThreshLow, invThreshRange), vec4(1.0)) * bilateralNorm;
 
@@ -647,12 +649,12 @@ void main()
         // suppress step2 when wide samples form a smooth monotonic gradient to reduce long range banding artifacts.
         float hSpan             = abs(h4_raw - h3_raw);
         float vSpan             = abs(v4_raw - v3_raw);
-        float gradientCoherence = smoothstep(0.01 * hdrNorm, 0.06 * hdrNorm, max(hSpan, vSpan));
+        float gradientCoherence = smoothstep(0.01, 0.06, max(hSpan, vSpan) * invHdrNorm);
         vec4 dStep2             = lumaAA - vec4(h3_raw, h4_raw, v3_raw, v4_raw);
         // Edge crossing gate for step2 (same principle as step1, wider thresholds since
         // step2 samples are at 3x distance and naturally see more variation)
         vec4 step2CrossDist = abs(vec4(h3_raw, h4_raw, v3_raw, v4_raw) - vec4(crossAvg));
-        vec4 step2EdgeGate  = 1.0 - smoothstep(0.15 * hdrNorm, 0.45 * hdrNorm, step2CrossDist);
+        vec4 step2EdgeGate  = 1.0 - smoothstep(0.15, 0.45, step2CrossDist * invHdrNorm);
         vec4 step2Weights   = vec4(0.5) * step2EdgeGate;
         diff += dot(bilateralDiff4(dStep2, step2Weights, bilateralThreshLow, invThreshRange), vec4(1.0)) * 0.0625
                 * (invGuard + guardStrength * gradientCoherence);
@@ -668,8 +670,7 @@ void main()
             wideAvg = (h1_raw + h2_raw + v1_raw + v2_raw) * 0.25;
         }
         // Halo prevention by clamping wide blur to the 3x3 bounds already computed by CAS.
-        float localMinLuma = getLuma(trueMnRGB);
-        float localMaxLuma = localMinLuma + localContrast;
+        float localMaxLuma = localMinLuma + lcN * hdrNorm; // == localContrast; keeps only lcN live this late
         wideAvg            = clamp(wideAvg, localMinLuma, localMaxLuma);
         float lcRatio      = lumaAA / max(wideAvg, 0.0001 * hdrNorm);
         float lcBoost      = pow(clamp(lcRatio, 0.25, 4.0), localContrastStrength) - 1.0;
@@ -680,7 +681,7 @@ void main()
         // BC1 fix: local contrast is the biggest amplifier of BC1 block-boundary luma steps.
         // Suppress it at 4px block edges in low-detail regions where the artifacts are visible.
         if (enableBC1Fix == 1 && qualityLevel <= 2) {
-            float lowDetail = 1.0 - smoothstep(0.06 * hdrNorm, 0.2 * hdrNorm, localContrast);
+            float lowDetail = 1.0 - smoothstep(0.06, 0.2, lcN);
             lcBoost *= mix(1.0, 1.0 - blockEdge * lowDetail, bc1FixStrength * guardStrength);
         }
         diff += lcBoost * lcMultiplier * hdrNorm * edgeMask;
@@ -693,7 +694,7 @@ void main()
 
     // localSaturation already computed in phase 1.3 from source center pixel
     if (qualityLevel <= 3) {
-        float saturationGuard = 1.0 - smoothstep(0.4 * hdrNorm, 0.9 * hdrNorm, localSaturation);
+        float saturationGuard = 1.0 - smoothstep(0.4, 0.9, localSaturation * invHdrNorm);
         diff *= invGuard + guardStrength * saturationGuard;
     }
 
@@ -701,7 +702,7 @@ void main()
     if (qualityLevel <= 3) {
         float darkSmearGuard     = (isHDR) ? (1.0 - smoothstep(0.0, 0.18, lumaAA)) : (1.0 - min(lumaAA, 1.0));
         float brightnessContrast = maxNeighborLuma - lumaAA;
-        float edgeProximityGuard = 1.0 - smoothstep(0.0, 0.15 * hdrNorm, brightnessContrast);
+        float edgeProximityGuard = 1.0 - smoothstep(0.0, 0.15, brightnessContrast * invHdrNorm);
         float combinedGuard      = min(darkSmearGuard, edgeProximityGuard);
         adjustedGuard            = invGuard + guardStrength * combinedGuard;
     }
@@ -734,8 +735,8 @@ void main()
     float maxDiffClamp = 0.15 * hdrNorm;
     diff               = clamp(diff, -maxDiffClamp, maxDiffClamp);
 
-    float blendMask = clamp(0.5 + diff / hdrNorm, 0.0, 1.0);
-    float sharpLuma = applyBlendMode(neutralLumaAA, blendMask, hdrNorm);
+    float blendMask = clamp(0.5 + diff * invHdrNorm, 0.0, 1.0);
+    float sharpLuma = applyBlendMode(neutralLumaAA, blendMask, hdrNorm, invHdrNorm);
 
     if (blendIfDark > 0 || blendIfLight < 255) {
         float blendIfD = ((float(blendIfDark) / 255.0) + 0.0001) * hdrNorm;
@@ -753,7 +754,7 @@ void main()
         finalColor = aaColor;
 
         if (enableAA == 1 && enableDebugAA == 1) {
-            float intensity = clamp(length(aaColor - eCenter) * 8.0 / hdrNorm, 0.0, 1.0);
+            float intensity = clamp(length(aaColor - eCenter) * 8.0 * invHdrNorm, 0.0, 1.0);
             finalColor      = mix(finalColor, vec3(1.0, 0.2, 0.2) * hdrNorm, intensity);
         }
     } else {
@@ -761,10 +762,12 @@ void main()
             (neutralLumaAA > 0.0001) ? mix(neutralLumaAA, sharpLuma, clarityStrength) / neutralLumaAA : 1.0;
         vec3 clarityColor = aaColor * lumaScale;
 
+        vec3 rgbRange        = trueMxRGB - trueMnRGB;
         float maxChromaRange = max(max(rgbRange.r, rgbRange.g), rgbRange.b);
 
-        float chromaNoise   = (localContrast < 0.3 * hdrNorm) ? max(0.0, maxChromaRange - localContrast) : 0.0;
-        float chromaPenalty = smoothstep(0.05 * hdrNorm, 0.2 * hdrNorm, chromaNoise);
+        // Normalized chroma noise (chromaNoise / hdrNorm), so only lcN stays live this late.
+        float chromaNoiseN  = (lcN < 0.3) ? max(0.0, maxChromaRange * invHdrNorm - lcN) : 0.0;
+        float chromaPenalty = smoothstep(0.05, 0.2, chromaNoiseN);
 
         // Compute the scalar attenuation mask first (guarantees scalar ALU, not vector)
         float casMask = (1.0 - chromaPenalty * 0.8 * guardStrength) * (invGuard + guardStrength * edgeMask)
@@ -778,7 +781,7 @@ void main()
         float overshootBoost = 1.0 + (1.0 - guardStrength) * 0.5;
 
         float overshootScale    = (isHDR) ? 0.5 : 1.0;
-        float edgeIntensityNorm = clamp(localContrast / hdrNorm, 0.0, 1.0);
+        float edgeIntensityNorm = clamp(lcN, 0.0, 1.0);
         float adaptiveTighten   = mix(1.0, 0.6, edgeIntensityNorm);
         vec3 overshoot =
             min(vec3(0.08 * hdrNorm * overshootBoost * overshootScale * adaptiveTighten),
@@ -799,7 +802,7 @@ void main()
         // phase 10.2: Contrast (S-curve based). Apply S-curve to luma only (hue preserving), then crush chroma toward neutral gray
         // in deep shadows. This hides CAS/Clarity color bleed on dark silhouettes while preserving perfect hue on midtones and highlights.
         if (contrast != 0.0) {
-            vec3 t        = finalColor / hdrNorm;
+            vec3 t        = finalColor * invHdrNorm;
             float lumaT   = getNeutralLuma(t);
             float inRange = step(0.0, lumaT) * step(lumaT, 1.0);
 
@@ -822,7 +825,7 @@ void main()
 
         // phase 10.4: Gamma / B/W tone response shaping. HDR aware.
         if (gammaAdjust != 0.0 || blackLift != 0.0 || whiteClip != 0.0) {
-            vec3 graded = finalColor / hdrNorm;
+            vec3 graded = finalColor * invHdrNorm;
             if (blackLift > 0.0) {
                 graded = graded * (1.0 - blackLift) + blackLift;
             }
@@ -847,7 +850,7 @@ void main()
             vec3 cdlSlope  = vec3(cdlSlopeR, cdlSlopeG, cdlSlopeB);
             vec3 cdlOffset = vec3(cdlOffsetR, cdlOffsetG, cdlOffsetB);
             vec3 cdlPower  = vec3(cdlPowerR, cdlPowerG, cdlPowerB);
-            vec3 cdl       = finalColor / hdrNorm;
+            vec3 cdl       = finalColor * invHdrNorm;
             cdl            = cdl * cdlSlope + cdlOffset;
             cdl            = max(cdl, 0.0);
             cdl            = pow(cdl, cdlPower);
@@ -875,7 +878,7 @@ void main()
 
         // phase 11: Split toning cinematic shadow/highlight tint.
         if (enableSplitTone == 1) {
-            float stLuma          = getNeutralLuma(finalColor) / hdrNorm;
+            float stLuma          = getNeutralLuma(finalColor) * invHdrNorm;
             float shadowWeight    = 1.0 - smoothstep(0.0, 0.5, stLuma);
             float highlightWeight = smoothstep(0.5, 1.0, stLuma);
             vec3 shadowTint       = vec3(stShadowR, stShadowG, stShadowB);
@@ -891,9 +894,9 @@ void main()
             float chroma   = max_spec - min_c;
             if (chroma > 0.0001) {
                 // Brightness gate: only very bright pixels (raised from 0.85 to 0.95)
-                float spec_mask = smoothstep(0.95 * hdrNorm, 2.0 * hdrNorm, max_spec);
+                float spec_mask = smoothstep(0.95, 2.0, max_spec * invHdrNorm);
                 // Localization gate: specular highlights stand out from neighbors (high local contrast). Flat bright surfaces have low local contrast and are skipped.
-                float localization = smoothstep(0.08 * hdrNorm, 0.25 * hdrNorm, localContrast);
+                float localization = smoothstep(0.08, 0.25, lcN);
                 spec_mask *= localization;
                 float desat_factor = 1.0 - (spec_mask * specularDesat);
                 float new_chroma   = chroma * desat_factor;
@@ -912,7 +915,7 @@ void main()
             if (finalLuma > knee) {
                 float excess = finalLuma - knee;
                 // Rational soft-clip: smoothly compresses the excess above the knee
-                float compressed = excess / (1.0 + (excess / knee) * toneCurve);
+                float compressed = excess / (1.0 + ((isHDR) ? excess * invHdrNorm : excess / knee) * toneCurve);
                 finalColor *= (knee + compressed) / finalLuma;
                 finalLuma = knee + compressed;
             }
@@ -951,7 +954,7 @@ void main()
         // phase 15: Debanding breaks up color banding in flat/gradient regions by adding a small amount of the shared noise,
         // weighted toward low local-contrast areas where banding is visible, protected from real edges. Reuses localContrast, edgeMask, and noise.
         if (enableDeband == 1) {
-            float flatMask   = 1.0 - smoothstep(0.004 * hdrNorm, 0.025 * hdrNorm, localContrast);
+            float flatMask   = 1.0 - smoothstep(0.004, 0.025, lcN);
             float debandMask = flatMask * edgeMask;
             // Direction aware debanding, when one edge axis dominates, boost amplitude we know where bands run. In ambiguity back off.
             float dirClarity = max(edgeH, edgeV) / max(edgeTotal, 0.0001);
@@ -965,13 +968,13 @@ void main()
 
         if (enableFilmGrain == 1 && qualityLevel <= 3) {
             // HDR: Normalize by hdrNorm so SDR white maps to 0.5 (peak of HVS curve), or scRGB SDR white at 1.0 hits the zero-crossing of 4*luma*(1-luma).
-            float normalizedLuma = (isHDR) ? finalLuma / max(hdrNorm, 0.0001) : finalLuma;
+            float normalizedLuma = (isHDR) ? finalLuma * invHdrNorm : finalLuma;
             float lumaForGrain   = clamp(normalizedLuma * 0.5, 0.0, 1.0);
             float hvsLumaWeight  = 4.0 * lumaForGrain * (1.0 - lumaForGrain);
 
             float baseFloor = 0.15;
 
-            float textureBoost = smoothstep(0.02 * hdrNorm, 0.12 * hdrNorm, localContrast) * 0.85;
+            float textureBoost = smoothstep(0.02, 0.12, lcN) * 0.85;
             float spatialGrain = baseFloor + textureBoost;
 
             // 1 - smoothstep(0, 0.8 r, x), reusing rcpRange from the edge mask (1 / 0.8 = 1.25).
@@ -982,7 +985,7 @@ void main()
             float casDelta            = max(abs(casDeltaFinal.r), max(abs(casDeltaFinal.g), abs(casDeltaFinal.b)));
             float sharpeningIntensity = max(clarityDelta, casDelta);
 
-            float sharpeningFade = 1.0 - smoothstep(0.12 * hdrNorm, 0.46 * hdrNorm, sharpeningIntensity);
+            float sharpeningFade = 1.0 - smoothstep(0.12, 0.46, sharpeningIntensity * invHdrNorm);
 
             perceptualMask = hvsLumaWeight * spatialGrain * edgeFade * sharpeningFade;
 
@@ -995,7 +998,7 @@ void main()
 
         // phase 17: Contrast-adaptive dithering boosted in flat/low-contrast areas where banding is visible and reduced in textured areas where it's imperceptible. Reuses localContrast and shared noise.
         if (enableDithering == 1) {
-            float flatBoost   = 1.0 - smoothstep(0.01 * hdrNorm, 0.08 * hdrNorm, localContrast);
+            float flatBoost   = 1.0 - smoothstep(0.01, 0.08, lcN);
             float ditherScale = (isHDR) ? 0.15 : 1.0;
             float ditherAmp   = 0.0019607843 * hdrNormCapped * mix(0.6, 1.6, flatBoost) * ditherScale;
 
@@ -1011,23 +1014,23 @@ void main()
 
         // phase18: debug overlays
         if (enableAA == 1 && enableDebugAA == 1) {
-            float intensity = clamp(length(aaColor - eCenter) * 8.0 / hdrNorm, 0.0, 1.0);
+            float intensity = clamp(length(aaColor - eCenter) * 8.0 * invHdrNorm, 0.0, 1.0);
             finalColor      = mix(finalColor, vec3(1.0, 0.2, 0.2) * hdrNorm, intensity);
         }
 
         if (enableDebugCAS == 1) {
-            float intensity = clamp(length(casDeltaFinal) * casStrength * 2.0 / hdrNorm, 0.0, 1.0);
+            float intensity = clamp(length(casDeltaFinal) * casStrength * 2.0 * invHdrNorm, 0.0, 1.0);
             finalColor      = mix(finalColor, vec3(0.2, 1.0, 0.2) * hdrNorm, intensity);
         }
 
         if (enableDebugClarity == 1) {
             float clarityEffect = abs(sharpLuma - neutralLumaAA) * clarityStrength;
-            float intensity     = clamp(clarityEffect * 20.0 / hdrNorm, 0.0, 1.0);
+            float intensity     = clamp(clarityEffect * 20.0 * invHdrNorm, 0.0, 1.0);
             finalColor          = mix(finalColor, vec3(0.0, 0.8, 1.0) * hdrNorm, intensity);
         }
 
         if (enableFilmGrain == 1 && enableDebugGrain == 1) {
-            float m = clamp(finalGrainIntensity * 25.0 / hdrNorm, 0.0, 1.0);
+            float m = clamp(finalGrainIntensity * 25.0 * invHdrNorm, 0.0, 1.0);
 
             vec3 heatLow  = vec3(0.0, 0.0, 0.2);
             vec3 heatMid  = vec3(0.0, 0.8, 0.9);
