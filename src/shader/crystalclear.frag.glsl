@@ -271,11 +271,17 @@ void main()
     float bpHigh        = bandPassWidth * hdrNorm;
     float bpFadeOut     = 1.50 * hdrNorm;
     float lowFreqFade   = smoothstep(bpLow, bpLow + bpFadeIn, localContrast);
-    float highFreqFade  = 1.0 - smoothstep(bpHigh, bpHigh + bpFadeOut, localContrast);
-    float bandPassMask  = lowFreqFade * highFreqFade;
+    float bandPassMask  = lowFreqFade;
 
-    float extremeContrastFade = 1.0 - smoothstep(3.0 * hdrNorm, 5.0 * hdrNorm, localContrast);
-    bandPassMask *= extremeContrastFade;
+    // SDR input is UNORM (float formats resolve to scRGB in getColorSpaceMode), so localContrast <= 1. With
+    // bandPassWidth >= 1 the high frequency fade and the extreme contrast fade are then constant 1. Spec constant
+    // conditions, so the dead code is removed at pipeline creation.
+    if (isHDR || bandPassWidth < 1.0) {
+        bandPassMask *= 1.0 - smoothstep(bpHigh, bpHigh + bpFadeOut, localContrast);
+    }
+    if (isHDR) {
+        bandPassMask *= 1.0 - smoothstep(3.0 * hdrNorm, 5.0 * hdrNorm, localContrast);
+    }
 
     // phase 1.2: full edge detection, edge mask, and micro texture mask
     float crossMaxSM    = max(lH, lE);
@@ -323,7 +329,11 @@ void main()
     float maxOrthoEdge      = max(edgeH, edgeV);
     float maxDiag           = max(lumaEdgeD1, lumaEdgeD2);
     float maxCombinedEdge   = max(maxOrthoEdge, maxDiag);
-    float edgeMask          = 1.0 - smoothstep(rangeMaxClamped, rangeMaxClamped * 4.0, maxCombinedEdge);
+    // rangeMaxClamped >= fxaaEdgeThreshold * lE > 0 (lE > 0.0001 past the early exit), so the reciprocal is safe.
+    // Shared with the film grain edgeFade. Equivalent to 1 - smoothstep(r, 4r, maxCombinedEdge).
+    float rcpRange          = 1.0 / rangeMaxClamped;
+    float edgeMaskT         = clamp((maxCombinedEdge * rcpRange - 1.0) * (1.0 / 3.0), 0.0, 1.0);
+    float edgeMask          = 1.0 - edgeMaskT * edgeMaskT * (3.0 - 2.0 * edgeMaskT);
     float isDiagonalEdge    = smoothstep(0.6, 0.85, lumaDiagRatio);
     float edgeTotal         = edgeH + edgeV;
     float totalEdgeEnergy   = edgeTotal + lumaEdgeD1 + lumaEdgeD2;
@@ -481,12 +491,17 @@ void main()
     vec3 invAmp      = inversesqrt(max(ampRGB, 0.0001));
     invAmp           = min(invAmp, vec3(4.0));
     vec3 P           = invAmp * peak;
-    vec3 tightWindow = (b + d) + (f + h);
-    vec3 casDeltaRGB = (4.0 * e - tightWindow) / (P - 4.0);
+    // 4 * (e - (b + d + f + h) / 4) == 4e - (b + d + f + h): reuses crossAvgRGB instead of a second neighbor sum.
+    vec3 casDeltaRGB = 4.0 * (e - crossAvgRGB) / (P - 4.0);
+
+    // lE is final from here on. One reciprocal shared by the oiliness and silhouette gates.
+    float rcpLE = 1.0 / max(lE, 0.0001);
+
     // Phase 3.5: directional coherence gate to suppress amplification of compression artifacts (DCT ringing, oiliness etc.)
     float oilinessGate = 1.0;
     if (qualityLevel <= 2) {
-        float invCenterLuma   = 1.0 / max(lE, 0.01 * hdrNorm);
+        // SDR: 1 / max(lE, 0.01) == min(1 / max(lE, 0.0001), 100). HDR keeps its own clamp, which depends on hdrNorm.
+        float invCenterLuma   = (isHDR) ? 1.0 / max(lE, 0.01 * hdrNorm) : min(rcpLE, 100.0);
         float sobelX          = ((lC + lF + lF + lI) - (lA + lD + lD + lG)) * invCenterLuma;
         float sobelY          = ((lG + lH + lH + lI) - (lA + lB + lB + lC)) * invCenterLuma;
         float gradMagSq       = sobelX * sobelX + sobelY * sobelY;
@@ -697,9 +712,9 @@ void main()
     float silhouetteGate = 1.0;
     if (qualityLevel <= 2) {
         float minCrossLuma = min(min(lB, lH), min(lD, lF));
-        float silLow       = 0.005 * lE;
-        float silHigh      = 0.05 * lE;
-        silhouetteGate     = smoothstep(silLow, silHigh, minCrossLuma);
+        // smoothstep(0.005 lE, 0.05 lE, x) == smoothstep(0.005, 0.05, x / lE), reusing rcpLE.
+        float silT         = clamp((minCrossLuma * rcpLE - 0.005) * (1.0 / 0.045), 0.0, 1.0);
+        silhouetteGate     = silT * silT * (3.0 - 2.0 * silT);
         diff *= invGuard + guardStrength * silhouetteGate;
     }
 
@@ -959,7 +974,9 @@ void main()
             float textureBoost = smoothstep(0.02 * hdrNorm, 0.12 * hdrNorm, localContrast) * 0.85;
             float spatialGrain = baseFloor + textureBoost;
 
-            float edgeFade = 1.0 - smoothstep(0.0, rangeMaxClamped * 0.8, maxCombinedEdge);
+            // 1 - smoothstep(0, 0.8 r, x), reusing rcpRange from the edge mask (1 / 0.8 = 1.25).
+            float edgeFadeT = clamp(maxCombinedEdge * rcpRange * 1.25, 0.0, 1.0);
+            float edgeFade  = 1.0 - edgeFadeT * edgeFadeT * (3.0 - 2.0 * edgeFadeT);
 
             float clarityDelta        = abs(sharpLuma - neutralLumaAA);
             float casDelta            = max(abs(casDeltaFinal.r), max(abs(casDeltaFinal.g), abs(casDeltaFinal.b)));
