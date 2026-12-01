@@ -56,6 +56,10 @@ namespace vkBasalt
             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 
         // Barrier 2: Output UNDEFINED -> TRANSFER_DST
+        // The layout transition must come after the previous user of the image. For a real swapchain image that is
+        // the acquire, whose semaphore this submit waits on at a later stage than TOP_OF_PIPE, so a TOP_OF_PIPE
+        // source let the transition race it (SYNC-HAZARD-WRITE-AFTER-READ against vkAcquireNextImageKHR).
+        // ALL_COMMANDS chains with that wait and with earlier frames using a fake output image.
         barrier.image         = outputImages[imageIndex];
         barrier.srcAccessMask = 0;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -63,8 +67,8 @@ namespace vkBasalt
         barrier.newLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 
         pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
-            1, &barrier);
+            commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+            nullptr, 1, &barrier);
 
         // Execute Copy
         pLogicalDevice->vkd.CmdCopyImage(
