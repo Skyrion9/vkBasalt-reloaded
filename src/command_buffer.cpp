@@ -136,7 +136,8 @@ namespace vkBasalt
 
                 // Only transition the source images for compute passes. If lastEffectWroteToReal is false, FrameAnalyzer reads from fake images
                 // which are already in SHADER_READ_ONLY_OPTIMAL (left by the previous effect), so no transition is needed.
-                // If true, it reads from real images which are in COLOR_ATTACHMENT_OPTIMAL (left by the graphics pass).
+                // If true, it reads from real images, which the last effect left in PRESENT_SRC_KHR: as last in chain its final barrier
+                // (SimpleEffect, Cmaa2Effect) or its render pass finalLayout (clarity, SMAA, NitCalibration) ends there.
                 if (anyComputePassEnabled) {
                     VkImageMemoryBarrier barrier = {};
                     barrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -152,7 +153,7 @@ namespace vkBasalt
                     if (pLogicalSwapchain->lastEffectWroteToReal) {
                         barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
                         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                        barrier.oldLayout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                        barrier.oldLayout     = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
                         barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                         barrier.image         = pLogicalSwapchain->images[i];
                     } else {
