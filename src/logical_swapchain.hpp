@@ -36,6 +36,10 @@ namespace vkBasalt
         VkFormat destFormat;
         VkColorSpaceKHR destColorSpace;
         bool autoHdrActive                 = false;
+        // Whether AutoHDR was requested when this swapchain was created, whether or not the HDR mutation was
+        // possible (SDR display, X11 surface, no HDR10 format). Reloads compare against this, not autoHdrActive,
+        // so an unachievable request does not force a swapchain recreation on every rebuild.
+        bool autoHdrWanted = false;
         bool swapchainMutableFormat        = false;
         VkImageUsageFlags actualImageUsage = 0; // The actual usage flags the swapchain images were created with
 

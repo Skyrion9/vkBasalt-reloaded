@@ -142,7 +142,7 @@ namespace vkBasalt
             g_triggerScreenshot = true;
         }
 
-        // rebuildEffectChain already detects the autoHdr flip against autoHdrActive and forces the
+        // rebuildEffectChain already detects the autoHdr flip against autoHdrWanted and forces the
         // swapchain rebuild plus passthrough reset, so we only write the config here.
         if (!anyBinding && isKeyPressed(autoHdrKeySymbol)) {
             if (!autoHdrPressed) {

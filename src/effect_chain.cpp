@@ -753,8 +753,11 @@ namespace vkBasalt
         auto autoHdrOpt       = pConfig->getOption<std::string>("autoHdr", "on");
         bool autoHdrConfigEnabled = (autoHdrOpt == "on" || autoHdrOpt == "true" || autoHdrOpt == "1");
         bool forceHdrPgo          = (std::getenv("VKBASALT_FORCE_HDR_PGO") != nullptr);
-        if (srcCsm == ColorSpaceMode::SDR_SRGB
-            && (autoHdrConfigEnabled || forceHdrPgo) != pLogicalSwapchain->autoHdrActive) {
+        // Compare against the request the swapchain was created with, not autoHdrActive: when the HDR mutation is
+        // impossible (SDR display, X11 surface, no HDR10 format) autoHdrActive stays false and every reload or
+        // live preview would otherwise recreate the swapchain.
+        const bool autoHdrWantedNow = (srcCsm == ColorSpaceMode::SDR_SRGB) && (autoHdrConfigEnabled || forceHdrPgo);
+        if (autoHdrWantedNow != pLogicalSwapchain->autoHdrWanted) {
             Logger::debug("AutoHDR config changed, forcing swapchain rebuild to apply format change...");
             pLogicalSwapchain->forceSwapchainRebuild = true;
 

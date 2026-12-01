@@ -793,6 +793,9 @@ namespace vkBasalt
         // Skip HDR mutation on X11/Xwayland surfaces as X11 compositors don't support HDR.
         bool isX11Surface = (surfIt != g_surfaceMap.end() && surfIt->second.type == SurfacePlatformInfo::Type::Xlib);
 
+        // Same expression rebuildEffectChain uses to detect an AutoHDR toggle; see LogicalSwapchain::autoHdrWanted.
+        pLogicalSwapchain->autoHdrWanted = (srcCsm == ColorSpaceMode::SDR_SRGB) && (autoHdrEnabled || forceHdrPgo);
+
         Logger::trace(
             "CreateSwapchainKHR: autoHdr config='" + autoHdrOpt + "' forceHdrPgo=" + std::to_string(forceHdrPgo)
             + " passthroughActive=" + std::to_string(pLogicalSwapchain->passthroughActive)
