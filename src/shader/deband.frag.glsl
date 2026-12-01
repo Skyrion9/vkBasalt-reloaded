@@ -30,7 +30,7 @@ layout(constant_id = 1) const float screenHeight        = 1080;
 layout(constant_id = 2) const float reverseScreenWidth  = 1.0 / 1920.0;
 layout(constant_id = 3) const float reverseScreenHeight = 1.0 / 1080.0;
 layout(constant_id = 4) const float debandAvgdiff       = 3.4;
-layout(constant_id = 5) const float debandMaxdiff       = 6.8;
+layout(constant_id = 5) const float debandMaxdiff       = 31.5;
 layout(constant_id = 6) const float debandMiddiff       = 3.3;
 layout(constant_id = 7) const float range               = 16.0;
 layout(constant_id = 8) const int iterations            = 4;
@@ -103,9 +103,9 @@ void analyze_pixels(
 
 void main()
 {
-    // Normalize thresholds to [0,1]
+    // Normalize thresholds to [0,1]. All three are 8 bit code values, as in upstream ReShade Deband 2.0.
     float avgdiff = debandAvgdiff / 255.0;
-    float maxdiff = debandMaxdiff / 55.0;
+    float maxdiff = debandMaxdiff / 255.0;
     float middiff = debandMiddiff / 255.0;
 
     vec4 ori_alpha = textureLod(img, texcoord, 0.0f);

@@ -128,13 +128,13 @@ namespace vkBasalt
             {.key        = "debandMaxdiff",
              .label      = "Max Diff Threshold",
              .type       = ParamType::Float,
-             .defaultVal = 6.8,
+             .defaultVal = 31.5,
              .minVal     = 0.0,
-             .maxVal     = 40.0,
-             .step       = 0.1,
+             .maxVal     = 185.0,
+             .step       = 0.5,
              .category   = "Debanding",
-             .tooltip    = "Maximum allowed difference between any single neighbor. Prevents debanding from bleeding "
-                           "across strong edges. Higher = less protection. Default 6.8.",
+             .tooltip    = "Maximum allowed difference between any single neighbor, in 8 bit code values. Prevents "
+                           "debanding from bleeding across strong edges. Higher = less protection. Default 31.5.",
              SPEC(5, debandMaxdiff)},
 
             {.key        = "debandMiddiff",
