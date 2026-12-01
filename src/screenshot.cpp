@@ -480,6 +480,9 @@ namespace vkBasalt
             cleanupPending();
             return;
         }
+        // Command buffers are dispatchable: layers below this one (validation, capture tools) look them up by
+        // the loader dispatch pointer, which a layer allocated handle only gets when the layer copies it in.
+        initializeDispatchTable(cmdBuf, pDevice->device);
 
         VkCommandBufferBeginInfo beginInfo = {};
         beginInfo.sType                    = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
