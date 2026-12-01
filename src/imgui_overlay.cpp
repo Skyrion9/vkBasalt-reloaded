@@ -636,6 +636,7 @@ namespace vkBasalt
         // Games that hide the system cursor (FPS titles, pointer confinement) leave no visible cursor unless we render one ourselves.
         ImGui::GetIO().MouseDrawCursor = true;
 
+        sampleEffectTimings();
         drawUI();
 
         ImGui::Render();

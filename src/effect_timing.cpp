@@ -32,6 +32,7 @@ namespace vkBasalt
             return;
         }
 
+        generation++;
         const uint32_t wantQueries = static_cast<uint32_t>(names.size()) * 2;
 
         // Reuse the pool when the layout is unchanged, so soft rebuilds don't churn Vulkan objects.
@@ -121,6 +122,7 @@ namespace vkBasalt
             const uint64_t end   = raw[s * 2 + 1] & mask;
             const uint64_t delta = (end - start) & mask;
             const float ms       = static_cast<float>(static_cast<double>(delta) * dev->timestampPeriod) / 1e6f;
+            slots[s].lastGpuMs   = ms;
             slots[s].gpuMs       = ema(slots[s].gpuMs, ms);
             slots[s].gpuPeakMs   = std::max(ms, slots[s].gpuPeakMs * kPeakDecay);
         }
@@ -129,6 +131,7 @@ namespace vkBasalt
         const uint64_t last  = raw[queriesPerImage - 1] & mask;
         totalGpuMs           = ema(
             totalGpuMs, static_cast<float>(static_cast<double>((last - first) & mask) * dev->timestampPeriod) / 1e6f);
+        readSerial++;
 
         static uint32_t s_logCounter = 0;
         if ((s_logCounter++ % 300) == 0) {

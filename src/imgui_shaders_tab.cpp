@@ -502,6 +502,8 @@ namespace vkBasalt
             return;
         }
 
+        drawFp16EffectControl(selectedEffect);
+
         const auto& params = selectedEffect->getParamDescs();
 
         // Quality level gating (CrystalClear and future effects with quality tiers)

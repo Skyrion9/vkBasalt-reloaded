@@ -84,6 +84,9 @@ namespace vkBasalt
         void drawStyleTab();
         void drawStatsTab();
         void drawPerformanceSection();
+        void sampleEffectTimings();
+        void drawFp16EffectControl(Effect* effect);
+        void drawFp16Settings();
         void drawChainPanel();
         void drawEffectParamsPanel();
         void drawParamWidget(const EffectParamDesc* p, Effect* selectedEffect);
@@ -118,6 +121,27 @@ namespace vkBasalt
         LogicalDevice* m_pDevice;
         LogicalSwapchain* m_pSwapchain;
         Config* m_pConfig;
+
+        // FP16 before/after comparison for the per effect precision control (Shaders tab). Raw GPU ms per effect
+        // name from timingMain, kept as a rolling window and restarted whenever the chain is re-recorded.
+        static constexpr size_t kFp16Window = 60; // samples per side of the comparison
+        static constexpr int kFp16Settle    = 10; // samples skipped after a rebuild (pipeline first use)
+        struct Fp16Compare
+        {
+            std::string effect; // empty when no comparison is running
+            bool beforeFp16       = false;
+            bool afterFp16        = false;
+            bool haveBefore       = false;
+            bool done             = false;
+            float beforeMs        = 0.0f;
+            float afterMs         = 0.0f;
+            uint64_t generationAt = 0; // timing generation when the setting changed
+        };
+        Fp16Compare m_fp16Cmp;
+        std::unordered_map<std::string, std::vector<float>> m_timingHistory;
+        uint64_t m_timingReadSerial = 0;
+        uint64_t m_timingGeneration = 0;
+        int m_timingSettle          = 0;
 
         static std::string doubleToConfigString(double val);
         std::atomic<bool> m_isOpen{false};

@@ -15,6 +15,7 @@ namespace vkBasalt
         float gpuMs     = 0.0f;
         float cpuMs     = 0.0f;
         float gpuPeakMs = 0.0f;
+        float lastGpuMs = 0.0f; // raw sample of the latest read, for windowed averages (FP16 comparison)
     };
 
     // Command buffers are recorded once with SIMULTANEOUS_USE_BIT, so timestamp queries must be
@@ -33,6 +34,10 @@ namespace vkBasalt
         float totalGpuMs = 0.0f;
         float totalCpuMs = 0.0f;
         float buildMs    = 0.0f;
+        // readSerial counts successful reads (one new sample per slot each); generation counts re-recordings, so
+        // a reader can tell a new sample and a rebuilt chain apart without comparing floats.
+        uint64_t readSerial = 0;
+        uint64_t generation = 0;
 
         // Per image index: set once a command buffer carrying that image's CmdResetQueryPool has been
         // submitted. Each image owns its own query range, so one submitted image says nothing about

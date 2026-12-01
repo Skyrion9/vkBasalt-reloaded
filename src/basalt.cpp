@@ -1186,6 +1186,15 @@ namespace vkBasalt
                 g_triggerScreenshot.store(true);
             }
 
+            // Test only: VKBASALT_TEST_FP16_BENCH_AT_FRAME=N starts the Settings tab FP16 test at frame N, so it can
+            // run headless under the validation layer.
+            static const uint64_t s_fp16BenchFrame = []() -> uint64_t {
+                const char* v = std::getenv("VKBASALT_TEST_FP16_BENCH_AT_FRAME");
+                return v ? std::strtoull(v, nullptr, 10) : 0;
+            }();
+            if (s_fp16BenchFrame != 0 && frameNumber == s_fp16BenchFrame) g_triggerFp16Bench.store(true);
+
+
             if (processHotkeysAndReloads(pConfig, swapchainMap, g_overlayManager)) {
                 LogicalDevice* pDev = deviceMap[GetKey(queue)].get();
                 l.unlock(); // Release lock before blocking GPU work to prevent deadlock with CreateSwapchainKHR
@@ -1287,6 +1296,20 @@ namespace vkBasalt
                 if (it != swapchainMap.end()) {
                     localSwapchains.emplace_back(it->first, it->second);
                 }
+            }
+
+            // FP16 benchmark lifetime (Settings tab). Creation and release use the shared command pool and the
+            // creation waits for the queue once, so both happen here under globalLock; tick() below only submits.
+            for (auto& [sc, lsc] : localSwapchains) {
+                if (lsc->fp16Bench && lsc->fp16Bench->state() != Fp16Benchmark::State::Running
+                    && lsc->fp16Bench->hasGpuResources()) {
+                    lsc->fp16Bench->releaseGpuResources();
+                }
+            }
+            if (!localSwapchains.empty() && g_triggerFp16Bench.exchange(false)) {
+                LogicalSwapchain* lsc = localSwapchains.front().second.get();
+                lsc->fp16Bench.reset();
+                lsc->fp16Bench = std::make_unique<Fp16Benchmark>(pLogicalDevice.get(), lsc, pConfig.get());
             }
         }
 
@@ -1483,6 +1506,10 @@ namespace vkBasalt
             } else if (useNoEffectChain) {
                 pLogicalSwapchain->timingBypass.markSubmitted(index);
             }
+
+            // Submitted after the chain on the same queue, so it never delays the game's frame start; it only
+            // adds one CrystalClear pass per frame while the Settings tab test runs.
+            if (pLogicalSwapchain->fp16Bench) pLogicalSwapchain->fp16Bench->tick();
 
             // ImGui use return value to decide semaphore swap not isOverlayOpen() as the overlay may close itself during rendering.
             if (g_overlayManager.renderOverlay(pLogicalDevice.get(), pLogicalSwapchain, swapchain, index)) {

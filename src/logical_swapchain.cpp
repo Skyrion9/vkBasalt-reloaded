@@ -5,6 +5,7 @@ namespace vkBasalt
 {
     void LogicalSwapchain::destroy()
     {
+        fp16Bench.reset(); // waits for its own fence before freeing
         computePasses.clear();
         computePassGraveyard.clear();
         effects.clear();

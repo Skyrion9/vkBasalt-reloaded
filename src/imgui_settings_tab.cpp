@@ -327,6 +327,8 @@ namespace vkBasalt
         ImGui::Spacing();
         ImGui::Separator();
 
+        drawFp16Settings();
+
         ImGui::Text("Behavior");
         ImGui::Spacing();
 
