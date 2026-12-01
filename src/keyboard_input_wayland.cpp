@@ -2,7 +2,6 @@
 
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
-#include "fractional-scale-client-header.h"
 #include <wayland-client-core.h>
 #include <wayland-client-protocol.h>
 #include <wayland-util.h>
@@ -79,15 +78,10 @@ namespace vkBasalt
         std::vector<std::pair<xkb_keysym_t, bool>> key_events; // (keysym, is_pressed)
         struct zwp_relative_pointer_manager_v1* relative_manager  = nullptr;
         struct zwp_relative_pointer_v1* relative_pointer          = nullptr;
-        struct wp_fractional_scale_manager_v1* fractional_manager = nullptr;
-        struct wp_fractional_scale_v1* fractional_scale           = nullptr;
-        float fractional_scale_value                              = 0.0f; // 0 = not yet received from compositor
 
         ~wayland_display()
         {
             wl_pressed_keys.clear();
-            if (fractional_scale) wp_fractional_scale_v1_destroy(fractional_scale);
-            if (fractional_manager) wp_fractional_scale_manager_v1_destroy(fractional_manager);
             if (relative_pointer) zwp_relative_pointer_v1_destroy(relative_pointer);
             if (relative_manager) zwp_relative_pointer_manager_v1_destroy(relative_manager);
             for (auto& out : outputs) {
@@ -111,7 +105,6 @@ namespace vkBasalt
     // while the display is alive; at unload the objects are simply left to the exiting process.
     static std::map<struct wl_display*, wayland_display>& displays = *new std::map<struct wl_display*, wayland_display>();
     static int g_outputScale      = 1; // Tracks the maximum scale across all displays
-    static bool g_winePointerOnly = false;
 
     // Absolute motion older than this while relative motion keeps arriving means
     // the compositor is delivering relative only movement. Both streams share the compositor clock,
@@ -189,11 +182,7 @@ namespace vkBasalt
                 }
             }
         }
-        // Windowed: the compositor's preferred scale for the surface when we have it, else assume the game renders
-        // at its output's density.
-        for (const auto& [display, wayland] : displays) {
-            if (wayland.fractional_scale_value > 0.5f) return wayland.fractional_scale_value;
-        }
+        // Windowed: assume the game renders at its output's density.
         for (const auto& [display, wayland] : displays) {
             for (const auto& out : wayland.outputs) {
                 if (out->logicalWidth > 0 && out->physicalWidth > 0)
@@ -205,11 +194,11 @@ namespace vkBasalt
 
     float getWaylandUIScale()
     {
-        // Compositor reported fractional scale (dynamic, always check first)
+        // Outputs' physical / logical width once the compositor has reported them (fractional scaling).
         for (const auto& [display, wayland] : displays) {
-            if (wayland.fractional_scale_value > 0.5f) {
-                Logger::debug("Using compositor fractional scale: " + std::to_string(wayland.fractional_scale_value));
-                return wayland.fractional_scale_value;
+            for (const auto& out : wayland.outputs) {
+                if (out->logicalWidth > 0 && out->physicalWidth > 0)
+                    return static_cast<float>(out->physicalWidth) / static_cast<float>(out->logicalWidth);
             }
         }
 
@@ -288,16 +277,6 @@ namespace vkBasalt
     }
 
     static const struct zwp_relative_pointer_v1_listener relative_pointer_listener = {relative_pointer_motion};
-
-    // Fractional scale listener: compositor tells us the preferred scale (x120)
-    static void fractional_scale_preferred(void* data, struct wp_fractional_scale_v1*, uint32_t scale)
-    {
-        auto* wayland                   = static_cast<wayland_display*>(data);
-        wayland->fractional_scale_value = static_cast<float>(scale) / 120.0f;
-        Logger::debug("wp_fractional_scale preferred_scale: " + std::to_string(wayland->fractional_scale_value));
-    }
-
-    static const struct wp_fractional_scale_v1_listener fractional_scale_listener = {fractional_scale_preferred};
 
     static void seat_handle_capabilities(void* data, struct wl_seat* seat, uint32_t caps);
     static void seat_handle_name(void* data, struct wl_seat* seat, const char* name);
@@ -646,8 +625,10 @@ namespace vkBasalt
             wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland->relative_manager), wayland->queue);
             Logger::debug("Bound relative_pointer_manager");
         }
-        // Outputs are bound in Wine safe mode too: they are new objects on our own queue, unlike the fractional
-        // scale object, which would collide with one Wine may already own for the game's surface.
+        // Outputs are bound in Wine safe mode too: they are new objects on our own queue. The layer never creates
+        // objects on the game's own surface (a wp_fractional_scale_v1 there would collide with the one SDL3, GLFW,
+        // Chromium/CEF or Wine may own and kill the app's connection with a protocol error); the output sizes give
+        // the scale instead.
         if (strcmp(interface, wl_output_interface.name) == 0) {
             auto info    = std::make_unique<wayland_display::output_info>();
             info->output = static_cast<struct wl_output*>(
@@ -663,32 +644,26 @@ namespace vkBasalt
             wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland->xdg_output_manager), wayland->queue);
             ensureXdgOutputs(wayland);
         }
-        if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0 && !g_winePointerOnly) {
-            wayland->fractional_manager = static_cast<struct wp_fractional_scale_manager_v1*>(
-                wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1));
-            wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland->fractional_manager), wayland->queue);
-            Logger::debug("Bound wp_fractional_scale_manager_v1");
-        }
     }
 
     static void registry_handle_global_remove(void* data, struct wl_registry* registry, uint32_t name) {}
 
     static bool g_registryInitialized          = false;
     static struct wl_display* g_pendingDisplay = nullptr;
-    static struct wl_surface* g_pendingSurface = nullptr;
     static std::mutex g_waylandMutex;
 
     void initWaylandInput(void* display_ptr, void* surface_ptr)
     {
+        // surface_ptr is the game's own wl_surface. Deliberately unused: the layer creates nothing on it (see
+        // registry_handle_global), so it can never collide with objects the game owns for that surface.
+        (void) surface_ptr;
         auto* display = static_cast<struct wl_display*>(display_ptr);
-        auto* surface = static_cast<struct wl_surface*>(surface_ptr);
         if (!display || displays.find(display) != displays.end()) return;
 
         // Only store pointers. Don't create queue or do any Wayland operations here. The game's event loop may not be ready. Everything is deferred to ensureWaylandRegistryBound() which runs on the first QueuePresentKHR when the game is fully initialized.
         displays[display].ref   = 1;
         displays[display].queue = nullptr;
         g_pendingDisplay        = display;
-        g_pendingSurface        = surface;
         g_registryInitialized   = false;
 
         Logger::debug("Wayland input: display registered, deferring all Wayland setup.");
@@ -696,7 +671,6 @@ namespace vkBasalt
 
     void initWaylandPointerOnly(void* display_ptr, void* surface_ptr)
     {
-        g_winePointerOnly = true;
         initWaylandInput(display_ptr, surface_ptr);
         Logger::debug("Wayland pointer-only input registered for Wine/Proton.");
     }
@@ -715,7 +689,6 @@ namespace vkBasalt
     static void ensureWineSafeWaylandRegistry()
     {
         struct wl_display* display = g_pendingDisplay;
-        struct wl_surface* surface = g_pendingSurface;
 
         if (!display || displays.find(display) == displays.end()) return;
 
@@ -746,17 +719,6 @@ namespace vkBasalt
 
         // Process only events that Wine's Wayland reader has already placed on our private queue.
         wl_display_dispatch_queue_pending(display, wayland.queue);
-
-        // The fractional scale manager can arrive after the first pending dispatch.
-        if (!g_winePointerOnly && wayland.fractional_manager && surface && !wayland.fractional_scale) {
-            wayland.fractional_scale =
-                wp_fractional_scale_manager_v1_get_fractional_scale(wayland.fractional_manager, surface);
-            if (wayland.fractional_scale) {
-                wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland.fractional_scale), wayland.queue);
-                wp_fractional_scale_v1_add_listener(wayland.fractional_scale, &fractional_scale_listener, &wayland);
-                wl_display_flush(display);
-            }
-        }
     }
 
     void ensureWaylandRegistryBound()
@@ -789,22 +751,7 @@ namespace vkBasalt
         wl_display_roundtrip_queue(display, wayland.queue);
         wl_registry_destroy(registry);
 
-        // Create fractional scale object for the game's surface. The compositor will respond with a preferred_scale event.
-        if (wayland.fractional_manager && g_pendingSurface && !wayland.fractional_scale) {
-            wayland.fractional_scale =
-                wp_fractional_scale_manager_v1_get_fractional_scale(wayland.fractional_manager, g_pendingSurface);
-            wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland.fractional_scale), wayland.queue);
-            wp_fractional_scale_v1_add_listener(wayland.fractional_scale, &fractional_scale_listener, &wayland);
-            // Roundtrip to receive the preferred_scale event immediately
-            wl_display_roundtrip_queue(display, wayland.queue);
-            Logger::debug("Created wp_fractional_scale_v1 for surface");
-        }
-
-        Logger::debug(
-            "Wayland registry bound. Output scale: " + std::to_string(g_outputScale)
-            + (wayland.fractional_scale_value > 0
-                   ? " (fractional: " + std::to_string(wayland.fractional_scale_value) + ")"
-                   : ""));
+        Logger::debug("Wayland registry bound. Output scale: " + std::to_string(g_outputScale));
     }
 
     uint32_t convertToKeySymWayland(const std::string& key)
@@ -1066,8 +1013,6 @@ namespace vkBasalt
 
         g_registryInitialized = false;
         g_pendingDisplay      = nullptr;
-        g_pendingSurface      = nullptr;
-        g_winePointerOnly     = false;
         displays.clear(); // wayland_display destructors clean up all Wayland resources
         if (context_xkb) {
             xkb_context_unref(context_xkb);
