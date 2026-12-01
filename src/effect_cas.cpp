@@ -31,8 +31,8 @@ namespace vkBasalt
         Config* pConfig,
         VkColorSpaceKHR colorSpace)
     {
-        vertexCode             = decompressShaderCached(full_screen_triangle_vert);
-        fragmentCode           = decompressShaderCached(cas_frag);
+        vertexCode   = decompressShaderCached(full_screen_triangle_vert);
+        fragmentCode = decompressShaderCached(pickFp16Shader(pLogicalDevice, pConfig, cas_frag, cas_fp16_frag));
         this->pushConstantSize = 0;
 
         ColorSpaceMode csm = getColorSpaceMode(format, colorSpace);

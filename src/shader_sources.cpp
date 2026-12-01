@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "cas.frag.h"
+#include "cas_fp16.frag.h"
 #include "clarity.frag.h"
 #include "clarity_fp16.frag.h"
 #include "clarityrcas.frag.h"
@@ -42,6 +43,10 @@ namespace vkBasalt
 {
     const CompressedShader cas_frag = {
         .data = cas_frag_zst, .compressedSize = sizeof(cas_frag_zst), .originalSize = cas_frag_spirv_size};
+    const CompressedShader cas_fp16_frag = {
+        .data           = cas_fp16_frag_zst,
+        .compressedSize = sizeof(cas_fp16_frag_zst),
+        .originalSize   = cas_fp16_frag_spirv_size};
     const CompressedShader clarity_frag = {
         .data = clarity_frag_zst, .compressedSize = sizeof(clarity_frag_zst), .originalSize = clarity_frag_spirv_size};
     const CompressedShader clarityrcas_frag = {

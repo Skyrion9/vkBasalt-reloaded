@@ -32,6 +32,7 @@ shader_src = [
 # Shaders that also get an FP16 variant (compiled again with VKB_FP16, see precision16.h). Each must be in
 # shader_src too. Effects pick the variant at creation through pickFp16Shader (shader_sources.hpp).
 shader_fp16_src = [
+    'cas.frag.glsl',
     'clarity.frag.glsl',
     'clarityrcas.frag.glsl',
     'crystalclear.frag.glsl',

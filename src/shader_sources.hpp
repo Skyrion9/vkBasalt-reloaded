@@ -13,6 +13,7 @@ namespace vkBasalt
         LogicalDevice* pLogicalDevice, Config* pConfig, const CompressedShader& fp32, const CompressedShader& fp16);
 
     extern const CompressedShader cas_frag;
+    extern const CompressedShader cas_fp16_frag;
     extern const CompressedShader clarity_frag;
     extern const CompressedShader clarity_fp16_frag;
     extern const CompressedShader clarityrcas_frag;
