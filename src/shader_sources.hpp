@@ -14,6 +14,7 @@ namespace vkBasalt
 
     extern const CompressedShader cas_frag;
     extern const CompressedShader clarity_frag;
+    extern const CompressedShader clarity_fp16_frag;
     extern const CompressedShader clarityrcas_frag;
     extern const CompressedShader crystalclear_frag;
     extern const CompressedShader crystalclear_fp16_frag;

@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
+#include "precision16.h"
 
 // clarity inspired optimized single-pass cross-convolution contrast
 // pure 9-tap architecture with gaussian bilateral weights and  smooth transitions
@@ -26,6 +27,16 @@ layout(location = 0) out vec4 fragColor;
 
 #define BILATERAL_WEIGHT(diff)           (1.0 - smoothstep(edgeThreshLow, edgeThreshHigh, abs(diff)))
 #define BILATERAL_DIFF(neighbor, weight) ((lE - neighbor) * BILATERAL_WEIGHT(lE - neighbor) * weight)
+
+#ifdef VKB_FP16
+// Packed form of BILATERAL_DIFF for four neighbors: d is the float difference lE - neighbor converted once (no
+// cancellation in half), the smoothstep weight is expanded by hand with a precomputed 1 / (high - low).
+hvec4 bilateralDiff4(hvec4 d, hfloat threshLow, hfloat invThreshRange)
+{
+    hvec4 t = clamp((abs(d) - threshLow) * invThreshRange, H(0.0), H(1.0));
+    return d * (H(1.0) - t * t * (H(3.0) - H(2.0) * t));
+}
+#endif
 
 float getLuma(vec3 rgb)
 {
@@ -79,10 +90,20 @@ void main()
     float v4_raw = getLuma(decodeToSpatial(textureLod(img, textureCoord - vec2(0.0, step2_y), 0.0).rgb));
 
     // phase 2: bilateral delta accumulation
+#ifdef VKB_FP16
+    // Thresholds are spec constants, so 1 / (high - low) folds at pipeline creation.
+    hfloat hThreshLow      = hfloat(edgeThreshLow);
+    hfloat hInvThreshRange = hfloat(1.0 / max(edgeThreshHigh - edgeThreshLow, 0.0001));
+    hvec4 dStep1           = hvec4(lE - vec4(h1_raw, h2_raw, v1_raw, v2_raw));
+    hvec4 dStep2           = hvec4(lE - vec4(h3_raw, h4_raw, v3_raw, v4_raw));
+    float diff = float(dot(bilateralDiff4(dStep1, hThreshLow, hInvThreshRange), hvec4(H(0.16)))
+                       + dot(bilateralDiff4(dStep2, hThreshLow, hInvThreshRange), hvec4(H(0.04))));
+#else
     float diff =
         (BILATERAL_DIFF(h1_raw, 0.16) + BILATERAL_DIFF(h2_raw, 0.16) + BILATERAL_DIFF(v1_raw, 0.16)
          + BILATERAL_DIFF(v2_raw, 0.16) + BILATERAL_DIFF(h3_raw, 0.04) + BILATERAL_DIFF(h4_raw, 0.04)
          + BILATERAL_DIFF(v3_raw, 0.04) + BILATERAL_DIFF(v4_raw, 0.04));
+#endif
 
     // phase 3: clarity gates and s-curve
     diff *= smoothstep(0.006 * hdrNorm, 0.018 * hdrNorm, abs(diff));
