@@ -124,8 +124,8 @@ namespace vkBasalt
         ImGui::Spacing();
 
         ImGui::Text("Cursor Area Scale");
-        ImGui::TextDisabled("Only change this if the mouse pointer is misbehaving.");
-        ImGui::TextDisabled("0 = auto-detect from display. Controls coordinate mapping only.");
+        ImGui::TextDisabled("0 = auto (recommended): matches the game's cursor from the display's real scale.");
+        ImGui::TextDisabled("Any other value overrides that and is only for a cursor that drifts from the game's.");
         auto cursorScale = m_pConfig->getOption<float>("cursorScale", -1.0f);
         if (cursorScale < 0.0f) cursorScale = m_pConfig->getOption<float>("overlayScale", 0.0f);
         ImGui::PushItemWidth(200);

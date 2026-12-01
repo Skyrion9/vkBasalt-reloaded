@@ -166,12 +166,8 @@ namespace vkBasalt
             return s_cachedScale;
         }
 
-        float sharedScale = getScaleFromEnvAndKDE();
-        if (sharedScale > 0.0f) {
-            s_cachedScale = sharedScale;
-            return sharedScale;
-        }
-
+        // Xft.dpi follows KDE's "Legacy X11 apps" setting: 96 when the compositor scales X11 apps (they render at
+        // logical size, so the overlay must not scale again), 120 at 125% when apps scale themselves.
         Display* dpy = g_gameDisplay;
         bool own     = false;
         if (!dpy) {

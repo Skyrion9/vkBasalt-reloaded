@@ -202,25 +202,9 @@ namespace vkBasalt
             }
         }
 
-        // Cache for static fallback sources (Env, KDE, wl_output integer scale). The display scale does not change during a swapchain rebuild, so we detect it once and cache it to prevent transient detection failures from resetting the scale to 1.0.
-        static float s_cachedFallbackScale = -1.0f;
-        if (s_cachedFallbackScale > 0.5f) {
-            return s_cachedFallbackScale;
-        }
-
-        float sharedScale = getScaleFromEnvAndKDE();
-        if (sharedScale > 0.0f) {
-            s_cachedFallbackScale = sharedScale;
-            return sharedScale;
-        }
-
-        if (g_outputScale > 1) {
-            s_cachedFallbackScale = static_cast<float>(g_outputScale);
-            return s_cachedFallbackScale;
-        }
-
-        s_cachedFallbackScale = 1.0f;
-        return 1.0f;
+        // Until the sizes arrive: the integer wl_output scale, else 1.0. The overlay corrects an auto UI scale once
+        // the sizes are known (ImGuiOverlay::updateInput), so this first guess only has to be harmless.
+        return g_outputScale > 1 ? static_cast<float>(g_outputScale) : 1.0f;
     }
 
     bool isWaylandInputActive()
