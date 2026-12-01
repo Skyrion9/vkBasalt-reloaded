@@ -33,7 +33,7 @@ layout(constant_id = 4) const float debandAvgdiff       = 3.4;
 layout(constant_id = 5) const float debandMaxdiff       = 31.5;
 layout(constant_id = 6) const float debandMiddiff       = 3.3;
 layout(constant_id = 7) const float range               = 16.0;
-layout(constant_id = 8) const int iterations            = 4;
+layout(constant_id = 8) const int iterations            = 3;
 
 layout(location = 0) in vec2 texcoord;
 layout(location = 0) out vec4 fragColor;
@@ -129,7 +129,9 @@ void main()
     vec3 ref_max_diff;
     vec3 ref_mid_diff1;
     vec3 ref_mid_diff2;
-    vec3 res;
+    // Running result. Each pass compares its (wider, looser) reference ring against the previous pass's output
+    // and blends into it, so every iteration removes a bit more banding instead of only the last one counting.
+    vec3 res = ori;
 
     // Compute a random angle
     float dir = rand(permute(h)) * 6.2831853;
@@ -140,7 +142,7 @@ void main()
         float dist = rand(h) * range * i;
         vec2 pt    = dist * vec2(reverseScreenWidth, reverseScreenHeight);
 
-        analyze_pixels(ori, img, texcoord, pt, o, ref_avg, ref_avg_diff, ref_max_diff, ref_mid_diff1, ref_mid_diff2);
+        analyze_pixels(res, img, texcoord, pt, o, ref_avg, ref_avg_diff, ref_max_diff, ref_mid_diff1, ref_mid_diff2);
 
         vec3 ref_avg_diff_threshold = vec3(avgdiff * i);
         vec3 ref_max_diff_threshold = vec3(maxdiff * i);
@@ -154,7 +156,7 @@ void main()
                     * clamp(3.0 * (1.0 - ref_mid_diff2 / ref_mid_diff_threshold), 0, 1),
                 vec3(0.1));
 
-        res = mix(ori, ref_avg, factor);
+        res = mix(res, ref_avg, factor);
         h   = permute(h);
     }
 

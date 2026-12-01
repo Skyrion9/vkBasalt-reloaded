@@ -501,8 +501,13 @@ fxaaHardEdgeThreshold = 0.08            # Range: 0.0-1.0
 #### Deband
 **Prefix:** `deband`
 ```ini
-debandStrength = 0.5                    # Range: 0.0-1.0
+debandAvgdiff = 3.4                     # Range: 0.0-20.0, average neighbor difference (8 bit code values), lower = more aggressive
+debandMaxdiff = 31.5                    # Range: 0.0-185.0, largest single neighbor difference, protects real edges
+debandMiddiff = 3.3                     # Range: 0.0-20.0, difference of opposite neighbor pairs
+debandRange = 16.0                      # Range: 1.0-64.0, sampling radius in pixels of the first pass
+debandIterations = 3                    # Range: 1-8, passes; each samples farther out and refines the previous one
 ```
+Each pass widens the radius (Range x pass) and loosens the thresholds, so more passes remove wider banding at a cost that grows faster than linearly (about 0.4 ms for 1 pass, 1.65 ms for 3 at 4K on an RX 6700).
 
 #### LUT (Color grading via Look-Up Table)
 **Prefix:** `lut`

@@ -164,13 +164,14 @@ namespace vkBasalt
             {.key        = "debandIterations",
              .label      = "Iterations",
              .type       = ParamType::Int,
-             .defaultVal = 4.0,
+             .defaultVal = 3.0,
              .minVal     = 1.0,
              .maxVal     = 8.0,
              .step       = 1.0,
              .category   = "Debanding",
-             .tooltip = "Number of sampling iterations per pixel (shader loop bound). Higher = smoother result, more "
-                        "GPU cost. Default 4.",
+             .tooltip    = "Number of debanding passes. Each pass samples farther out (up to Range x pass) with looser "
+                           "thresholds and refines the previous pass's result. More passes remove wider banding; cost "
+                           "grows faster than linearly because the outer passes sample far away. Default 3.",
              SPEC(8, iterations)},
         };
         return params;
