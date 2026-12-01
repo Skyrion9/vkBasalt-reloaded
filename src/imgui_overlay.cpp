@@ -34,8 +34,10 @@ namespace vkBasalt
 
     // Static cache for resolved scales. Survives overlay destruction/recreation during swapchain rebuilds. Once a valid scale is detected or explicitly set by the user.
     static float s_cachedCursorScale = -1.0f;
-    static float s_cachedUiScale     = -1.0f;
-    static float s_cachedFontScale   = -1.0f;
+    // Auto detected display scale shared by UI Scale and Font Scale, and whether it came from the config guesses
+    // rather than the live display sizes.
+    static float s_cachedAutoScale      = -1.0f;
+    static bool s_cachedAutoProvisional = true;
 
     VkDescriptorPool ImGuiOverlay::s_descriptorPool = VK_NULL_HANDLE;
     int ImGuiOverlay::s_instanceCount               = 0;
@@ -268,11 +270,17 @@ namespace vkBasalt
     void ImGuiOverlay::resolveScales()
     {
         // Scale detection helper (always available, not tied to context creation)
-        auto detectScale = [&]() -> float {
+        bool usedLiveScale = false;
+        auto detectScale   = [&]() -> float {
             float s = 1.0f;
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
             if (getenv("WAYLAND_DISPLAY") && isWaylandInputActive()) {
-                s = getWaylandUIScale();
+                // Swapchain pixels per logical unit: 1.25 for a 4K game on a 125% output, 1.0 for a game the
+                // compositor upscales from logical size. Falls back to the config guesses until the sizes arrive.
+                const float live =
+                    m_pSwapchain ? getWaylandPointerScale(static_cast<float>(m_pSwapchain->imageExtent.width)) : 0.0f;
+                usedLiveScale = live > 0.0f;
+                s             = usedLiveScale ? live : getWaylandUIScale();
             }
             if (s <= 1.001f) {
                 float x11s = getX11UIScale();
@@ -305,22 +313,25 @@ namespace vkBasalt
         m_cursorScaleExplicit = cursorCfg > 0.0f;
         Logger::debug("cursorScale: " + std::to_string(m_cursorScale));
 
-        auto uiCfg = m_pConfig->getOption<float>("uiScale", 0.0f);
-        m_uiScale  = resolveScale(uiCfg, s_cachedUiScale, 1.0f);
-        Logger::debug("uiScale: " + std::to_string(m_uiScale));
-
-        // Font Scale is an additional multiplier on top of uiScale. 0 = default 1.1
+        // UI Scale and Font Scale share one auto detected display scale. Explicit values are never cached into it,
+        // so setting either back to 0 returns to detection.
+        auto uiCfg     = m_pConfig->getOption<float>("uiScale", 0.0f);
         auto fontCfg = m_pConfig->getOption<float>("fontScale", 0.0f);
-        if (fontCfg > 0.0f) {
-            m_fontScale       = fontCfg;
-            s_cachedFontScale = fontCfg;
-        } else if (s_cachedFontScale > 0.0f) {
-            m_fontScale = s_cachedFontScale;
-        } else {
-            m_fontScale       = kDefaultFontScale;
-            s_cachedFontScale = kDefaultFontScale;
-        }
-        Logger::debug("fontScale: " + std::to_string(m_fontScale));
+        auto autoScale = [&]() -> float {
+            if (s_cachedAutoScale <= 0.0f) {
+                usedLiveScale           = false;
+                s_cachedAutoScale       = detectScale();
+                s_cachedAutoProvisional = !usedLiveScale;
+            }
+            return s_cachedAutoScale;
+        };
+        m_uiScale = uiCfg > 0.0f ? uiCfg : autoScale();
+        // Font Scale multiplies on top of UI Scale. Auto follows the display scale (1.25 at 125%) but never goes
+        // below the long standing default of 1.1, so unscaled displays keep today's text size.
+        m_fontScale = fontCfg > 0.0f ? fontCfg : std::max(kDefaultFontScale, autoScale());
+        // Detected without the live display sizes, the auto value may be wrong; updateInput corrects it once.
+        m_scaleProvisional = (uiCfg <= 0.0f || fontCfg <= 0.0f) && s_cachedAutoProvisional;
+        Logger::debug("uiScale: " + std::to_string(m_uiScale) + " fontScale: " + std::to_string(m_fontScale));
     }
 
     void ImGuiOverlay::initImGuiBackend()
@@ -558,6 +569,21 @@ namespace vkBasalt
             }
         }
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
+        if (m_scaleProvisional) {
+            const float live = getWaylandPointerScale(static_cast<float>(width));
+            if (live > 0.0f) {
+                m_scaleProvisional      = false;
+                s_cachedAutoProvisional = false;
+                if (std::abs(live - s_cachedAutoScale) > 0.01f) {
+                    Logger::debug(
+                        "Auto UI scale corrected from " + std::to_string(s_cachedAutoScale) + " to "
+                        + std::to_string(live));
+                    s_cachedAutoScale       = live;
+                    g_triggerOverlayRescale = true;
+                }
+            }
+        }
+
         if (waylandPointer) {
             // Surface coordinates are logical units; map them to swapchain pixels with the live output sizes rather
             // than the scale guessed at init, unless the user set Cursor Area Scale explicitly.

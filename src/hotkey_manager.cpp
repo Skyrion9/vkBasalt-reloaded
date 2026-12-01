@@ -201,6 +201,20 @@ namespace vkBasalt
             return true;
         }
 
+        // Auto UI scale learned the real display scale after the overlay was created (Wine safe Wayland mode gets
+        // the output sizes a few frames late): rebuild only the overlays. Their render resources may still be in
+        // use by the last overlay submission, so wait for the queue once.
+        if (g_triggerOverlayRescale.exchange(false)) {
+            for (auto& [sc, lsc] : swapchainMap) {
+                if (lsc && lsc->pLogicalDevice) {
+                    lsc->pLogicalDevice->vkd.QueueWaitIdle(lsc->pLogicalDevice->queue);
+                    break;
+                }
+            }
+            overlayManager.updateAllOverlays(pConfig.get(), true);
+            Logger::debug("Overlay rebuilt for the detected display scale.");
+        }
+
         // Hot reload (disk read, close overlay, full reinit)
         if (g_triggerHotReload.exchange(false)) {
             Logger::debug("ImGui requested hot reload via UI...");

@@ -25,6 +25,7 @@ namespace vkBasalt
     // Hotkey / UI triggers
     std::atomic<bool> g_triggerSoftReload{false};
     std::atomic<bool> g_triggerFp16Bench{false};
+    std::atomic<bool> g_triggerOverlayRescale{false};
     std::atomic<bool> g_triggerHotReload{false};
     std::atomic<bool> g_triggerPreviewReload{false};
     std::atomic<bool> g_triggerRevertReload{false};

@@ -150,6 +150,7 @@ namespace vkBasalt
         bool m_focusSearch           = false;
         float m_cursorScale          = 1.0f;
         bool m_cursorScaleExplicit   = false; // Cursor Area Scale set in the config, overrides live detection
+        bool m_scaleProvisional      = false; // auto UI/font scale not yet based on the live display sizes
         float m_uiScale              = 1.0f;
         float m_fontScale            = 1.0f;
         float m_lastWidth            = 0.0f;

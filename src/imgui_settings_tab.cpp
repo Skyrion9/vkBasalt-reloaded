@@ -154,7 +154,7 @@ namespace vkBasalt
 
         ImGui::Text("Font Scale");
         ImGui::TextDisabled("Additional multiplier for font size on top of UI Scale.");
-        ImGui::TextDisabled("0 or 1 = font scales with UI Scale. Set >1 for larger text.");
+        ImGui::TextDisabled("0 = auto: follows the display scale (at least 1.1). Set >1 for larger text.");
         auto fontScale = m_pConfig->getOption<float>("fontScale", 0.0f);
         ImGui::PushItemWidth(200);
         if (ImGui::InputFloat("##fontScale", &fontScale, 0.05f, 0.25f, "%.2f")) {
