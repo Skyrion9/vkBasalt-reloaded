@@ -33,11 +33,12 @@ namespace vkBasalt
         static uint32_t autoHdrKeySymbol =
             convertToKeySym(pConfig->getOption<std::string>("autoHdrToggleKey", "Pause"));
         static std::string cachedToggleKey, cachedReloadKey, cachedOverlayKey, cachedScreenshotKey, cachedAutoHdrKey;
-        static bool pressed         = false;
-        static bool reloadPressed   = false;
-        static bool overlayPressed  = false;
-        static bool autoHdrPressed  = false;
-        static bool skipNextPresent = false;
+        static bool pressed           = false;
+        static bool reloadPressed     = false;
+        static bool overlayPressed    = false;
+        static bool autoHdrPressed    = false;
+        static bool screenshotPressed = false;
+        static bool skipNextPresent   = false;
 
         // Read enableOnLaunch from config only once upon init, so runtime toggles don't conflict with it.
         static bool initialized = false;
@@ -138,8 +139,15 @@ namespace vkBasalt
             overlayPressed = false;
         }
 
+        // Edge triggered like the other hotkeys: the key is polled every frame, so a held key would otherwise
+        // queue a capture per frame.
         if (!anyBinding && isKeyPressed(screenshotKeySymbol)) {
-            g_triggerScreenshot = true;
+            if (!screenshotPressed) {
+                screenshotPressed   = true;
+                g_triggerScreenshot = true;
+            }
+        } else {
+            screenshotPressed = false;
         }
 
         // rebuildEffectChain already detects the autoHdr flip against autoHdrWanted and forces the
