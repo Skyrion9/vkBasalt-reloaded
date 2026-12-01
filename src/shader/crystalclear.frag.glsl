@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
+#include "precision16.h"
 
 // ===============================================================================
 // crystalclear: All-in-one spatial filter combining bilateral macro-contrast,
@@ -176,10 +177,11 @@ float getNeutralLuma(vec3 rgb)
 }
 
 // invThreshRange = 1.0 / (threshHigh - threshLow), precomputed once per pixel to avoid 16 divisions inside smoothstep. Manual smoothstep expansion.
-vec4 bilateralDiff4(vec4 d, vec4 weights, float threshLow, float invThreshRange)
+// Half safe: d is computed by a float subtraction first (no cancellation in half), the rest are weights in [0, 1].
+hvec4 bilateralDiff4(hvec4 d, hvec4 weights, hfloat threshLow, hfloat invThreshRange)
 {
-    vec4 t = clamp((abs(d) - threshLow) * invThreshRange, 0.0, 1.0);
-    return d * (1.0 - t * t * (3.0 - 2.0 * t)) * weights;
+    hvec4 t = clamp((abs(d) - threshLow) * invThreshRange, H(0.0), H(1.0));
+    return d * (H(1.0) - t * t * (H(3.0) - H(2.0) * t)) * weights;
 }
 
 // HDR: 'norm' is the adaptation factor (hdrNorm). Mode 5 (Linear Light) is additive, self-normalizing via the downstream luma ratio, so it stays on raw values.
@@ -631,20 +633,23 @@ void main()
     // Normalization: weight sum = 14 (3x3 + step1) for quality >= 2, 16 (3x3 + step1 + step2) for quality <= 1
     float bilateralNorm = (qualityLevel >= 2) ? 0.0714 : 0.0625;
 
+    hfloat hThreshLow      = hfloat(bilateralThreshLow);
+    hfloat hInvThreshRange = hfloat(invThreshRange);
+
     // 3x3 grid diffs (always active, weight sum = 12) vec4 packed for SIMD efficiency
-    vec4 dCross = lumaAA - vec4(lB, lD, lF, lH);
-    vec4 dDiag  = lumaAA - vec4(lA, lC, lG, lI);
-    float diff  = (dot(bilateralDiff4(dCross, vec4(2.0), bilateralThreshLow, invThreshRange), vec4(1.0))
-                   + dot(bilateralDiff4(dDiag, vec4(1.0), bilateralThreshLow, invThreshRange), vec4(1.0)))
-                  * bilateralNorm;
+    hvec4 dCross = hvec4(lumaAA - vec4(lB, lD, lF, lH));
+    hvec4 dDiag  = hvec4(lumaAA - vec4(lA, lC, lG, lI));
+    float diff   = float(dot(bilateralDiff4(dCross, hvec4(H(2.0)), hThreshLow, hInvThreshRange), hvec4(H(1.0)))
+                         + dot(bilateralDiff4(dDiag, hvec4(H(1.0)), hThreshLow, hInvThreshRange), hvec4(H(1.0))))
+                 * bilateralNorm;
 
     // Edge crossing gate: if a wide sample deviates significantly from the local crossaverage,
     // it's likely on the other side of an edge. Suppress its contribution to prevent halos.
-    vec4 dStep1         = lumaAA - vec4(h1_raw, h2_raw, v1_raw, v2_raw);
-    vec4 step1CrossDist = abs(vec4(h1_raw, h2_raw, v1_raw, v2_raw) - vec4(crossAvg));
-    vec4 step1EdgeGate  = 1.0 - smoothstep(0.12, 0.35, step1CrossDist * invHdrNorm);
-    vec4 step1Weights   = vec4(0.5) * step1EdgeGate;
-    diff += dot(bilateralDiff4(dStep1, step1Weights, bilateralThreshLow, invThreshRange), vec4(1.0)) * bilateralNorm;
+    hvec4 dStep1         = hvec4(lumaAA - vec4(h1_raw, h2_raw, v1_raw, v2_raw));
+    vec4 step1CrossDist  = abs(vec4(h1_raw, h2_raw, v1_raw, v2_raw) - vec4(crossAvg));
+    hvec4 step1EdgeGate  = H(1.0) - smoothstep(H(0.12), H(0.35), hvec4(step1CrossDist * invHdrNorm));
+    hvec4 step1Weights   = hvec4(H(0.5)) * step1EdgeGate;
+    diff += float(dot(bilateralDiff4(dStep1, step1Weights, hThreshLow, hInvThreshRange), hvec4(H(1.0)))) * bilateralNorm;
 
     // Step2 wide diffs (Perfect/Ultra only) vec4 packed
     if (qualityLevel <= 1) {
@@ -652,13 +657,13 @@ void main()
         float hSpan             = abs(h4_raw - h3_raw);
         float vSpan             = abs(v4_raw - v3_raw);
         float gradientCoherence = smoothstep(0.01, 0.06, max(hSpan, vSpan) * invHdrNorm);
-        vec4 dStep2             = lumaAA - vec4(h3_raw, h4_raw, v3_raw, v4_raw);
+        hvec4 dStep2            = hvec4(lumaAA - vec4(h3_raw, h4_raw, v3_raw, v4_raw));
         // Edge crossing gate for step2 (same principle as step1, wider thresholds since
         // step2 samples are at 3x distance and naturally see more variation)
         vec4 step2CrossDist = abs(vec4(h3_raw, h4_raw, v3_raw, v4_raw) - vec4(crossAvg));
-        vec4 step2EdgeGate  = 1.0 - smoothstep(0.15, 0.45, step2CrossDist * invHdrNorm);
-        vec4 step2Weights   = vec4(0.5) * step2EdgeGate;
-        diff += dot(bilateralDiff4(dStep2, step2Weights, bilateralThreshLow, invThreshRange), vec4(1.0)) * 0.0625
+        hvec4 step2EdgeGate = H(1.0) - smoothstep(H(0.15), H(0.45), hvec4(step2CrossDist * invHdrNorm));
+        hvec4 step2Weights  = hvec4(H(0.5)) * step2EdgeGate;
+        diff += float(dot(bilateralDiff4(dStep2, step2Weights, hThreshLow, hInvThreshRange), hvec4(H(1.0)))) * 0.0625
                 * (invGuard + guardStrength * gradientCoherence);
     }
 
