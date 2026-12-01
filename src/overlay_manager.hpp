@@ -60,5 +60,9 @@ namespace vkBasalt
         std::unordered_map<VkSwapchainKHR, std::shared_ptr<ImGuiOverlay>> m_overlayMap;
         std::unordered_map<VkSwapchainKHR, std::vector<VkCommandBuffer>> m_commandBuffersMap;
         std::unordered_map<VkSwapchainKHR, std::vector<VkSemaphore>> m_semaphoresMap;
+        // One fence per image, signaled by that image's last overlay submission. Re-acquiring an image does not
+        // prove its previous GPU work finished (mailbox can hand back an image that was replaced before display),
+        // so the command buffer may only be reset once this fence is signaled.
+        std::unordered_map<VkSwapchainKHR, std::vector<VkFence>> m_fencesMap;
     };
 } // namespace vkBasalt

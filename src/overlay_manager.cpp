@@ -49,6 +49,15 @@ namespace vkBasalt
         m_overlayMap[swapchain]        = overlay;
         m_commandBuffersMap[swapchain] = allocateCommandBuffer(pDevice, pSwapchain->imageCount);
         m_semaphoresMap[swapchain]     = createSemaphores(pDevice, pSwapchain->imageCount);
+
+        // Created signaled so the first frame of every image passes the wait without blocking.
+        auto& fences = m_fencesMap[swapchain];
+        fences.assign(pSwapchain->imageCount, VK_NULL_HANDLE);
+        VkFenceCreateInfo fenceInfo = {
+            .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
+        for (auto& fence : fences) {
+            pDevice->vkd.CreateFence(pDevice->device, &fenceInfo, nullptr, &fence);
+        }
     }
 
     bool OverlayManager::renderOverlay(
@@ -66,6 +75,11 @@ namespace vkBasalt
         }
 
         VkCommandBuffer overlayCmdBuf = m_commandBuffersMap[swapchain][imageIndex];
+        // Normally already signaled (the image's previous frame finished long ago), so this costs nothing; it only
+        // blocks when resetting would otherwise hit a command buffer that is still pending.
+        VkFence overlayFence = m_fencesMap[swapchain][imageIndex];
+        pDevice->vkd.WaitForFences(pDevice->device, 1, &overlayFence, VK_TRUE, UINT64_MAX);
+        pDevice->vkd.ResetFences(pDevice->device, 1, &overlayFence);
         pDevice->vkd.ResetCommandBuffer(overlayCmdBuf, 0);
 
         VkCommandBufferBeginInfo beginInfo = {};
@@ -96,7 +110,7 @@ namespace vkBasalt
         overlaySubmitInfo.signalSemaphoreCount = 1;
         overlaySubmitInfo.pSignalSemaphores    = &overlaySem;
 
-        pDevice->vkd.QueueSubmit(pDevice->queue, 1, &overlaySubmitInfo, VK_NULL_HANDLE);
+        pDevice->vkd.QueueSubmit(pDevice->queue, 1, &overlaySubmitInfo, overlayFence);
         return true;
     }
 
@@ -108,6 +122,19 @@ namespace vkBasalt
             m_lastActiveTab        = it->second->getActiveTab();
         }
         m_overlayMap.erase(swapchain);
+
+        // Let in flight overlay submissions finish before their command buffers are freed.
+        if (m_fencesMap.count(swapchain)) {
+            auto& fences = m_fencesMap[swapchain];
+            if (!fences.empty()) {
+                pDevice->vkd.WaitForFences(
+                    pDevice->device, static_cast<uint32_t>(fences.size()), fences.data(), VK_TRUE, UINT64_MAX);
+            }
+            for (auto fence : fences) {
+                pDevice->vkd.DestroyFence(pDevice->device, fence, nullptr);
+            }
+            m_fencesMap.erase(swapchain);
+        }
 
         if (m_commandBuffersMap.count(swapchain)) {
             auto& cmds = m_commandBuffersMap[swapchain];
