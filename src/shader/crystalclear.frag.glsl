@@ -257,6 +257,8 @@ void main()
     vec3 eCenter = e;
 
     float crossAvg = (lB + lH + lD + lF) * 0.25;
+    // Luma is linear, so getLuma of the diagonal average equals the average of the diagonal lumas.
+    float diagLumaSum = lA + lC + lG + lI;
 
     // phase 1.1: min/max, local contrast, band-pass, macro edge choke mask
     vec3 mnRGB     = min(min(min(d, e), min(f, b)), h);
@@ -370,13 +372,13 @@ void main()
             float isolation    = abs(lE - crossAvg);
             float crossUniform = 1.0 - smoothstep(0.04, 0.15, neighborSpread * invHdrNorm);
 
-            vec3 diagAvgRGB     = (a + c + g + i) * 0.25;
-            float diagAgree     = 1.0 - smoothstep(0.03, 0.12, abs(lE - getLuma(diagAvgRGB)) * invHdrNorm);
+            float diagAgree     = 1.0 - smoothstep(0.03, 0.12, abs(lE - diagLumaSum * 0.25) * invHdrNorm);
             float crossMismatch = smoothstep(0.04, 0.15, isolation * invHdrNorm);
 
             float checkerMask = diagAgree * crossMismatch * crossUniform;
-            e                 = mix(e, crossAvgRGB, checkerMask * checkerboardStrength);
-            lE                = getLuma(e);
+            float checkerMix  = checkerMask * checkerboardStrength;
+            e                 = mix(e, crossAvgRGB, checkerMix);
+            lE                = mix(lE, crossAvg, checkerMix); // getLuma(crossAvgRGB) == crossAvg
         }
 
         // Impulse noise despeckle (random isolated outliers)
@@ -520,7 +522,7 @@ void main()
         bool isHorizontal = edgeH > edgeV;
 
         float subpixNSWE     = crossAvg * 4.0;
-        float subpixNWSWNESE = lA + lC + lG + lI;
+        float subpixNWSWNESE = diagLumaSum;
         float subpixA        = subpixNSWE * 2.0 + subpixNWSWNESE;
         float subpixB        = subpixA * 0.08333333 - lE;
         float subpixRcpRange = 1.0 / max(crossRange, 0.0001);
