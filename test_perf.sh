@@ -35,6 +35,10 @@
 #   --hdr MODE            run the effects' HDR path: pq, hlg or scrgb (VKBASALT_TEST_FORCE_COLORSPACE).
 #                         vkcube stays SDR, so the image looks wrong but is deterministic and the HDR shader
 #                         variant is what gets measured. Case names get an @MODE suffix.
+#   --fp16 on|off         force the FP16 (on) or FP32 (off) shader variants through VKBASALT_FP16, so both
+#                         can be measured on one build. Default: the layer decides (FP16 where supported).
+#                         'on' adds an @fp16 suffix to case names; 'off' keeps plain names, comparable with
+#                         builds that had no FP16 variants.
 #   --capture DIR         save EXR before/after screenshots per case into DIR/<case>/ instead of timing
 #   --capture-frame N     frame to capture (default: 300)
 #   --build-dir DIR       build directory with src/ and config/ (default: build)
@@ -90,6 +94,7 @@ KEEP_LOGS=""
 VISIBLE=0
 PERF_WSI=x11
 HDR_MODE=""
+FP16_MODE=""
 CAPTURE_DIR=""
 CAPTURE_FRAME=300
 CAPTURE_WRITE_BUDGET=90 # seconds the screenshot writer may take after the capture frame
@@ -235,6 +240,7 @@ while [ $# -gt 0 ]; do
         --cases-file) while read -r c; do CASES+=("$c"); done < <(read_cases_file "$2"); shift 2 ;;
         --set) GLOBAL_KEYS+=("$2"); shift 2 ;;
         --hdr) HDR_MODE="$2"; shift 2 ;;
+        --fp16) FP16_MODE="$2"; shift 2 ;;
         --capture) CAPTURE_DIR="$2"; shift 2 ;;
         --capture-frame) CAPTURE_FRAME="$2"; shift 2 ;;
         --build-dir) BUILD_DIR="$2"; shift 2 ;;
@@ -332,6 +338,10 @@ case "$HDR_MODE" in
     "" | pq | hlg | scrgb) ;;
     *) echo "--hdr must be pq, hlg or scrgb (got '$HDR_MODE')" >&2; exit 2 ;;
 esac
+case "$FP16_MODE" in
+    "" | on | off) ;;
+    *) echo "--fp16 must be on or off (got '$FP16_MODE')" >&2; exit 2 ;;
+esac
 
 if [ ${#CASES[@]} -eq 0 ] || [ "$WANT_ALL" = 1 ]; then
     while read -r c; do CASES+=("$c"); done < <(default_matrix)
@@ -343,6 +353,7 @@ cmd="./test_perf.sh"
 cmd+=" --width $WIDTH --height $HEIGHT --duration $DURATION"
 for k in "${GLOBAL_KEYS[@]}"; do cmd+=" --set $k"; done
 [ -n "$HDR_MODE" ] && cmd+=" --hdr $HDR_MODE"
+[ -n "$FP16_MODE" ] && cmd+=" --fp16 $FP16_MODE"
 [ -n "$CAPTURE_DIR" ] && cmd+=" --capture $CAPTURE_DIR --capture-frame $CAPTURE_FRAME"
 [ -n "$OUT_CSV" ] && cmd+=" --out $OUT_CSV"
 [ -n "$COMPARE_CSV" ] && cmd+=" --compare $COMPARE_CSV --tolerance $TOLERANCE"
@@ -412,6 +423,8 @@ run_vkcube() {
         VKBASALT_LOG_LEVEL=debug RADV_DEBUG=shaderstats MESA_SHADER_CACHE_DISABLE=true
     )
     [ -n "$HDR_MODE" ] && envs+=(VKBASALT_TEST_FORCE_COLORSPACE="$HDR_MODE")
+    [ "$FP16_MODE" = on ] && envs+=(VKBASALT_FP16=1)
+    [ "$FP16_MODE" = off ] && envs+=(VKBASALT_FP16=0)
     [ -n "$capdir" ] && envs+=(VKBASALT_SCREENSHOT_AT_FRAME="$CAPTURE_FRAME")
 
     if [ -z "$capdir" ]; then
@@ -467,6 +480,7 @@ for spec in "${CASES[@]}"; do
     IFS=':' read -r name effect keys <<< "$spec"
     [ -n "$name" ] && [ -n "$effect" ] || { echo "Bad case '$spec' (expected name:effect[:k=v,...])" >&2; exit 2; }
     [ -n "$HDR_MODE" ] && name="$name@$HDR_MODE"
+    [ "$FP16_MODE" = on ] && name="$name@fp16"
     chain="$(echo "$effect" | tr '+' ':')"
 
     extra=""
