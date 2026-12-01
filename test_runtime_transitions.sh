@@ -51,6 +51,9 @@ export VKBASALT_FORCE_HDR_PGO=1
 export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LOADER_DEBUG=all
 export VKBASALT_LOG_LEVEL=debug
+# Private reload trigger. Every process running the layer (a game or launcher on the desktop) polls and consumes
+# the default /tmp/vkbasalt_reload_trigger, which steals stage reloads at random and reloads those apps as well.
+export VKBASALT_RELOAD_TRIGGER="/tmp/vkbasalt_reload_trigger.test.$$"
 export VK_LAYER_SETTINGS_PATH=/tmp/vk_layer_settings.txt
 
 # Simplified validation settings: 'verbose' causes OOM/segfaults on llvmpipe in CI.
@@ -75,7 +78,7 @@ VK_PID=""
 
 # Installed before vkcube launches. Any early exit under set -e must still reap the child,
 cleanup() {
-    rm -f /tmp/vkbasalt_reload_trigger
+    rm -f "$VKBASALT_RELOAD_TRIGGER"
     if [ -n "${VK_PID:-}" ] && kill -0 "$VK_PID" 2>/dev/null; then
         kill -TERM "$VK_PID" 2>/dev/null || true
         for i in {1..20}; do
@@ -153,7 +156,7 @@ STAGE_FAILURES=0
 wait_for_stage_settled() {
     local from_line="$1" expected="$2" _ eff settled
     for _ in $(seq 150); do
-        if [ ! -e /tmp/vkbasalt_reload_trigger ]; then
+        if [ ! -e "$VKBASALT_RELOAD_TRIGGER" ]; then
             local new_log
             new_log="$(tail -n +"$((from_line + 1))" "$STDERR_LOG" 2>/dev/null || true)"
             settled=true
@@ -193,9 +196,9 @@ run_stage() {
     touch "$CONFIG_PATH"
     
     # Trigger reload via the magic file mechanism.
-    # The layer checks for /tmp/vkbasalt_reload_trigger every frame in vkBasalt_QueuePresentKHR.
+    # The layer checks for $VKBASALT_RELOAD_TRIGGER every frame in vkBasalt_QueuePresentKHR.
     # This is 100% reliable, works on Wayland/X11/Proton, and doesn't interfere with signal handlers.
-    touch /tmp/vkbasalt_reload_trigger
+    touch "$VKBASALT_RELOAD_TRIGGER"
     sleep 2 # Wait for swapchain rebuild / effect chain realloc to finish
     # Slow hosts (CI containers, a headless compositor rebuilding HDR swapchains under load) can need longer:
     # keep waiting up to 15 s more until the trigger was consumed and the log shows what the checks below expect.

@@ -1161,9 +1161,15 @@ namespace vkBasalt
             std::unique_lock<std::mutex> l(globalLock);
 
             // CI/Test script reload trigger. Alternative to SIGUSR1 (which breaks runtime Proton/Wine). Touching this file triggers a hot reload.
+            // Every process running the layer polls the same default path and consumes it, so a test with its own
+            // VKBASALT_RELOAD_TRIGGER path neither loses triggers to other apps nor reloads them.
+            static const std::string s_reloadTriggerPath = []() -> std::string {
+                const char* v = std::getenv("VKBASALT_RELOAD_TRIGGER");
+                return (v && *v) ? v : "/tmp/vkbasalt_reload_trigger";
+            }();
             struct stat st;
-            if (stat("/tmp/vkbasalt_reload_trigger", &st) == 0) {
-                unlink("/tmp/vkbasalt_reload_trigger"); // Consume the trigger
+            if (stat(s_reloadTriggerPath.c_str(), &st) == 0) {
+                unlink(s_reloadTriggerPath.c_str()); // Consume the trigger
                 g_triggerHotReload.store(true);
             }
 
