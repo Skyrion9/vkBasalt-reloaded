@@ -1,4 +1,7 @@
 #include "frame_analyzer.hpp"
+#include "image_view.hpp"
+#include "image.hpp"
+#include "buffer.hpp"
 
 #include <cstring>
 #include <iterator>
@@ -45,11 +48,11 @@ namespace vkBasalt
         auto dev  = m_pDevice->device;
 
         // SSBOs
-        m_histBuffer = SimpleComputePass::createDeviceLocalBuffer(
+        m_histBuffer = createDeviceLocalBuffer(
             m_pDevice, HIST_SIZE, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, m_histMemory);
-        m_waveBuffer = SimpleComputePass::createDeviceLocalBuffer(
+        m_waveBuffer = createDeviceLocalBuffer(
             m_pDevice, SCOPE_SIZE, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, m_waveMemory);
-        m_vecBuffer = SimpleComputePass::createDeviceLocalBuffer(
+        m_vecBuffer = createDeviceLocalBuffer(
             m_pDevice, SCOPE_SIZE, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, m_vecMemory);
 
         // Active flag buffer
@@ -85,10 +88,10 @@ namespace vkBasalt
 
         // Output images
         for (int i = 0; i < SCOPE_COUNT; i++) {
-            m_scopeImages[i] = SimpleComputePass::createImage(
+            m_scopeImages[i] = createDeviceLocalImage(
                 m_pDevice, SCOPE_DIM, SCOPE_DIM, VK_FORMAT_R8G8B8A8_UNORM,
                 VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, m_scopeMemory[i]);
-            m_scopeViews[i] = SimpleComputePass::createImageView(m_pDevice, m_scopeImages[i], VK_FORMAT_R8G8B8A8_UNORM);
+            m_scopeViews[i] = createImageView(m_pDevice, m_scopeImages[i], VK_FORMAT_R8G8B8A8_UNORM);
         }
 
         // Input image views + sampler - Use UNORM view to prevent hardware sRGB decode (shader handles color space via colorSpaceMode).
@@ -98,7 +101,7 @@ namespace vkBasalt
 
         m_inputViews.resize(m_inputImages.size());
         for (size_t i = 0; i < m_inputImages.size(); i++)
-            m_inputViews[i] = SimpleComputePass::createImageView(
+            m_inputViews[i] = createImageView(
                 m_pDevice, m_inputImages[i], viewFormat, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT,
                 VK_IMAGE_USAGE_SAMPLED_BIT);
 

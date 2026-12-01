@@ -1,5 +1,8 @@
 #include "simple_compute_pass.hpp"
 #include "memory.hpp"
+#include "image_view.hpp"
+#include "image.hpp"
+#include "buffer.hpp"
 #include "logical_device.hpp"
 #include "logger.hpp"
 #include <cstring>
@@ -21,41 +24,6 @@ namespace vkBasalt
             pLogicalDevice->vkd.DestroyDescriptorSetLayout(pLogicalDevice->device, descriptorSetLayout, nullptr);
         if (shaderModule != VK_NULL_HANDLE)
             pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, shaderModule, nullptr);
-    }
-
-    VkBuffer SimpleComputePass::createDeviceLocalBuffer(
-        LogicalDevice* pDevice, VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceMemory& memory)
-    {
-        VkBufferCreateInfo info = {};
-        info.sType              = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        info.size               = size;
-        info.usage              = usage;
-        info.sharingMode        = VK_SHARING_MODE_EXCLUSIVE;
-
-        VkBuffer buffer = VK_NULL_HANDLE;
-        VkResult result = pDevice->vkd.CreateBuffer(pDevice->device, &info, nullptr, &buffer);
-        if (result != VK_SUCCESS) {
-            Logger::err("SimpleComputePass: CreateBuffer failed");
-            return VK_NULL_HANDLE;
-        }
-
-        VkMemoryRequirements memReqs;
-        pDevice->vkd.GetBufferMemoryRequirements(pDevice->device, buffer, &memReqs);
-
-        VkMemoryAllocateInfo allocInfo = {};
-        allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocInfo.allocationSize       = memReqs.size;
-        allocInfo.memoryTypeIndex =
-            findMemoryTypeIndex(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-
-        result = pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &memory);
-        if (result != VK_SUCCESS) {
-            pDevice->vkd.DestroyBuffer(pDevice->device, buffer, nullptr);
-            return VK_NULL_HANDLE;
-        }
-
-        pDevice->vkd.BindBufferMemory(pDevice->device, buffer, memory, 0);
-        return buffer;
     }
 
     VkBuffer SimpleComputePass::createHostVisibleBuffer(
@@ -92,91 +60,22 @@ namespace vkBasalt
         return buffer;
     }
 
-    VkImage SimpleComputePass::createImage(
-        LogicalDevice* pDevice,
-        uint32_t width,
-        uint32_t height,
-        VkFormat format,
-        VkImageUsageFlags usage,
-        VkDeviceMemory& memory)
-    {
-        VkImageCreateInfo info = {};
-        info.sType             = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        info.imageType         = VK_IMAGE_TYPE_2D;
-        info.format            = format;
-        info.extent            = {.width = width, .height = height, .depth = 1};
-        info.mipLevels         = 1;
-        info.arrayLayers       = 1;
-        info.samples           = VK_SAMPLE_COUNT_1_BIT;
-        info.tiling            = VK_IMAGE_TILING_OPTIMAL;
-        info.usage             = usage;
-        info.sharingMode       = VK_SHARING_MODE_EXCLUSIVE;
-        info.initialLayout     = VK_IMAGE_LAYOUT_UNDEFINED;
-
-        VkImage image   = VK_NULL_HANDLE;
-        VkResult result = pDevice->vkd.CreateImage(pDevice->device, &info, nullptr, &image);
-        if (result != VK_SUCCESS) return VK_NULL_HANDLE;
-
-        VkMemoryRequirements memReqs;
-        pDevice->vkd.GetImageMemoryRequirements(pDevice->device, image, &memReqs);
-
-        VkMemoryAllocateInfo allocInfo = {};
-        allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocInfo.allocationSize       = memReqs.size;
-        allocInfo.memoryTypeIndex =
-            findMemoryTypeIndex(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-
-        result = pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &memory);
-        if (result != VK_SUCCESS) {
-            pDevice->vkd.DestroyImage(pDevice->device, image, nullptr);
-            return VK_NULL_HANDLE;
-        }
-
-        pDevice->vkd.BindImageMemory(pDevice->device, image, memory, 0);
-        return image;
-    }
-
-    VkImageView SimpleComputePass::createImageView(
-        LogicalDevice* pDevice,
-        VkImage image,
-        VkFormat format,
-        VkImageViewType viewType,
-        VkImageAspectFlags aspect,
-        VkImageUsageFlags usage)
-    {
-        VkImageViewUsageCreateInfo usageInfo = {};
-        usageInfo.sType                      = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
-        usageInfo.usage                      = usage;
-
-        VkImageViewCreateInfo info = {};
-        info.sType                 = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        info.pNext                 = (usage != 0) ? &usageInfo : nullptr;
-        info.image                 = image;
-        info.viewType              = viewType;
-        info.format                = format;
-        info.subresourceRange      = {
-            .aspectMask = aspect, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1};
-        VkImageView view = VK_NULL_HANDLE;
-        pDevice->vkd.CreateImageView(pDevice->device, &info, nullptr, &view);
-        return view;
-    }
-
     VkBuffer SimpleComputePass::createDeviceLocalBuffer(VkDeviceSize size, VkBufferUsageFlags usage)
     {
         VkDeviceMemory mem = VK_NULL_HANDLE;
-        return createDeviceLocalBuffer(pLogicalDevice, size, usage, mem);
+        return vkBasalt::createDeviceLocalBuffer(pLogicalDevice, size, usage, mem);
     }
 
     VkImage SimpleComputePass::createImage(
         uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage, VkDeviceMemory& memory)
     {
-        return createImage(pLogicalDevice, width, height, format, usage, memory);
+        return createDeviceLocalImage(pLogicalDevice, width, height, format, usage, memory);
     }
 
     VkImageView SimpleComputePass::createImageView(
         VkImage image, VkFormat format, VkImageViewType viewType, VkImageAspectFlags aspect, VkImageUsageFlags usage)
     {
-        return createImageView(pLogicalDevice, image, format, viewType, aspect, usage);
+        return vkBasalt::createImageView(pLogicalDevice, image, format, viewType, aspect, usage);
     }
 
     void SimpleComputePass::transitionImageLayout(

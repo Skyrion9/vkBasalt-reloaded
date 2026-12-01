@@ -1,4 +1,5 @@
 #include "image.hpp"
+#include "logger.hpp"
 #include "command_buffer.hpp"
 #include "logical_device.hpp"
 #include "memory.hpp"
@@ -12,6 +13,52 @@
 
 namespace vkBasalt
 {
+    VkImage createDeviceLocalImage(
+        LogicalDevice* pLogicalDevice,
+        uint32_t width,
+        uint32_t height,
+        VkFormat format,
+        VkImageUsageFlags usage,
+        VkDeviceMemory& memory)
+    {
+        VkImageCreateInfo info = {
+            .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .imageType     = VK_IMAGE_TYPE_2D,
+            .format        = format,
+            .extent        = {.width = width, .height = height, .depth = 1},
+            .mipLevels     = 1,
+            .arrayLayers   = 1,
+            .samples       = VK_SAMPLE_COUNT_1_BIT,
+            .tiling        = VK_IMAGE_TILING_OPTIMAL,
+            .usage         = usage,
+            .sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+        VkImage image = VK_NULL_HANDLE;
+        if (pLogicalDevice->vkd.CreateImage(pLogicalDevice->device, &info, nullptr, &image) != VK_SUCCESS) {
+            Logger::err("createDeviceLocalImage: CreateImage failed");
+            return VK_NULL_HANDLE;
+        }
+        VkMemoryRequirements memReqs;
+        pLogicalDevice->vkd.GetImageMemoryRequirements(pLogicalDevice->device, image, &memReqs);
+        const uint32_t typeIndex =
+            findMemoryType(pLogicalDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (typeIndex == kNoMemoryType) {
+            Logger::err("createDeviceLocalImage: no device local memory type for the image");
+            pLogicalDevice->vkd.DestroyImage(pLogicalDevice->device, image, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        VkMemoryAllocateInfo allocInfo = {
+            .sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .allocationSize  = memReqs.size,
+            .memoryTypeIndex = typeIndex};
+        if (pLogicalDevice->vkd.AllocateMemory(pLogicalDevice->device, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
+            pLogicalDevice->vkd.DestroyImage(pLogicalDevice->device, image, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        pLogicalDevice->vkd.BindImageMemory(pLogicalDevice->device, image, memory, 0);
+        return image;
+    }
+
     std::vector<VkImage> createImages(
         LogicalDevice* pLogicalDevice,
         uint32_t count,

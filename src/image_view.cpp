@@ -11,6 +11,31 @@
 
 namespace vkBasalt
 {
+    VkImageView createImageView(
+        LogicalDevice* pLogicalDevice,
+        VkImage image,
+        VkFormat format,
+        VkImageViewType viewType,
+        VkImageAspectFlags aspect,
+        VkImageUsageFlags usage)
+    {
+        if (image == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+        VkImageViewUsageCreateInfo usageInfo = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = usage};
+        // Identity swizzle (zero initialised): storage image views must not swizzle (VUID-VkWriteDescriptorSet-descriptorType-00336).
+        VkImageViewCreateInfo info = {
+            .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .pNext            = (usage != 0) ? &usageInfo : nullptr,
+            .image            = image,
+            .viewType         = viewType,
+            .format           = format,
+            .subresourceRange = {
+                .aspectMask = aspect, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1}};
+        VkImageView view = VK_NULL_HANDLE;
+        pLogicalDevice->vkd.CreateImageView(pLogicalDevice->device, &info, nullptr, &view);
+        return view;
+    }
+
     // Fixed: Pass vector by const reference to prevent unnecessary heap allocation
     std::vector<VkImageView> createImageViews(
         LogicalDevice* pLogicalDevice,

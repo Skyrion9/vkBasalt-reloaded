@@ -29,6 +29,8 @@
 #include "effect_cmaa2.hpp"
 #include "effect_params.hpp"
 #include "memory.hpp"
+#include "image.hpp"
+#include "buffer.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -83,108 +85,6 @@ namespace vkBasalt
              }},
         };
         return presetTable;
-    }
-
-    static VkBuffer
-    createDeviceLocalBuffer(LogicalDevice* pDevice, VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceMemory& memory)
-    {
-        VkBufferCreateInfo info = {};
-        info.sType              = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        info.size               = size;
-        info.usage              = usage;
-        info.sharingMode        = VK_SHARING_MODE_EXCLUSIVE;
-        VkBuffer buffer         = VK_NULL_HANDLE;
-        if (pDevice->vkd.CreateBuffer(pDevice->device, &info, nullptr, &buffer) != VK_SUCCESS) return VK_NULL_HANDLE;
-        VkMemoryRequirements memReqs;
-        pDevice->vkd.GetBufferMemoryRequirements(pDevice->device, buffer, &memReqs);
-        uint32_t memoryTypeIndex = findMemoryType(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (memoryTypeIndex == kNoMemoryType) {
-            Logger::err("CMAA2: no device-local memory type for scratch buffer, disabling scratch resource.");
-            pDevice->vkd.DestroyBuffer(pDevice->device, buffer, nullptr);
-            return VK_NULL_HANDLE;
-        }
-        VkMemoryAllocateInfo allocInfo = {};
-        allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocInfo.allocationSize       = memReqs.size;
-        allocInfo.memoryTypeIndex      = memoryTypeIndex;
-        if (pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
-            pDevice->vkd.DestroyBuffer(pDevice->device, buffer, nullptr);
-            return VK_NULL_HANDLE;
-        }
-        pDevice->vkd.BindBufferMemory(pDevice->device, buffer, memory, 0);
-        return buffer;
-    }
-
-    static VkImage createDeviceLocalImage(
-        LogicalDevice* pDevice,
-        uint32_t width,
-        uint32_t height,
-        VkFormat format,
-        VkImageUsageFlags usage,
-        VkDeviceMemory& memory)
-    {
-        VkImageCreateInfo info = {};
-        info.sType             = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        info.imageType         = VK_IMAGE_TYPE_2D;
-        info.format            = format;
-        info.extent            = {.width = width, .height = height, .depth = 1};
-        info.mipLevels         = 1;
-        info.arrayLayers       = 1;
-        info.samples           = VK_SAMPLE_COUNT_1_BIT;
-        info.tiling            = VK_IMAGE_TILING_OPTIMAL;
-        info.usage             = usage;
-        info.sharingMode       = VK_SHARING_MODE_EXCLUSIVE;
-        info.initialLayout     = VK_IMAGE_LAYOUT_UNDEFINED;
-        VkImage image          = VK_NULL_HANDLE;
-        if (pDevice->vkd.CreateImage(pDevice->device, &info, nullptr, &image) != VK_SUCCESS) return VK_NULL_HANDLE;
-        VkMemoryRequirements memReqs;
-        pDevice->vkd.GetImageMemoryRequirements(pDevice->device, image, &memReqs);
-        uint32_t memoryTypeIndex = findMemoryType(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (memoryTypeIndex == kNoMemoryType) {
-            Logger::err("CMAA2: no device local memory type for scratch image, disabling scratch resource.");
-            pDevice->vkd.DestroyImage(pDevice->device, image, nullptr);
-            return VK_NULL_HANDLE;
-        }
-        VkMemoryAllocateInfo allocInfo = {};
-        allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocInfo.allocationSize       = memReqs.size;
-        allocInfo.memoryTypeIndex      = memoryTypeIndex;
-        if (pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
-            pDevice->vkd.DestroyImage(pDevice->device, image, nullptr);
-            return VK_NULL_HANDLE;
-        }
-        pDevice->vkd.BindImageMemory(pDevice->device, image, memory, 0);
-        return image;
-    }
-
-    static VkImageView createImageViewHelper(LogicalDevice* pDevice, VkImage image, VkFormat format)
-    {
-        // A null image here means the scratch resource creation above already failed and reported it.
-        // Ceating a view on VK_NULL_HANDLE would only add validation issues downstream.
-        if (image == VK_NULL_HANDLE) return VK_NULL_HANDLE;
-
-        VkImageViewCreateInfo info = {};
-        info.sType                 = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        info.image                 = image;
-        info.viewType              = VK_IMAGE_VIEW_TYPE_2D;
-        info.format                = format;
-
-        // We can't swizzle storage images (VUID-VkWriteDescriptorSet-descriptorType-00336).
-        // The shader is compiled to handle the native format, or the driver tolerates the format mismatch warning (0x13365b2) which we filter in CI.
-        info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
-        info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
-        info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
-        info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-
-        info.subresourceRange = {
-            .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-            .baseMipLevel   = 0,
-            .levelCount     = 1,
-            .baseArrayLayer = 0,
-            .layerCount     = 1};
-        VkImageView view = VK_NULL_HANDLE;
-        pDevice->vkd.CreateImageView(pDevice->device, &info, nullptr, &view);
-        return view;
     }
 
     Cmaa2Effect::Cmaa2Effect(
@@ -298,7 +198,7 @@ namespace vkBasalt
 
         outputStorageViews.resize(outputImages.size());
         for (size_t i = 0; i < outputImages.size(); i++) {
-            outputStorageViews[i] = createImageViewHelper(pLogicalDevice, outputImages[i], storageFormat);
+            outputStorageViews[i] = createImageView(pLogicalDevice, outputImages[i], storageFormat);
         }
 
         // The single compute descriptor set layout declares all three output format/variant bindings (9/10/11) as cmaa2_common.glsl declares them unconditionally.
@@ -316,7 +216,7 @@ namespace vkBasalt
             if (i == static_cast<int>(applyVariant)) continue; // active binding always gets the real view
             dummyOutputImages[i] = createDeviceLocalImage(
                 pLogicalDevice, 1, 1, dummyFormats[i], VK_IMAGE_USAGE_STORAGE_BIT, dummyOutputMemory[i]);
-            dummyOutputViews[i] = createImageViewHelper(pLogicalDevice, dummyOutputImages[i], dummyFormats[i]);
+            dummyOutputViews[i] = createImageView(pLogicalDevice, dummyOutputImages[i], dummyFormats[i]);
         }
 
         // Half width edge texture packs two 4 bit edge masks into one 8 bit R8_UINT texel
@@ -324,13 +224,12 @@ namespace vkBasalt
         edgeImage         = createDeviceLocalImage(
             pLogicalDevice, edgeResX, resY, VK_FORMAT_R8_UINT,
             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, edgeMemory);
-        edgeImageView = createImageViewHelper(pLogicalDevice, edgeImage, VK_FORMAT_R8_UINT);
+        edgeImageView = createImageView(pLogicalDevice, edgeImage, VK_FORMAT_R8_UINT);
 
         deferredBlendHeadsImage = createDeviceLocalImage(
             pLogicalDevice, (resX + 1) / 2, (resY + 1) / 2, VK_FORMAT_R32_UINT,
             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, deferredBlendHeadsMemory);
-        deferredBlendHeadsImageView =
-            createImageViewHelper(pLogicalDevice, deferredBlendHeadsImage, VK_FORMAT_R32_UINT);
+        deferredBlendHeadsImageView = createImageView(pLogicalDevice, deferredBlendHeadsImage, VK_FORMAT_R32_UINT);
 
         const uint32_t requiredCandidatePixels    = resX * resY / 4;
         const uint32_t requiredDeferredColorApply = resX * resY / 2;

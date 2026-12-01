@@ -13,6 +13,11 @@
 
 namespace vkBasalt
 {
+    // Buffer in device local memory. Returns VK_NULL_HANDLE (after logging) when creation, the memory type lookup or
+    // the allocation fails.
+    VkBuffer createDeviceLocalBuffer(
+        LogicalDevice* pLogicalDevice, VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceMemory& memory);
+
     void createBuffer(
         LogicalDevice* pLogicalDevice,
         VkDeviceSize size,

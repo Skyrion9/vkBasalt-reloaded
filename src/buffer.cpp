@@ -1,4 +1,5 @@
 #include "buffer.hpp"
+#include "logger.hpp"
 #include "logical_device.hpp"
 #include "memory.hpp"
 #include "vulkan_include.hpp"
@@ -6,6 +7,40 @@
 
 namespace vkBasalt
 {
+    VkBuffer createDeviceLocalBuffer(
+        LogicalDevice* pLogicalDevice, VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceMemory& memory)
+    {
+        VkBufferCreateInfo info = {
+            .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size        = size,
+            .usage       = usage,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+        VkBuffer buffer = VK_NULL_HANDLE;
+        if (pLogicalDevice->vkd.CreateBuffer(pLogicalDevice->device, &info, nullptr, &buffer) != VK_SUCCESS) {
+            Logger::err("createDeviceLocalBuffer: CreateBuffer failed");
+            return VK_NULL_HANDLE;
+        }
+        VkMemoryRequirements memReqs;
+        pLogicalDevice->vkd.GetBufferMemoryRequirements(pLogicalDevice->device, buffer, &memReqs);
+        const uint32_t typeIndex =
+            findMemoryType(pLogicalDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (typeIndex == kNoMemoryType) {
+            Logger::err("createDeviceLocalBuffer: no device local memory type for the buffer");
+            pLogicalDevice->vkd.DestroyBuffer(pLogicalDevice->device, buffer, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        VkMemoryAllocateInfo allocInfo = {
+            .sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .allocationSize  = memReqs.size,
+            .memoryTypeIndex = typeIndex};
+        if (pLogicalDevice->vkd.AllocateMemory(pLogicalDevice->device, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
+            pLogicalDevice->vkd.DestroyBuffer(pLogicalDevice->device, buffer, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        pLogicalDevice->vkd.BindBufferMemory(pLogicalDevice->device, buffer, memory, 0);
+        return buffer;
+    }
+
     void createBuffer(
         LogicalDevice* pLogicalDevice,
         VkDeviceSize size,

@@ -14,6 +14,16 @@
 
 namespace vkBasalt
 {
+    // One 2D, single mip, optimal tiling image in device local memory, initial layout UNDEFINED. Returns
+    // VK_NULL_HANDLE (after logging) when creation, the memory type lookup or the allocation fails.
+    VkImage createDeviceLocalImage(
+        LogicalDevice* pLogicalDevice,
+        uint32_t width,
+        uint32_t height,
+        VkFormat format,
+        VkImageUsageFlags usage,
+        VkDeviceMemory& memory);
+
     std::vector<VkImage> createImages(
         LogicalDevice* pLogicalDevice,
         uint32_t count,
