@@ -8,15 +8,22 @@
 
 namespace vkBasalt
 {
-    uint32_t findMemoryTypeIndex(LogicalDevice* pLogicalDevice, uint32_t typeFilter, VkMemoryPropertyFlags properties)
+    uint32_t findMemoryType(LogicalDevice* pLogicalDevice, uint32_t typeBits, VkMemoryPropertyFlags properties)
     {
         // Use cached memory properties instead of querying the driver every time
         const auto& props = pLogicalDevice->memoryProperties;
         for (uint32_t i = 0; i < props.memoryTypeCount; i++) {
-            if ((typeFilter & (1 << i)) && (props.memoryTypes[i].propertyFlags & properties) == properties) {
+            if ((typeBits & (1u << i)) && (props.memoryTypes[i].propertyFlags & properties) == properties) {
                 return i;
             }
         }
+        return kNoMemoryType;
+    }
+
+    uint32_t findMemoryTypeIndex(LogicalDevice* pLogicalDevice, uint32_t typeFilter, VkMemoryPropertyFlags properties)
+    {
+        const uint32_t index = findMemoryType(pLogicalDevice, typeFilter, properties);
+        if (index != kNoMemoryType) return index;
 
         Logger::err(
             "Found no correct memory type (filter=0x" + std::to_string(typeFilter) + ", props=0x"

@@ -1,4 +1,5 @@
 #include "auto_hdr_analyzer.hpp"
+#include "memory.hpp"
 
 #include <cstring>
 #include <algorithm>
@@ -10,18 +11,6 @@
 
 namespace vkBasalt
 {
-
-    uint32_t AutoHdrAnalyzer::findMemoryType(uint32_t typeBits, VkMemoryPropertyFlags properties)
-    {
-        for (uint32_t i = 0; i < pLogicalDevice->memoryProperties.memoryTypeCount; i++) {
-            if ((typeBits & (1 << i))
-                && (pLogicalDevice->memoryProperties.memoryTypes[i].propertyFlags & properties) == properties) {
-                return i;
-            }
-        }
-        Logger::err("AutoHdrAnalyzer: No suitable memory type found for requested properties");
-        return 0;
-    }
 
     VkBuffer AutoHdrAnalyzer::createBuffer(
         VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceMemory& memory, VkMemoryPropertyFlags memProps)
@@ -40,7 +29,7 @@ namespace vkBasalt
         VkMemoryAllocateInfo allocInfo = {};
         allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocInfo.allocationSize       = memReqs.size;
-        allocInfo.memoryTypeIndex      = findMemoryType(memReqs.memoryTypeBits, memProps);
+        allocInfo.memoryTypeIndex      = findMemoryTypeIndex(pLogicalDevice, memReqs.memoryTypeBits, memProps);
         if (pLogicalDevice->vkd.AllocateMemory(pLogicalDevice->device, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
             pLogicalDevice->vkd.DestroyBuffer(pLogicalDevice->device, buffer, nullptr);
             return VK_NULL_HANDLE;

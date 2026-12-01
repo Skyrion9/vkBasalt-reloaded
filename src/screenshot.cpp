@@ -1,4 +1,5 @@
 #include "screenshot.hpp"
+#include "memory.hpp"
 
 #include "color_math.hpp"
 #include "format.hpp"
@@ -88,19 +89,6 @@ namespace vkBasalt
 
             std::string filename = std::string(timeBuf) + suffix + "_" + gameId + formatToExtension(format);
             return (std::filesystem::path(baseDir) / filename).string();
-        }
-
-        // Returns UINT32_MAX when no host visible type satisfies typeBits. Returning 0 would pick a type that
-        // may not be in typeBits at all, turning a clean "unsupported" into an opaque AllocateMemory failure.
-        uint32_t findHostVisibleMemoryType(LogicalDevice* pDevice, uint32_t typeBits)
-        {
-            for (uint32_t i = 0; i < pDevice->memoryProperties.memoryTypeCount; i++) {
-                if ((typeBits & (1 << i))
-                    && (pDevice->memoryProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
-                    return i;
-                }
-            }
-            return UINT32_MAX;
         }
 
         bool writeImage(
@@ -418,8 +406,9 @@ namespace vkBasalt
         VkMemoryAllocateInfo allocInfo = {};
         allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocInfo.allocationSize       = memReqs.size;
-        allocInfo.memoryTypeIndex      = findHostVisibleMemoryType(pDevice, memReqs.memoryTypeBits);
-        if (allocInfo.memoryTypeIndex == UINT32_MAX) {
+        allocInfo.memoryTypeIndex =
+            findMemoryType(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+        if (allocInfo.memoryTypeIndex == kNoMemoryType) {
             Logger::err("Screenshot: no host visible memory type for staging buffer");
             cleanupPending();
             return;
@@ -450,8 +439,9 @@ namespace vkBasalt
                 pDevice->vkd.GetBufferMemoryRequirements(
                     pDevice->device, g_pending.stagingBufferBefore, &memReqsBefore);
                 allocInfo.allocationSize  = memReqsBefore.size;
-                allocInfo.memoryTypeIndex = findHostVisibleMemoryType(pDevice, memReqsBefore.memoryTypeBits);
-                if (allocInfo.memoryTypeIndex != UINT32_MAX
+                allocInfo.memoryTypeIndex =
+                    findMemoryType(pDevice, memReqsBefore.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+                if (allocInfo.memoryTypeIndex != kNoMemoryType
                     && pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &g_pending.bufferMemoryBefore)
                            == VK_SUCCESS) {
                     pDevice->vkd.BindBufferMemory(

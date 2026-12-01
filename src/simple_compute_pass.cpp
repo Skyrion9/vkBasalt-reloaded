@@ -1,4 +1,5 @@
 #include "simple_compute_pass.hpp"
+#include "memory.hpp"
 #include "logical_device.hpp"
 #include "logger.hpp"
 #include <cstring>
@@ -20,16 +21,6 @@ namespace vkBasalt
             pLogicalDevice->vkd.DestroyDescriptorSetLayout(pLogicalDevice->device, descriptorSetLayout, nullptr);
         if (shaderModule != VK_NULL_HANDLE)
             pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, shaderModule, nullptr);
-    }
-
-    uint32_t SimpleComputePass::findMemoryType(
-        const VkPhysicalDeviceMemoryProperties& props, uint32_t typeBits, VkMemoryPropertyFlags required)
-    {
-        for (uint32_t i = 0; i < props.memoryTypeCount; i++) {
-            if ((typeBits & (1 << i)) && (props.memoryTypes[i].propertyFlags & required) == required) return i;
-        }
-        Logger::err("SimpleComputePass: No suitable memory type found for requested properties");
-        return 0;
     }
 
     VkBuffer SimpleComputePass::createDeviceLocalBuffer(
@@ -55,7 +46,7 @@ namespace vkBasalt
         allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocInfo.allocationSize       = memReqs.size;
         allocInfo.memoryTypeIndex =
-            findMemoryType(pDevice->memoryProperties, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            findMemoryTypeIndex(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 
         result = pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &memory);
         if (result != VK_SUCCESS) {
@@ -86,8 +77,8 @@ namespace vkBasalt
         VkMemoryAllocateInfo allocInfo = {};
         allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocInfo.allocationSize       = memReqs.size;
-        allocInfo.memoryTypeIndex      = findMemoryType(
-            pLogicalDevice->memoryProperties, memReqs.memoryTypeBits,
+        allocInfo.memoryTypeIndex      = findMemoryTypeIndex(
+            pLogicalDevice, memReqs.memoryTypeBits,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 
         result = pLogicalDevice->vkd.AllocateMemory(pLogicalDevice->device, &allocInfo, nullptr, &memory);
@@ -133,7 +124,7 @@ namespace vkBasalt
         allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocInfo.allocationSize       = memReqs.size;
         allocInfo.memoryTypeIndex =
-            findMemoryType(pDevice->memoryProperties, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            findMemoryTypeIndex(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 
         result = pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &memory);
         if (result != VK_SUCCESS) {

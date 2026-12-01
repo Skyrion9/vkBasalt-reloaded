@@ -28,6 +28,7 @@
 
 #include "effect_cmaa2.hpp"
 #include "effect_params.hpp"
+#include "memory.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -84,20 +85,6 @@ namespace vkBasalt
         return presetTable;
     }
 
-    // Returns UINT32_MAX when no device local memory type satisfies the format's bits. Returning 0 instead would
-    // pick a type that may not be in typeBits at all, turning a clean "unsupported" into an opaque AllocateMemory
-    // failure that then leaves callers with null images feeding into descriptor sets and barriers.
-    static uint32_t findDeviceLocalMemoryType(LogicalDevice* pDevice, uint32_t typeBits)
-    {
-        for (uint32_t i = 0; i < pDevice->memoryProperties.memoryTypeCount; i++) {
-            if ((typeBits & (1 << i))
-                && (pDevice->memoryProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-                       == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-                return i;
-        }
-        return UINT32_MAX;
-    }
-
     static VkBuffer
     createDeviceLocalBuffer(LogicalDevice* pDevice, VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceMemory& memory)
     {
@@ -110,8 +97,8 @@ namespace vkBasalt
         if (pDevice->vkd.CreateBuffer(pDevice->device, &info, nullptr, &buffer) != VK_SUCCESS) return VK_NULL_HANDLE;
         VkMemoryRequirements memReqs;
         pDevice->vkd.GetBufferMemoryRequirements(pDevice->device, buffer, &memReqs);
-        uint32_t memoryTypeIndex = findDeviceLocalMemoryType(pDevice, memReqs.memoryTypeBits);
-        if (memoryTypeIndex == UINT32_MAX) {
+        uint32_t memoryTypeIndex = findMemoryType(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (memoryTypeIndex == kNoMemoryType) {
             Logger::err("CMAA2: no device-local memory type for scratch buffer, disabling scratch resource.");
             pDevice->vkd.DestroyBuffer(pDevice->device, buffer, nullptr);
             return VK_NULL_HANDLE;
@@ -152,8 +139,8 @@ namespace vkBasalt
         if (pDevice->vkd.CreateImage(pDevice->device, &info, nullptr, &image) != VK_SUCCESS) return VK_NULL_HANDLE;
         VkMemoryRequirements memReqs;
         pDevice->vkd.GetImageMemoryRequirements(pDevice->device, image, &memReqs);
-        uint32_t memoryTypeIndex = findDeviceLocalMemoryType(pDevice, memReqs.memoryTypeBits);
-        if (memoryTypeIndex == UINT32_MAX) {
+        uint32_t memoryTypeIndex = findMemoryType(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (memoryTypeIndex == kNoMemoryType) {
             Logger::err("CMAA2: no device local memory type for scratch image, disabling scratch resource.");
             pDevice->vkd.DestroyImage(pDevice->device, image, nullptr);
             return VK_NULL_HANDLE;

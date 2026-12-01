@@ -113,7 +113,6 @@ namespace vkBasalt
         VkShaderModule m_accumulateModule = VK_NULL_HANDLE;
         VkShaderModule m_reduceModule     = VK_NULL_HANDLE;
 
-        uint32_t findMemoryType(uint32_t typeBits, VkMemoryPropertyFlags properties);
         VkBuffer createBuffer(
             VkDeviceSize size,
             VkBufferUsageFlags usage,

@@ -14,8 +14,6 @@ namespace vkBasalt
 
         void recordCommands(VkCommandBuffer commandBuffer, uint32_t imageIndex) override;
 
-        static uint32_t findMemoryType(
-            const VkPhysicalDeviceMemoryProperties& props, uint32_t typeBits, VkMemoryPropertyFlags required);
         static VkBuffer createDeviceLocalBuffer(
             LogicalDevice* pDevice, VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceMemory& memory);
 
