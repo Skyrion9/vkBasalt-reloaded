@@ -249,7 +249,8 @@ namespace vkBasalt
 
 #if VKBASALT_WAYLAND
         if (isWineEnv && !g_targetWindow && isWaylandPointerActive()) {
-            float waylandScale = getWaylandUIScale();
+            float waylandScale = getWaylandPointerScale(ImGui::GetIO().DisplaySize.x);
+            if (waylandScale <= 0.0f) waylandScale = getWaylandUIScale();
             if (waylandScale < 0.5f) waylandScale = scale;
             if (updateWaylandPointerImGuiIO(waylandScale)) {
                 return;

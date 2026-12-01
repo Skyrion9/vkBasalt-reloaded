@@ -1,6 +1,7 @@
 #include "keyboard_input_wayland.hpp"
 
 #include "relative-pointer-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "fractional-scale-client-header.h"
 #include <wayland-client-core.h>
 #include <wayland-client-protocol.h>
@@ -11,7 +12,9 @@
 #include <unistd.h>
 #include <imgui.h>
 
+#include <cmath>
 #include <cstring>
+#include <memory>
 #include <set>
 #include <map>
 #include <vector>
@@ -47,7 +50,17 @@ namespace vkBasalt
         struct wl_pointer* pointer    = nullptr;
         struct xkb_keymap* keymap_xkb = nullptr;
         struct xkb_state* state_xkb   = nullptr;
-        std::vector<struct wl_output*> outputs;
+        // Physical mode (wl_output) and logical size (xdg_output) of every output, to map surface coordinates to
+        // swapchain pixels. Bound on our own queue in both modes; nothing here touches the game's objects.
+        struct output_info
+        {
+            struct wl_output* output   = nullptr;
+            struct zxdg_output_v1* xdg = nullptr;
+            int32_t physicalWidth      = 0;
+            int32_t logicalWidth       = 0;
+        };
+        std::vector<std::unique_ptr<output_info>> outputs;
+        struct zxdg_output_manager_v1* xdg_output_manager = nullptr;
         std::set<xkb_keysym_t> wl_pressed_keys;
 
         float mouse_x = 0.0f, mouse_y = 0.0f;
@@ -77,10 +90,12 @@ namespace vkBasalt
             if (fractional_manager) wp_fractional_scale_manager_v1_destroy(fractional_manager);
             if (relative_pointer) zwp_relative_pointer_v1_destroy(relative_pointer);
             if (relative_manager) zwp_relative_pointer_manager_v1_destroy(relative_manager);
-            for (auto* out : outputs) {
-                if (out) wl_output_destroy(out);
+            for (auto& out : outputs) {
+                if (out->xdg) zxdg_output_v1_destroy(out->xdg);
+                if (out->output) wl_output_destroy(out->output);
             }
             outputs.clear();
+            if (xdg_output_manager) zxdg_output_manager_v1_destroy(xdg_output_manager);
             if (keyboard) wl_keyboard_destroy(keyboard);
             if (pointer) wl_pointer_destroy(pointer);
             if (seat) wl_seat_destroy(seat);
@@ -108,7 +123,11 @@ namespace vkBasalt
         void*, struct wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t)
     {
     }
-    static void wl_output_mode(void*, struct wl_output*, uint32_t, int32_t, int32_t, int32_t) {}
+    static void wl_output_mode(void* data, struct wl_output*, uint32_t flags, int32_t width, int32_t, int32_t)
+    {
+        if (data && (flags & WL_OUTPUT_MODE_CURRENT))
+            static_cast<wayland_display::output_info*>(data)->physicalWidth = width;
+    }
     static void wl_output_done(void*, struct wl_output*) {}
     static void wl_output_scale(void*, struct wl_output*, int32_t factor)
     {
@@ -124,6 +143,65 @@ namespace vkBasalt
         .scale       = wl_output_scale,
         .name        = wl_output_name,
         .description = wl_output_description};
+
+    static void xdg_output_logical_position(void*, struct zxdg_output_v1*, int32_t, int32_t) {}
+    static void xdg_output_logical_size(void* data, struct zxdg_output_v1*, int32_t width, int32_t)
+    {
+        auto* out         = static_cast<wayland_display::output_info*>(data);
+        out->logicalWidth = width;
+        Logger::debug(
+            "Wayland output: " + std::to_string(out->physicalWidth) + " px wide, " + std::to_string(width)
+            + " logical");
+    }
+    static void xdg_output_done(void*, struct zxdg_output_v1*) {}
+    static void xdg_output_name(void*, struct zxdg_output_v1*, const char*) {}
+    static void xdg_output_description(void*, struct zxdg_output_v1*, const char*) {}
+    static const struct zxdg_output_v1_listener xdg_output_listener = {
+        .logical_position = xdg_output_logical_position,
+        .logical_size     = xdg_output_logical_size,
+        .done             = xdg_output_done,
+        .name             = xdg_output_name,
+        .description      = xdg_output_description};
+
+    // Outputs and the xdg_output manager can be announced in any order.
+    static void ensureXdgOutputs(wayland_display* wayland)
+    {
+        if (!wayland->xdg_output_manager) return;
+        for (auto& out : wayland->outputs) {
+            if (out->xdg) continue;
+            out->xdg = zxdg_output_manager_v1_get_xdg_output(wayland->xdg_output_manager, out->output);
+            zxdg_output_v1_add_listener(out->xdg, &xdg_output_listener, out.get());
+        }
+    }
+
+    float getWaylandPointerScale(float swapchainWidth)
+    {
+        // A swapchain exactly as wide as an output (in pixels or in logical units) covers that output, so surface
+        // coordinates span the output's logical width: 3840 px over 3072 logical units at 125% gives 1.25, a game
+        // rendering at the logical 3072 gives 1.0. This holds whether or not the game honours the desktop scale.
+        for (const auto& [display, wayland] : displays) {
+            for (const auto& out : wayland.outputs) {
+                if (out->logicalWidth <= 0 || out->physicalWidth <= 0) continue;
+                const float w = swapchainWidth;
+                if (std::abs(w - static_cast<float>(out->physicalWidth)) <= 1.0f
+                    || std::abs(w - static_cast<float>(out->logicalWidth)) <= 1.0f) {
+                    return w / static_cast<float>(out->logicalWidth);
+                }
+            }
+        }
+        // Windowed: the compositor's preferred scale for the surface when we have it, else assume the game renders
+        // at its output's density.
+        for (const auto& [display, wayland] : displays) {
+            if (wayland.fractional_scale_value > 0.5f) return wayland.fractional_scale_value;
+        }
+        for (const auto& [display, wayland] : displays) {
+            for (const auto& out : wayland.outputs) {
+                if (out->logicalWidth > 0 && out->physicalWidth > 0)
+                    return static_cast<float>(out->physicalWidth) / static_cast<float>(out->logicalWidth);
+            }
+        }
+        return 0.0f;
+    }
 
     float getWaylandUIScale()
     {
@@ -568,12 +646,22 @@ namespace vkBasalt
             wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland->relative_manager), wayland->queue);
             Logger::debug("Bound relative_pointer_manager");
         }
-        if (strcmp(interface, wl_output_interface.name) == 0 && !g_winePointerOnly) {
-            auto* output = static_cast<struct wl_output*>(
+        // Outputs are bound in Wine safe mode too: they are new objects on our own queue, unlike the fractional
+        // scale object, which would collide with one Wine may already own for the game's surface.
+        if (strcmp(interface, wl_output_interface.name) == 0) {
+            auto info    = std::make_unique<wayland_display::output_info>();
+            info->output = static_cast<struct wl_output*>(
                 wl_registry_bind(registry, name, &wl_output_interface, version < 4 ? version : 4));
-            wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(output), wayland->queue);
-            wl_output_add_listener(output, &output_listener, nullptr);
-            wayland->outputs.push_back(output);
+            wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(info->output), wayland->queue);
+            wl_output_add_listener(info->output, &output_listener, info.get());
+            wayland->outputs.push_back(std::move(info));
+            ensureXdgOutputs(wayland);
+        }
+        if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0 && !wayland->xdg_output_manager) {
+            wayland->xdg_output_manager = static_cast<struct zxdg_output_manager_v1*>(
+                wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, version < 3 ? version : 3));
+            wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland->xdg_output_manager), wayland->queue);
+            ensureXdgOutputs(wayland);
         }
         if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0 && !g_winePointerOnly) {
             wayland->fractional_manager = static_cast<struct wp_fractional_scale_manager_v1*>(

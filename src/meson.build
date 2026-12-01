@@ -125,6 +125,21 @@ fractional_scale_code = custom_target('fractional-scale-private-code',
 
 vkBasalt_src += [fractional_scale_header, fractional_scale_code]
 
+# xdg-output: logical size of each output, used to map surface coordinates to swapchain pixels.
+xdg_output_xml = wl_protocol_dir / 'unstable/xdg-output/xdg-output-unstable-v1.xml'
+
+xdg_output_header = custom_target('xdg-output-client-header',
+  input: xdg_output_xml,
+  output: 'xdg-output-unstable-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+
+xdg_output_code = custom_target('xdg-output-private-code',
+  input: xdg_output_xml,
+  output: 'xdg-output-private-code.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+
+vkBasalt_src += [xdg_output_header, xdg_output_code]
+
 conf_paths = configuration_data()
 conf_paths.set_quoted('SYSCONFDIR', join_paths(get_option('prefix'), get_option('sysconfdir')))
 conf_paths.set_quoted('DATADIR', join_paths(get_option('prefix'), get_option('datadir')))

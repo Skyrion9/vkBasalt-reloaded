@@ -15,6 +15,9 @@ namespace vkBasalt
     bool wasSlashTypedWayland();
 
     float getWaylandUIScale();
+    // Swapchain pixels per surface coordinate for a swapchain swapchainWidth pixels wide, from the outputs' physical
+    // and logical sizes (fractional scaling). 0 until the compositor has reported them.
+    float getWaylandPointerScale(float swapchainWidth);
     float consumeWaylandMouseWheel();
     bool isWaylandInputActive();
     bool isWaylandPointerActive();

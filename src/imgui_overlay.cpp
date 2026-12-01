@@ -301,7 +301,8 @@ namespace vkBasalt
         // Resolve scales always (each new overlay instance needs correct values, regardless of whether the ImGui context already exists)
         auto cursorCfg = m_pConfig->getOption<float>("cursorScale", -1.0f);
         if (cursorCfg < 0.0f) cursorCfg = m_pConfig->getOption<float>("overlayScale", 0.0f); // backward compat
-        m_cursorScale = resolveScale(cursorCfg, s_cachedCursorScale, 1.0f);
+        m_cursorScale         = resolveScale(cursorCfg, s_cachedCursorScale, 1.0f);
+        m_cursorScaleExplicit = cursorCfg > 0.0f;
         Logger::debug("cursorScale: " + std::to_string(m_cursorScale));
 
         auto uiCfg = m_pConfig->getOption<float>("uiScale", 0.0f);
@@ -558,7 +559,14 @@ namespace vkBasalt
         }
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
         if (waylandPointer) {
-            updateWaylandImGuiIO(m_cursorScale);
+            // Surface coordinates are logical units; map them to swapchain pixels with the live output sizes rather
+            // than the scale guessed at init, unless the user set Cursor Area Scale explicitly.
+            float pointerScale = m_cursorScale;
+            if (!m_cursorScaleExplicit) {
+                const float live = getWaylandPointerScale(static_cast<float>(width));
+                if (live > 0.0f) pointerScale = live;
+            }
+            updateWaylandImGuiIO(pointerScale);
             return;
         }
 #endif
