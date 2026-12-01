@@ -67,41 +67,9 @@ namespace vkBasalt
         // Read config, apply presets once, clamp, write to specData by offset, and build mapEntries
         const auto& params = getParamDescs();
 
-        const std::string appliedPresetKey = "crystalclearPresetApplied";
-        const auto lastAppliedPreset       = pConfig->getOption<std::string>(appliedPresetKey, "");
-
-        if (preset != lastAppliedPreset) {
-            Logger::debug("Applying CrystalClear preset baseline: " + preset);
-
-            for (const auto& p : params) {
-                if (p.key == "crystalclearPreset") continue;
-
-                double val = p.defaultVal;
-                if (presetIt != presetTable.end()) {
-                    auto overrideIt = presetIt->second.find(p.key);
-                    if (overrideIt != presetIt->second.end()) {
-                        val = std::clamp(overrideIt->second, p.minVal, p.maxVal);
-                    }
-                }
-
-                if (p.type == ParamType::Combo) {
-                    size_t idx =
-                        std::min(static_cast<size_t>(val), p.comboOptions.empty() ? 0 : p.comboOptions.size() - 1);
-
-                    if (!p.comboOptions.empty()) {
-                        pConfig->setOption(p.key, p.comboOptions[idx]);
-                    }
-                } else if (p.type == ParamType::Int || p.type == ParamType::Bool) {
-                    pConfig->setOption(p.key, std::to_string(static_cast<int32_t>(val)));
-                } else {
-                    std::string s = std::to_string(val);
-                    std::ranges::replace(s, ',', '.');
-                    pConfig->setOption(p.key, s);
-                }
-            }
-
-            pConfig->setOption(appliedPresetKey, preset);
-        }
+        applyPresetBaseline(
+            pConfig, params, presetIt != presetTable.end() ? &presetIt->second : nullptr, preset,
+            "crystalclearPresetApplied", {"crystalclearPreset"});
 
         CrystalClearSpecData specData = {};
         std::vector<VkSpecializationMapEntry> mapEntries;

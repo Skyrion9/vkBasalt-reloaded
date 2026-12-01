@@ -250,39 +250,15 @@ namespace vkBasalt
         const auto& presetTable = getPresetTable();
         auto presetIt           = presetTable.find(presetStr);
 
-        const std::string appliedPresetKey = "cmaa2PresetApplied";
-        const auto lastAppliedPreset       = pConfig->getOption<std::string>(appliedPresetKey, "");
-
         if (presetIt == presetTable.end()) {
             // Unrecognized preset string: thresholds fall back to the Ultra preset while per param values come from each param's own defaultVal.
             // Those coincide with Ultra as per the defaults. We log so a future default change doesn't silently mix two different baselines.
             Logger::warn("CMAA2: unknown cmaa2QualityPreset '" + presetStr + "', falling back to param defaults.");
         }
 
-        if (presetStr != lastAppliedPreset) {
-            Logger::debug("Applying CMAA2 preset baseline: " + presetStr);
-            const auto& params = getParamDescs();
-            for (const auto& p : params) {
-                if (p.key == "cmaa2QualityPreset" || p.key == "cmaa2ExtraSharpness") continue;
-
-                double val = p.defaultVal;
-                if (presetIt != presetTable.end()) {
-                    auto overrideIt = presetIt->second.find(p.key);
-                    if (overrideIt != presetIt->second.end()) {
-                        val = std::clamp(overrideIt->second, p.minVal, p.maxVal);
-                    }
-                }
-
-                if (p.type == ParamType::Float) {
-                    std::string s = std::to_string(val);
-                    std::ranges::replace(s, ',', '.');
-                    pConfig->setOption(p.key, s);
-                } else {
-                    pConfig->setOption(p.key, std::to_string(static_cast<int32_t>(val)));
-                }
-            }
-            pConfig->setOption(appliedPresetKey, presetStr);
-        }
+        applyPresetBaseline(
+            pConfig, getParamDescs(), presetIt != presetTable.end() ? &presetIt->second : nullptr, presetStr,
+            "cmaa2PresetApplied", {"cmaa2QualityPreset", "cmaa2ExtraSharpness"});
 
         // Stage 3: Generic param loading loop
         const auto& params = getParamDescs();

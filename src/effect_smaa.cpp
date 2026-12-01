@@ -177,32 +177,9 @@ namespace vkBasalt
         const auto& presetTable = getPresetTable();
         auto presetIt           = presetTable.find(presetStr);
 
-        const std::string appliedPresetKey = "smaaPresetApplied";
-        const auto lastAppliedPreset       = pConfig->getOption<std::string>(appliedPresetKey, "");
-
-        if (presetStr != lastAppliedPreset) {
-            Logger::debug("Applying SMAA preset baseline: " + presetStr);
-            for (const auto& p : params) {
-                if (p.key == "smaaPreset" || p.key == "smaaEdgeDetection") continue;
-
-                double val = p.defaultVal;
-                if (presetIt != presetTable.end()) {
-                    auto overrideIt = presetIt->second.find(p.key);
-                    if (overrideIt != presetIt->second.end()) {
-                        val = std::clamp(overrideIt->second, p.minVal, p.maxVal);
-                    }
-                }
-
-                if (p.type == ParamType::Float) {
-                    std::string s = std::to_string(val);
-                    std::ranges::replace(s, ',', '.');
-                    pConfig->setOption(p.key, s);
-                } else {
-                    pConfig->setOption(p.key, std::to_string(static_cast<int32_t>(val)));
-                }
-            }
-            pConfig->setOption(appliedPresetKey, presetStr);
-        }
+        applyPresetBaseline(
+            pConfig, params, presetIt != presetTable.end() ? &presetIt->second : nullptr, presetStr,
+            "smaaPresetApplied", {"smaaPreset", "smaaEdgeDetection"});
 
         // Stage 3: Generic param loading loop
         SmaaOptions smaaOptions = {};
