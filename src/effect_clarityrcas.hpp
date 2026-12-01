@@ -19,7 +19,6 @@ namespace vkBasalt
 
         ~ClarityRcasEffect() override;
 
-        void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
 
         // Override to update UBO every frame
         void updateEffect(uint32_t imageIndex) override;
