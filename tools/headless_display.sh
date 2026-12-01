@@ -7,8 +7,12 @@
 #   headless_display_start <x11|wayland> [WIDTHxHEIGHT]   start the server (default 1920x1080), export its
 #                                                         display variables and VKCUBE_WSI_ARGS
 #   headless_display_stop                                 stop it again (call from the script's cleanup trap)
+#   headless_display_share                                let child scripts reuse the running server (see below)
 #   headless_wsi_list                                     WSIs to test for VKBASALT_TEST_WSI (x11, wayland,
 #                                                         both, or auto = both when kwin_wayland is installed)
+#
+# The server and its watchdog are background jobs of the calling script, so never use a bare `wait` there: it
+# would block until the script itself exits. Wait on the PID you need (`wait "$VK_PID"`).
 #
 # The two WSIs test different things: X11 covers the XCB/Xlib surface paths and the X11 input backend; Wayland
 # covers the Wayland surface and input paths and is the only one with HDR, because HDR10 and scRGB swapchain
@@ -21,6 +25,13 @@
 # wayland  Private headless KWin (kwin_wayland --virtual). Exposes HDR10, HLG, scRGB, BT2020 and P3 color
 #          spaces to Vulkan and presents natively, so GPU timings match the desktop.
 #
+# Every server gets a detached watchdog that stops it once the script that started it exits for any reason,
+# including SIGKILL or a process group kill that skips the EXIT trap, so no display outlives its owner.
+#
+# Sharing: a driver script that runs several test scripts calls headless_display_start, then
+# headless_display_share. Children whose headless_display_start asks for the same WSI and size use that server
+# instead of starting their own, and their headless_display_stop leaves it running; the owner stops it.
+#
 # VKBASALT_TEST_VISIBLE=1 keeps the current desktop session instead (watch vkcube; x11 forces XWayland).
 # A missing server binary falls back to the desktop with a notice when one is available.
 
@@ -28,6 +39,10 @@ HEADLESS_SERVER_PID=""
 HEADLESS_SERVER_LOG=""
 HEADLESS_SERVER_HOME=""
 HEADLESS_WSI=""
+HEADLESS_SIZE=""
+HEADLESS_X_DISPLAY=""
+HEADLESS_WATCHDOG_PID=""
+HEADLESS_SHARED_PID=""
 VKCUBE_WSI_ARGS=""
 
 headless_wsi_list() {
@@ -45,6 +60,7 @@ headless_wsi_list() {
 headless_display_start() {
     local wsi="${1:-x11}" size="${2:-1920x1080}"
     HEADLESS_WSI="$wsi"
+    HEADLESS_SIZE="$size"
     case "$wsi" in
         x11) VKCUBE_WSI_ARGS="" ;;
         wayland) VKCUBE_WSI_ARGS="--wsi wayland" ;;
@@ -55,13 +71,68 @@ headless_display_start() {
         _headless_use_desktop "$wsi" "VKBASALT_TEST_VISIBLE=1"
         return
     fi
-    if [ "$wsi" = wayland ]; then _headless_start_kwin "$size"; else _headless_start_xvfb "$size"; fi
+    _headless_use_shared "$wsi" "$size" && return
+    if [ "$wsi" = wayland ]; then _headless_start_kwin "$size"; else _headless_start_xvfb "$size"; fi || return
+    _headless_start_watchdog
+}
+
+# Publishes the running server to child processes through VKBASALT_TEST_SHARED_DISPLAY
+# (wsi|size|server pid|display name|runtime dir). Only the owner may call it, after headless_display_start.
+headless_display_share() {
+    [ -n "${HEADLESS_SERVER_PID:-}" ] || return 0
+    local name="${DISPLAY:-}"
+    [ "$HEADLESS_WSI" = wayland ] && name="$WAYLAND_DISPLAY"
+    export VKBASALT_TEST_SHARED_DISPLAY="$HEADLESS_WSI|$HEADLESS_SIZE|$HEADLESS_SERVER_PID|$name|${XDG_RUNTIME_DIR:-}"
+}
+
+# Uses the server a parent shared when WSI and size match and it still runs. The server is not ours, so
+# HEADLESS_SERVER_PID stays empty and headless_display_stop leaves it alone.
+_headless_use_shared() { # $1 = wsi, $2 = size
+    [ -n "${VKBASALT_TEST_SHARED_DISPLAY:-}" ] || return 1
+    local wsi size pid name runtime
+    IFS='|' read -r wsi size pid name runtime <<< "$VKBASALT_TEST_SHARED_DISPLAY"
+    if [ "$wsi" != "$1" ] || [ "$size" != "$2" ] || ! kill -0 "$pid" 2>/dev/null; then
+        echo "Shared display ($wsi $size) does not match $1 $2 or is gone; starting a private one"
+        return 1
+    fi
+    HEADLESS_SHARED_PID="$pid"
+    if [ "$wsi" = wayland ]; then
+        export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$name"
+        unset DISPLAY
+    else
+        export DISPLAY="$name"
+        unset WAYLAND_DISPLAY
+        case ",${MESA_VK_WSI_DEBUG:-}," in *,sw,*) ;; *) export MESA_VK_WSI_DEBUG="${MESA_VK_WSI_DEBUG:+$MESA_VK_WSI_DEBUG,}sw" ;; esac
+    fi
+    echo "Headless $wsi: reusing shared display $name ($size)"
+}
+
+# Detached (own session, so a process group kill of the owner does not reach it) helper that waits for this
+# shell to exit, then stops the server group and removes its throwaway HOME. headless_display_stop ends it
+# first on a normal exit, so it only acts when the EXIT trap never ran.
+_headless_start_watchdog() {
+    [ -n "${HEADLESS_SERVER_PID:-}" ] || return 0
+    # shellcheck disable=SC2016 # expanded by the inner bash from its arguments
+    setsid bash -c '
+        tail --pid="$1" -f /dev/null 2>/dev/null
+        kill -TERM -- "-$2" 2>/dev/null || kill -TERM "$2" 2>/dev/null
+        for _ in $(seq 50); do kill -0 "$2" 2>/dev/null || pgrep -g "$2" >/dev/null 2>&1 || break; sleep 0.1; done
+        kill -KILL -- "-$2" 2>/dev/null || kill -KILL "$2" 2>/dev/null
+        [ -n "$3" ] && rm -rf "$3"
+        # A killed Xvfb cannot remove its lock and socket; drop them only while the lock still names it.
+        if [ -n "$4" ] && [ "$(tr -d " " < "/tmp/.X$4-lock" 2>/dev/null)" = "$2" ]; then
+            rm -f "/tmp/.X$4-lock" "/tmp/.X11-unix/X$4"
+        fi
+    ' headless-watchdog "$$" "$HEADLESS_SERVER_PID" "${HEADLESS_SERVER_HOME:-}" "${HEADLESS_X_DISPLAY:-}" \
+        < /dev/null > /dev/null 2>&1 &
+    HEADLESS_WATCHDOG_PID=$!
 }
 
 # True while the private server runs (or when none was started). Lets a script tell a vkcube crash from the
 # display server going away underneath it.
 headless_display_alive() {
-    [ -z "${HEADLESS_SERVER_PID:-}" ] || kill -0 "$HEADLESS_SERVER_PID" 2>/dev/null
+    local pid="${HEADLESS_SERVER_PID:-${HEADLESS_SHARED_PID:-}}"
+    [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null
 }
 
 # Prints why the server is gone; call when vkcube died unexpectedly.
@@ -75,6 +146,13 @@ headless_display_report() {
 }
 
 headless_display_stop() {
+    # The watchdog would otherwise signal the server PID again after it may have been reused.
+    if [ -n "${HEADLESS_WATCHDOG_PID:-}" ]; then
+        kill -TERM -- "-$HEADLESS_WATCHDOG_PID" 2>/dev/null || kill -TERM "$HEADLESS_WATCHDOG_PID" 2>/dev/null || true
+        wait "$HEADLESS_WATCHDOG_PID" 2>/dev/null || true
+        HEADLESS_WATCHDOG_PID=""
+    fi
+    HEADLESS_SHARED_PID=""
     if [ -n "${HEADLESS_SERVER_PID:-}" ]; then
         # The Wayland server runs in its own process group (setsid): end the bus and KWin's helpers too.
         if [ "$HEADLESS_WSI" = wayland ]; then
@@ -83,6 +161,16 @@ headless_display_stop() {
             kill -TERM "$HEADLESS_SERVER_PID" 2>/dev/null || true
         fi
         wait "$HEADLESS_SERVER_PID" 2>/dev/null || true
+        # KWin writes its config while shutting down; only remove its throwaway HOME once the whole group
+        # is gone, or the late writes recreate it.
+        if [ "$HEADLESS_WSI" = wayland ]; then
+            local _
+            for _ in $(seq 50); do
+                pgrep -g "$HEADLESS_SERVER_PID" >/dev/null 2>&1 || break
+                sleep 0.1
+            done
+            pkill -KILL -g "$HEADLESS_SERVER_PID" 2>/dev/null || true
+        fi
         HEADLESS_SERVER_PID=""
     fi
     if [ -n "${HEADLESS_SERVER_HOME:-}" ]; then
@@ -134,6 +222,7 @@ _headless_start_xvfb() {
         return 1
     fi
     export DISPLAY=":$n"
+    HEADLESS_X_DISPLAY="$n"
     unset WAYLAND_DISPLAY
     export MESA_VK_WSI_DEBUG="${MESA_VK_WSI_DEBUG:+$MESA_VK_WSI_DEBUG,}sw"
     echo "Headless X11: vkcube runs on private Xvfb $DISPLAY (${size})"
@@ -165,11 +254,29 @@ _headless_start_kwin() {
     fi
     HEADLESS_SERVER_HOME="$(mktemp -d /tmp/vkbasalt-kwin-home.XXXXXX)"
     mkdir -p "$HEADLESS_SERVER_HOME"/{config,data,cache,state}
+    # Private bus without service directories: nothing can be D-Bus activated inside the test session.
+    # The standard session config would start desktop services such as xdg-desktop-portal on demand, which
+    # fail without a desktop and block their callers until the activation timeout.
+    cat > "$HEADLESS_SERVER_HOME/bus.conf" << 'BUSCONF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+BUSCONF
     # setsid puts the bus, KWin and its helpers in one process group so headless_display_stop ends all of them.
     env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" XDG_RUNTIME_DIR="$runtime" HOME="$HEADLESS_SERVER_HOME" \
         XDG_CONFIG_HOME="$HEADLESS_SERVER_HOME/config" XDG_DATA_HOME="$HEADLESS_SERVER_HOME/data" \
         XDG_CACHE_HOME="$HEADLESS_SERVER_HOME/cache" XDG_STATE_HOME="$HEADLESS_SERVER_HOME/state" \
-        setsid dbus-run-session -- kwin_wayland --virtual --width "${size%x*}" --height "${size#*x}" \
+        setsid dbus-run-session --config-file="$HEADLESS_SERVER_HOME/bus.conf" -- kwin_wayland --virtual --width "${size%x*}" --height "${size#*x}" \
         --socket "$socket" > "$log" 2>&1 &
     HEADLESS_SERVER_PID=$!
     if ! _headless_wait_for "$runtime/$socket"; then

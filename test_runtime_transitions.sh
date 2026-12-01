@@ -54,12 +54,13 @@ export VKBASALT_LOG_LEVEL=debug
 export VK_LAYER_SETTINGS_PATH=/tmp/vk_layer_settings.txt
 
 # Simplified validation settings: 'verbose' causes OOM/segfaults on llvmpipe in CI.
-# Quotes around message_id_filter prevent parser crashes.
+# message_id_filter must stay unquoted: the settings file parser keeps a quote as part of the
+# adjacent ID, so a quoted list silently stops filtering its first entry.
 cat > /tmp/vk_layer_settings.txt << 'EOF'
 khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG
 khronos_validation.report_flags = error,warn
 khronos_validation.log_filename = /tmp/validation_errors.log
-khronos_validation.message_id_filter = "0x1e7883ea,0x84029a9f,0x2e2f4d65"
+khronos_validation.message_id_filter = 0x1e7883ea,0x84029a9f,0x2e2f4d65
 EOF
 
 VAL_LOG="/tmp/validation_errors.log"
@@ -98,10 +99,19 @@ fi
 # DISPLAY and get the same private Xvfb as local runs.
 headless_display_start "$WSI" 1920x1080
 
-# 300 seconds (5 mins) is enough for all 12 scenarios + sleep times.
+# Upper bound only; the cleanup trap ends vkcube when the pass is done. Stages wait until they have settled, so
+# slow hosts (CI containers, a busy desktop) need more than the nominal ~3 minutes.
 # Don't use a short timeout, or vkcube will be killed early.
-# shellcheck disable=SC2086 # VKCUBE_WSI_ARGS is empty or "--wsi wayland"
-timeout --signal=TERM --kill-after=5 300 vkcube $VKCUBE_WSI_ARGS > /tmp/vkcube_stdout.log 2> "$STDERR_LOG" &
+# vkcube runs with mailbox presentation: in FIFO mode its render loop blocks until the display server
+# releases a buffer, and the layer only sees the reload trigger when vkcube presents, so stages would apply in
+# bursts or time out. CI pins a software ICD through VK_ICD_FILENAMES and keeps vkcube's default present mode
+# on X11, so its behaviour stays unchanged.
+VKCUBE_PRESENT_ARGS=""
+if [ "$WSI" = wayland ] || [ -z "${VK_ICD_FILENAMES:-}" ]; then
+    VKCUBE_PRESENT_ARGS="--present_mode 1"
+fi
+# shellcheck disable=SC2086 # both are empty or plain option lists
+timeout --signal=TERM --kill-after=5 600 vkcube $VKCUBE_WSI_ARGS $VKCUBE_PRESENT_ARGS > /tmp/vkcube_stdout.log 2> "$STDERR_LOG" &
 VK_PID=$!
 sleep 3
 
@@ -138,6 +148,29 @@ echo "" >> "$STAGE_LOG"
 
 STAGE_FAILURES=0
 
+# Returns once the reload trigger is consumed and every expected effect (or the empty chain fallback) appears in
+# the stderr lines after $1, or after 15 s. Uses the same patterns as the stage verification.
+wait_for_stage_settled() {
+    local from_line="$1" expected="$2" _ eff settled
+    for _ in $(seq 150); do
+        if [ ! -e /tmp/vkbasalt_reload_trigger ]; then
+            local new_log
+            new_log="$(tail -n +"$((from_line + 1))" "$STDERR_LOG" 2>/dev/null || true)"
+            settled=true
+            if [ -n "$expected" ]; then
+                for eff in $expected; do
+                    echo "$new_log" | grep -qiE "created $eff effect|current effectString $eff|falling back to plain transfer|Appended HDR Output Effect|using NitCalibrationEffect|created ReshadeEffect for $eff" || settled=false
+                done
+            else
+                echo "$new_log" | grep -qiE "falling back to plain transfer|buildDefaultNoEffectChain|TransferEffect|effect string count: 0" || settled=false
+            fi
+            [ "$settled" = true ] && return 0
+        fi
+        kill -0 "$VK_PID" 2>/dev/null || return 0
+        sleep 0.1
+    done
+}
+
 run_stage() {
     local stage_name="$1"
     local config_content="$2"
@@ -164,6 +197,9 @@ run_stage() {
     # This is 100% reliable, works on Wayland/X11/Proton, and doesn't interfere with signal handlers.
     touch /tmp/vkbasalt_reload_trigger
     sleep 2 # Wait for swapchain rebuild / effect chain realloc to finish
+    # Slow hosts (CI containers, a headless compositor rebuilding HDR swapchains under load) can need longer:
+    # keep waiting up to 15 s more until the trigger was consumed and the log shows what the checks below expect.
+    wait_for_stage_settled "$start_stderr_lines" "$expected_effects"
     
     local end_val_lines=$(get_val_log_lines)
     local end_stderr_lines=$(get_stderr_log_lines)
