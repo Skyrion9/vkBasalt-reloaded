@@ -1194,6 +1194,13 @@ namespace vkBasalt
             }();
             if (s_fp16BenchFrame != 0 && frameNumber == s_fp16BenchFrame) g_triggerFp16Bench.store(true);
 
+            // Test only: VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=N opens the overlay at frame N, like its hotkey, so the
+            // overlay input path runs headless where no key can be pressed (Wayland).
+            static const uint64_t s_openOverlayFrame = []() -> uint64_t {
+                const char* v = std::getenv("VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME");
+                return v ? std::strtoull(v, nullptr, 10) : 0;
+            }();
+            if (s_openOverlayFrame != 0 && frameNumber == s_openOverlayFrame) g_overlayManager.toggleAllOverlays();
 
             if (processHotkeysAndReloads(pConfig, swapchainMap, g_overlayManager)) {
                 LogicalDevice* pDev = deviceMap[GetKey(queue)].get();
