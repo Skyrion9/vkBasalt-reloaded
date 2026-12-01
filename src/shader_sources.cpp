@@ -158,19 +158,61 @@ namespace vkBasalt
         .compressedSize = sizeof(hdr_debug_pattern_comp_zst),
         .originalSize   = hdr_debug_pattern_comp_spirv_size};
 
-    const CompressedShader& pickFp16Shader(
-        LogicalDevice* pLogicalDevice, Config* pConfig, const CompressedShader& fp32, const CompressedShader& fp16)
+    namespace
     {
-        // The env var wins so test scripts can measure both variants on one build without touching the config.
-        bool wanted = true;
-        if (const char* env = std::getenv("VKBASALT_FP16")) {
-            wanted = env[0] != '0';
-        } else if (pConfig) {
-            const auto opt = pConfig->getOption<std::string>("shaderFp16", "auto");
-            wanted         = opt != "off" && opt != "false" && opt != "0";
+        // -1 = none, 0 = force FP32, 1 = force FP16
+        thread_local int t_forcedFp16Variant = -1;
+
+        bool isOffValue(const std::string& v)
+        {
+            return v == "off" || v == "false" || v == "0";
         }
-        const bool use = wanted && pLogicalDevice->supportsFloat16;
-        Logger::debug(std::string("shader variant: ") + (use ? "fp16" : "fp32"));
+        bool isOnValue(const std::string& v)
+        {
+            return v == "on" || v == "true" || v == "1";
+        }
+    } // namespace
+
+    ScopedFp16Variant::ScopedFp16Variant(bool fp16)
+    {
+        t_forcedFp16Variant = fp16 ? 1 : 0;
+    }
+    ScopedFp16Variant::~ScopedFp16Variant()
+    {
+        t_forcedFp16Variant = -1;
+    }
+
+    bool effectHasFp16Variant(const std::string& effectName)
+    {
+        return effectName == "cas" || effectName == "clarity" || effectName == "clarityrcas"
+               || effectName == "crystalclear";
+    }
+
+    bool wantsFp16(LogicalDevice* pLogicalDevice, Config* pConfig, const std::string& effectName)
+    {
+        if (!pLogicalDevice || !pLogicalDevice->supportsFloat16) return false;
+        if (t_forcedFp16Variant >= 0) return t_forcedFp16Variant == 1;
+        // The env var wins over the config so test scripts can measure both variants on one build.
+        if (const char* env = std::getenv("VKBASALT_FP16")) return env[0] != '0';
+        if (!pConfig) return true;
+        // Per effect choice first, regardless of the global preference.
+        const auto perEffect = pConfig->getOption<std::string>(effectName + "Fp16", "auto");
+        if (isOnValue(perEffect)) return true;
+        if (isOffValue(perEffect)) return false;
+        return !isOffValue(pConfig->getOption<std::string>("shaderFp16", "on"));
+    }
+
+    const CompressedShader& pickFp16Shader(
+        LogicalDevice* pLogicalDevice,
+        Config* pConfig,
+        const std::string& effectName,
+        const CompressedShader& fp32,
+        const CompressedShader& fp16,
+        bool* usesFp16)
+    {
+        const bool use = wantsFp16(pLogicalDevice, pConfig, effectName);
+        if (usesFp16) *usesFp16 = use;
+        Logger::debug("shader variant: " + std::string(use ? "fp16" : "fp32") + " for " + effectName);
         return use ? fp16 : fp32;
     }
 } // namespace vkBasalt

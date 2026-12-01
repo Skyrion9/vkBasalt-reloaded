@@ -32,8 +32,8 @@ namespace vkBasalt
         Logger::debug("in creating CrystalClearEffect");
 
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
-        fragmentCode =
-            decompressShaderCached(pickFp16Shader(pLogicalDevice, pConfig, crystalclear_frag, crystalclear_fp16_frag));
+        fragmentCode = decompressShaderCached(pickFp16Shader(
+            pLogicalDevice, pConfig, "crystalclear", crystalclear_frag, crystalclear_fp16_frag, &m_usesFp16));
 
         this->pushConstantSize = 0;
         needsUniformBuffer     = true;

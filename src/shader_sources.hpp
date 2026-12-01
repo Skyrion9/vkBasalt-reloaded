@@ -1,16 +1,41 @@
 #pragma once
 #include "shader_decompress.hpp"
 
+#include <string>
+
 namespace vkBasalt
 {
     struct LogicalDevice;
     class Config;
 
-    // Returns fp16 when the device enabled shaderFloat16 and neither VKBASALT_FP16=0 nor shaderFp16=off disable
-    // it, else fp32. The FP32 variant is the shader as it was before FP16 variants existed. Call once at effect
-    // creation; nothing here runs per frame.
+    // Effects that ship an FP16 shader variant (shader_fp16_src in src/shader/meson.build).
+    bool effectHasFp16Variant(const std::string& effectName);
+
+    // Whether effectName would run its FP16 variant. Order: a forced variant (benchmark), VKBASALT_FP16=0|1 (tests),
+    // the per effect key <effect>Fp16 = on|off, the global preference shaderFp16 (default on; off, false or 0
+    // disable), and finally device support: without shaderFloat16 the answer is always false.
+    bool wantsFp16(LogicalDevice* pLogicalDevice, Config* pConfig, const std::string& effectName);
+
+    // Returns fp16 when wantsFp16, else fp32 (the shader as it was before FP16 variants existed), and reports the
+    // choice through usesFp16. Call once at effect creation; nothing here runs per frame.
     const CompressedShader& pickFp16Shader(
-        LogicalDevice* pLogicalDevice, Config* pConfig, const CompressedShader& fp32, const CompressedShader& fp16);
+        LogicalDevice* pLogicalDevice,
+        Config* pConfig,
+        const std::string& effectName,
+        const CompressedShader& fp32,
+        const CompressedShader& fp16,
+        bool* usesFp16 = nullptr);
+
+    // Forces the variant of effects created on this thread while alive (Fp16Benchmark builds one effect per
+    // variant). Thread local, so a chain built on another thread at the same time is unaffected.
+    class ScopedFp16Variant
+    {
+    public:
+        explicit ScopedFp16Variant(bool fp16);
+        ~ScopedFp16Variant();
+        ScopedFp16Variant(const ScopedFp16Variant&)            = delete;
+        ScopedFp16Variant& operator=(const ScopedFp16Variant&) = delete;
+    };
 
     extern const CompressedShader cas_frag;
     extern const CompressedShader cas_fp16_frag;

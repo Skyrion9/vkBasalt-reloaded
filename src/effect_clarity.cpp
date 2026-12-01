@@ -34,7 +34,8 @@ namespace vkBasalt
     {
         Logger::debug("in creating ClarityEffect");
         vertexCode             = decompressShaderCached(full_screen_triangle_vert);
-        fragmentCode = decompressShaderCached(pickFp16Shader(pLogicalDevice, pConfig, clarity_frag, clarity_fp16_frag));
+        fragmentCode           = decompressShaderCached(
+            pickFp16Shader(pLogicalDevice, pConfig, "clarity", clarity_frag, clarity_fp16_frag, &m_usesFp16));
         this->pushConstantSize = 0;
 
         ColorSpaceMode csm = getColorSpaceMode(format, colorSpace);

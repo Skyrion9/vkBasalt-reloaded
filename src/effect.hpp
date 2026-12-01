@@ -53,6 +53,9 @@ namespace vkBasalt
         void setInPlace(bool inPlace) { m_isInPlace = inPlace; }
         bool isInPlace() const { return m_isInPlace; }
 
+        // True when the effect was created with its FP16 shader variant (see pickFp16Shader).
+        bool usesFp16() const { return m_usesFp16; }
+
         virtual ~Effect() = default;
 
         // Functions for UI related Read/Updating of params.
@@ -91,6 +94,7 @@ namespace vkBasalt
         bool isFirstInChain = false;
         bool isLastInChain  = false;
         bool m_isInPlace    = false;
+        bool m_usesFp16     = false;
 
         std::unordered_map<std::string, double> m_paramValues;
 
