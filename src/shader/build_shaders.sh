@@ -7,7 +7,10 @@ SPIRV_OPT="$2"
 TARGET_ENV="$3"
 ZSTD="$4"
 OUTDIR="$5"
-shift 5
+# Comma separated file names (as in shader_fp16_src) that also get an FP16 variant: compiled again with
+# VKB_FP16 defined into <name>_fp16.<stage>.h. May be empty.
+FP16_LIST=",$6,"
+shift 6
 
 GLSL_FILES=("$@")
 
@@ -67,12 +70,14 @@ create_bar() {
 }
 
 # - Step 1: Compile and optimize all GLSL to SPIR-V -
-for INPUT in "${GLSL_FILES[@]}"; do
-    BASENAME=$(basename "$INPUT" .glsl)
-    TEMP_SPV="$TEMP_DIR/${BASENAME}.spv"
-    OPT_SPV="$TEMP_DIR/${BASENAME}.opt.spv"
+# compile_shader INPUT BASENAME [glslang args...]
+compile_shader() {
+    local INPUT="$1" BASENAME="$2"
+    shift 2
+    local TEMP_SPV="$TEMP_DIR/${BASENAME}.spv"
+    local OPT_SPV="$TEMP_DIR/${BASENAME}.opt.spv"
 
-    if ! "$GLSLANG" --target-env "$TARGET_ENV" --lto --nan-clamp -g0 -I"$(dirname "$INPUT")" "$INPUT" -o "$TEMP_SPV"; then
+    if ! "$GLSLANG" --target-env "$TARGET_ENV" --lto --nan-clamp -g0 "$@" -I"$(dirname "$INPUT")" "$INPUT" -o "$TEMP_SPV"; then
         echo -e "\033[0;31m✗ glslangValidator failed on $INPUT\033[0m"
         exit 1
     fi
@@ -87,9 +92,18 @@ for INPUT in "${GLSL_FILES[@]}"; do
         "$TEMP_SPV" -o "$OPT_SPV"; then
         echo -e "\033[0;31m✗ spirv-opt failed on ${BASENAME}.spv\033[0m"
         exit 1
-    fi  
+    fi
 
     SPV_FILES+=("$OPT_SPV")
+}
+
+for INPUT in "${GLSL_FILES[@]}"; do
+    BASENAME=$(basename "$INPUT" .glsl)
+    compile_shader "$INPUT" "$BASENAME"
+    if [[ "$FP16_LIST" == *",$(basename "$INPUT"),"* ]]; then
+        # crystalclear.frag -> crystalclear_fp16.frag, so the header and symbol become crystalclear_fp16_frag
+        compile_shader "$INPUT" "${BASENAME%%.*}_fp16.${BASENAME#*.}" -DVKB_FP16=1
+    fi
 done
 
 # - Step 2: Train dictionary -

@@ -29,6 +29,12 @@ shader_src = [
     'hdr_debug_pattern.comp.glsl',
 ]
 
+# Shaders that also get an FP16 variant (compiled again with VKB_FP16, see precision16.h). Each must be in
+# shader_src too. Effects pick the variant at creation through pickFp16Shader (shader_sources.hpp).
+shader_fp16_src = [
+    'crystalclear.frag.glsl',
+]
+
 # 1. Find the required external programs
 glsl_compiler   = find_program('glslang', 'glslangValidator')
 spirv_optimizer = find_program('spirv-opt')
@@ -66,6 +72,7 @@ message('Shader SPIR-V target environment: ' + spirv_target)
 shader_includes = files(
     'cmaa2_common.glsl',
     'color_space.h',
+    'precision16.h',
     'smaa_settings.h',
     'smaa.h',
     'fxaa3_11.h',
@@ -75,6 +82,10 @@ shader_includes = files(
 shader_h_names = []
 foreach shader : shader_src
     shader_h_names += shader.replace('.glsl', '.h')
+endforeach
+foreach shader : shader_fp16_src
+    parts = shader.split('.')
+    shader_h_names += parts[0] + '_fp16.' + parts[1] + '.h'
 endforeach
 shader_outputs = shader_h_names + ['shader_dict.h']
 
@@ -104,6 +115,7 @@ shader_include = custom_target('shader_headers',
         spirv_target,
         zstd_cli.full_path(),
         '@OUTDIR@',
+        ','.join(shader_fp16_src),
         '@INPUT@'
     ],
     depend_files : shader_includes,
