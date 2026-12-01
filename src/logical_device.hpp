@@ -27,6 +27,8 @@ namespace vkBasalt
         bool supportsMutableFormat{};
         bool supportsSwapchainColorspace = false;
         bool supportsHdrMetadata         = false;
+        // shaderFloat16 was supported and enabled at vkCreateDevice, so FP16 shader variants may be used.
+        bool supportsFloat16             = false;
         VkFormat swapchainFormat         = VK_FORMAT_UNDEFINED;
         std::vector<VkImage> depthImages;
         std::vector<VkFormat> depthFormats;

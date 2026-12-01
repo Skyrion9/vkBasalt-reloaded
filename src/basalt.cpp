@@ -313,7 +313,9 @@ namespace vkBasalt
 
         bool supportsMutableFormat = false;
         bool supportsHdrMetadata   = false;
+        bool hasFloat16Int8Ext     = false;
         for (VkExtensionProperties properties : extensionProperties) {
+            if (properties.extensionName == std::string("VK_KHR_shader_float16_int8")) hasFloat16Int8Ext = true;
             if (properties.extensionName == std::string("VK_KHR_swapchain_mutable_format")) {
                 Logger::debug("device supports VK_KHR_swapchain_mutable_format");
                 supportsMutableFormat = true;
@@ -346,6 +348,27 @@ namespace vkBasalt
             || instanceVersionMap[GetKey(physicalDevice)] < VK_API_VERSION_1_2) {
             addUniqueCString(enabledExtensionNames, "VK_KHR_image_format_list");
         }
+
+        // FP16 shader variants (see pickFp16Shader) need shaderFloat16, which the app rarely enables, so query it
+        // here and enable it below. The instance is always 1.3 (vkBasalt_CreateInstance raises it), so the device
+        // version decides: 1.2 has it in core, 1.1 needs VK_KHR_shader_float16_int8. VKBASALT_FP16=0 leaves the
+        // device exactly as the app created it.
+        bool supportsFloat16    = false;
+        const char* fp16Env     = std::getenv("VKBASALT_FP16");
+        const bool fp16Disabled = fp16Env && fp16Env[0] == '0';
+        auto& vkiPhys           = instanceDispatchMap[GetKey(physicalDevice)];
+        if (!fp16Disabled && vkiPhys.GetPhysicalDeviceFeatures2 && deviceProps.apiVersion >= VK_API_VERSION_1_1
+            && (deviceProps.apiVersion >= VK_API_VERSION_1_2 || hasFloat16Int8Ext)) {
+            VkPhysicalDeviceShaderFloat16Int8Features f16Query{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
+            VkPhysicalDeviceFeatures2 query{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f16Query};
+            vkiPhys.GetPhysicalDeviceFeatures2(physicalDevice, &query);
+            supportsFloat16 = f16Query.shaderFloat16 == VK_TRUE;
+        }
+        Logger::debug("shaderFloat16 " + std::string(supportsFloat16 ? "supported, enabling" : "not used"));
+        if (supportsFloat16 && deviceProps.apiVersion < VK_API_VERSION_1_2) {
+            addUniqueCString(enabledExtensionNames, "VK_KHR_shader_float16_int8");
+        }
         modifiedCreateInfo.ppEnabledExtensionNames = enabledExtensionNames.data();
         modifiedCreateInfo.enabledExtensionCount   = enabledExtensionNames.size();
 
@@ -372,6 +395,34 @@ namespace vkBasalt
             }
         }
         modifiedCreateInfo.pEnabledFeatures = patchedFeatures2 ? nullptr : &deviceFeatures;
+
+        if (supportsFloat16) {
+            // Set the bit in a struct the app already chains: adding a separate Float16Int8 struct next to
+            // Vulkan12Features is invalid (VUID-VkDeviceCreateInfo-pNext-02830), and so is a duplicate struct.
+            bool patchedFloat16 = false;
+            for (auto* s = reinterpret_cast<VkBaseOutStructure*>(const_cast<void*>(modifiedCreateInfo.pNext)); s;
+                 s       = s->pNext) {
+                if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
+                    reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(s)->shaderFloat16 = VK_TRUE;
+                    patchedFloat16                                                        = true;
+                    break;
+                }
+                if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES) {
+                    reinterpret_cast<VkPhysicalDeviceShaderFloat16Int8Features*>(s)->shaderFloat16 = VK_TRUE;
+                    patchedFloat16                                                                 = true;
+                    break;
+                }
+            }
+            if (!patchedFloat16) {
+                // Safe to use static here because globalLock is held at the top of vkBasalt_CreateDevice
+                static VkPhysicalDeviceShaderFloat16Int8Features s_float16Features{};
+                s_float16Features = {
+                    .sType         = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES,
+                    .pNext         = const_cast<void*>(modifiedCreateInfo.pNext),
+                    .shaderFloat16 = VK_TRUE};
+                modifiedCreateInfo.pNext = &s_float16Features;
+            }
+        }
 
         // Force enable vulkanMemoryModelDeviceScope to prevent VUID-RuntimeSpirv-vulkanMemoryModel-06265.
         // Some of our shaders use atomic operations with Device scope.
@@ -423,6 +474,7 @@ namespace vkBasalt
         pLogicalDevice->supportsMutableFormat         = supportsMutableFormat;
         pLogicalDevice->supportsSwapchainColorspace   = instanceColorspaceMap[GetKey(pLogicalDevice->instance)];
         pLogicalDevice->supportsHdrMetadata           = supportsHdrMetadata;
+        pLogicalDevice->supportsFloat16               = supportsFloat16;
         pLogicalDevice->physicalDeviceProperties      = deviceProps;
 
         fillDispatchTableDevice(*pDevice, gdpa, &pLogicalDevice->vkd);
