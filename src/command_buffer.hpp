@@ -17,6 +17,12 @@ namespace vkBasalt
 
     std::vector<VkCommandBuffer> allocateCommandBuffer(LogicalDevice* pLogicalDevice, uint32_t count);
 
+    // Allocates a primary command buffer from the device pool and begins it for a single submit.
+    VkCommandBuffer beginSingleTimeCommands(LogicalDevice* pLogicalDevice);
+    // Ends commandBuffer, submits it, waits for the queue to go idle and frees it. Blocking: setup paths only (resource
+    // uploads, initial layouts), never per frame.
+    void endSingleTimeCommands(LogicalDevice* pLogicalDevice, VkCommandBuffer commandBuffer);
+
     struct LogicalSwapchain;
 
     void writeCommandBuffers(

@@ -38,6 +38,34 @@ namespace vkBasalt
         return commandBuffers;
     }
 
+    VkCommandBuffer beginSingleTimeCommands(LogicalDevice* pLogicalDevice)
+    {
+        VkCommandBufferAllocateInfo allocInfo = {
+            .sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool        = pLogicalDevice->commandPool,
+            .level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1};
+        VkCommandBuffer commandBuffer = nullptr;
+        pLogicalDevice->vkd.AllocateCommandBuffers(pLogicalDevice->device, &allocInfo, &commandBuffer);
+        // initialize dispatch table for commandBuffer since it is a dispatchable object
+        initializeDispatchTable(commandBuffer, pLogicalDevice->device);
+
+        VkCommandBufferBeginInfo beginInfo = {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+        pLogicalDevice->vkd.BeginCommandBuffer(commandBuffer, &beginInfo);
+        return commandBuffer;
+    }
+
+    void endSingleTimeCommands(LogicalDevice* pLogicalDevice, VkCommandBuffer commandBuffer)
+    {
+        pLogicalDevice->vkd.EndCommandBuffer(commandBuffer);
+        VkSubmitInfo submitInfo = {
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &commandBuffer};
+        pLogicalDevice->vkd.QueueSubmit(pLogicalDevice->queue, 1, &submitInfo, VK_NULL_HANDLE);
+        pLogicalDevice->vkd.QueueWaitIdle(pLogicalDevice->queue);
+        pLogicalDevice->vkd.FreeCommandBuffers(pLogicalDevice->device, pLogicalDevice->commandPool, 1, &commandBuffer);
+    }
+
     void writeCommandBuffers(
         LogicalDevice* pLogicalDevice,
         LogicalSwapchain* pLogicalSwapchain,
