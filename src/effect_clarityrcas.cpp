@@ -37,7 +37,8 @@ namespace vkBasalt
     {
         Logger::debug("in creating ClarityRcasEffect");
         vertexCode             = decompressShaderCached(full_screen_triangle_vert);
-        fragmentCode           = decompressShaderCached(clarityrcas_frag);
+        fragmentCode =
+            decompressShaderCached(pickFp16Shader(pLogicalDevice, pConfig, clarityrcas_frag, clarityrcas_fp16_frag));
         this->pushConstantSize = 0;
         needsUniformBuffer     = true;
         uniformSize            = sizeof(FrameData);

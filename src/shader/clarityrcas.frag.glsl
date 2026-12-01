@@ -25,6 +25,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
+#include "precision16.h"
 
 // clarity rcas: hybrid macro-contrast and robust micro-sharpening
 // comes with various artifacting protections, film grain.
@@ -65,6 +66,16 @@ layout(location = 0) out vec4 fragColor;
 
 #define BILATERAL_WEIGHT(diff) (1.0 - smoothstep(edgeThreshLow * hdrNorm, edgeThreshHigh * hdrNorm, abs(diff)))
 #define BILATERAL_DIFF(neighbor, weight) ((lE - neighbor) * BILATERAL_WEIGHT(lE - neighbor) * weight)
+
+#ifdef VKB_FP16
+// Packed form of BILATERAL_DIFF for four neighbors: d is the float difference lE - neighbor converted once (no
+// cancellation in half), the smoothstep weight is expanded by hand with a precomputed 1 / (high - low).
+hvec4 bilateralDiff4(hvec4 d, hfloat threshLow, hfloat invThreshRange)
+{
+    hvec4 t = clamp((abs(d) - threshLow) * invThreshRange, H(0.0), H(1.0));
+    return d * (H(1.0) - t * t * (H(3.0) - H(2.0) * t));
+}
+#endif
 
 float getLuma(vec3 rgb)
 {
@@ -137,9 +148,17 @@ void main()
 
     float localContrast = getLuma(mxRGB) - getLuma(mnRGB);
 
+#ifdef VKB_FP16
+    // Four masks share the localContrast input: one packed smoothstep on contrast / hdrNorm (same as scaling the
+    // edges by hdrNorm). x = lowFreqFade, y = highFreqFade edge, z = texturePenalty, w = edgeProtection edge.
+    hfloat hLc         = hfloat(isHDR ? localContrast / hdrNorm : localContrast);
+    hvec4 lcMask       = smoothstep(hvec4(H(0.01), H(0.35), H(0.4), H(0.15)), hvec4(H(0.05), H(0.65), H(0.8), H(0.35)), hvec4(hLc));
+    float bandPassMask = float(lcMask.x * (H(1.0) - lcMask.y));
+#else
     float lowFreqFade  = smoothstep(0.01 * hdrNorm, 0.05 * hdrNorm, localContrast);
     float highFreqFade = 1.0 - smoothstep(0.35 * hdrNorm, 0.65 * hdrNorm, localContrast);
     float bandPassMask = lowFreqFade * highFreqFade;
+#endif
 
     vec3 delta      = 4.0 * e - (b + d + f + h);
     vec3 sharpDelta = delta * rcasSharpness;
@@ -149,16 +168,32 @@ void main()
     if (isHDR) casDeltaRGB *= 0.5; // HDR scale for CAS delta
 
     // phase 4: bilateral delta accumulation (5-tap anchored)
+#ifdef VKB_FP16
+    hfloat hThreshLow      = hfloat(edgeThreshLow * hdrNorm);
+    hfloat hInvThreshRange = hfloat(1.0 / max((edgeThreshHigh - edgeThreshLow) * hdrNorm, 0.0001));
+    hvec4 dCross           = hvec4(lE - vec4(lB, lD, lF, lH));
+    hvec4 dStep1           = hvec4(lE - vec4(h1_raw, h2_raw, v1_raw, v2_raw));
+    hvec4 dStep2           = hvec4(lE - vec4(h3_raw, h4_raw, v3_raw, v4_raw));
+    float diff = float(dot(bilateralDiff4(dCross, hThreshLow, hInvThreshRange), hvec4(H(2.0)))
+                       + dot(bilateralDiff4(dStep1, hThreshLow, hInvThreshRange), hvec4(H(0.5)))
+                       + dot(bilateralDiff4(dStep2, hThreshLow, hInvThreshRange), hvec4(H(0.25))))
+                 * 0.0625;
+#else
     float diff = (BILATERAL_DIFF(lB, 2.0) + BILATERAL_DIFF(lD, 2.0) + BILATERAL_DIFF(lF, 2.0) + BILATERAL_DIFF(lH, 2.0)
                   + BILATERAL_DIFF(h1_raw, 0.5) + BILATERAL_DIFF(h2_raw, 0.5) + BILATERAL_DIFF(v1_raw, 0.5)
                   + BILATERAL_DIFF(v2_raw, 0.5) + BILATERAL_DIFF(h3_raw, 0.25) + BILATERAL_DIFF(h4_raw, 0.25)
                   + BILATERAL_DIFF(v3_raw, 0.25) + BILATERAL_DIFF(v4_raw, 0.25))
                  / 16.0;
+#endif
 
     // phase 5: clarity gates and s-curve
     diff *= bandPassMask;
 
+#ifdef VKB_FP16
+    float texturePenalty = float(lcMask.z);
+#else
     float texturePenalty = smoothstep(0.4 * hdrNorm, 0.8 * hdrNorm, localContrast);
+#endif
     diff *= (1.0 - texturePenalty * 0.5);
 
     float maxCenterRGB    = max(max(e.r, e.g), e.b);
@@ -219,7 +254,11 @@ void main()
     float avgLuma   = (lB + lD + lF + lH) * 0.25;
     float isolation = abs(lE - avgLuma);
 
+#ifdef VKB_FP16
+    float edgeProtection = float(H(1.0) - lcMask.w);
+#else
     float edgeProtection = 1.0 - smoothstep(0.15 * hdrNorm, 0.35 * hdrNorm, localContrast);
+#endif
     float shimmerMask = smoothstep(0.05 * hdrNorm, 0.15 * hdrNorm, isolation) * (1.0 - texturePenalty) * edgeProtection;
 
     float finalLuma = getLuma(finalColor);

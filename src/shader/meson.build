@@ -33,6 +33,7 @@ shader_src = [
 # shader_src too. Effects pick the variant at creation through pickFp16Shader (shader_sources.hpp).
 shader_fp16_src = [
     'clarity.frag.glsl',
+    'clarityrcas.frag.glsl',
     'crystalclear.frag.glsl',
 ]
 
