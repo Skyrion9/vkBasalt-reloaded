@@ -470,6 +470,20 @@ namespace vkBasalt
 
     void AutoHdrAnalyzer::recordCommands(VkCommandBuffer cmdBuf, VkImageView /*inputImageView*/, uint32_t imageIndex)
     {
+        // The histogram is shared by every swapchain image: the clear must wait for the previous frame's clear and
+        // compute access (SYNC-HAZARD-WRITE-AFTER-WRITE between submits otherwise).
+        VkBufferMemoryBarrier reuseBarrier = {
+            .sType         = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer              = m_histogramBuffer,
+            .offset              = 0,
+            .size                = VK_WHOLE_SIZE};
+        pLogicalDevice->vkd.CmdPipelineBarrier(
+            cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &reuseBarrier, 0, nullptr);
         pLogicalDevice->vkd.CmdFillBuffer(cmdBuf, m_histogramBuffer, 0, VK_WHOLE_SIZE, 0);
 
         VkBufferMemoryBarrier histBarrier = {};

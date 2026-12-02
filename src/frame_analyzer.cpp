@@ -456,7 +456,17 @@ namespace vkBasalt
         if (m_accumPipeline == VK_NULL_HANDLE) return;
         if (imageIndex >= m_accumSets.size()) return;
 
-        // 1. Clear SSBOs
+        // 1. Clear SSBOs. They are shared by every swapchain image, so the clear must wait for the previous frame's
+        // clear and compute access (SYNC-HAZARD-WRITE-AFTER-WRITE between submits otherwise).
+        {
+            VkMemoryBarrier reuseBarrier = {
+                .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+            vkd.CmdPipelineBarrier(
+                cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &reuseBarrier, 0, nullptr, 0, nullptr);
+        }
         vkd.CmdFillBuffer(cmdBuf, m_histBuffer, 0, VK_WHOLE_SIZE, 0);
         vkd.CmdFillBuffer(cmdBuf, m_waveBuffer, 0, VK_WHOLE_SIZE, 0);
         vkd.CmdFillBuffer(cmdBuf, m_vecBuffer, 0, VK_WHOLE_SIZE, 0);
