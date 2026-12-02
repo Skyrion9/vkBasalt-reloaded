@@ -1,4 +1,5 @@
 #include "imgui_overlay.hpp"
+#include "imgui_widgets.hpp"
 
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
@@ -458,25 +459,12 @@ namespace vkBasalt
                         float dragSpeed = range / kDragSpeedDivisor;
 
                         ImGui::PushItemWidth(kSliderWidth);
-                        if (ImGui::DragFloat(
-                                p.label.c_str(), &val, dragSpeed, static_cast<float>(p.minVal),
-                                static_cast<float>(p.maxVal), "%.0f")) {
-                            changed = true;
-                        }
-                        if (ImGui::IsItemFocused() && !ImGui::IsItemActive()) {
-                            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-                                val -= step;
-                                changed = true;
-                            }
-                            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-                                val += step;
-                                changed = true;
-                            }
-                        }
+                        changed = dragFloatWithArrowKeys(
+                            p.label.c_str(), val, dragSpeed, static_cast<float>(p.minVal), static_cast<float>(p.maxVal),
+                            step, "%.0f");
                         ImGui::PopItemWidth();
 
                         if (changed) {
-                            val = std::clamp(val, static_cast<float>(p.minVal), static_cast<float>(p.maxVal));
                             setConfigDebounced(p.key, doubleToConfigString(val), perGameCalib);
                         }
                         break;

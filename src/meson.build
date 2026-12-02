@@ -52,6 +52,7 @@ vkBasalt_src = [
     'imgui_autohdr_tab.cpp',
     'imgui_shaders_tab.cpp',
     'imgui_theme.cpp',
+    'imgui_widgets.cpp',
     'game_detect.cpp',
     'keyboard_input.cpp',
     'keyboard_input_wayland.cpp',

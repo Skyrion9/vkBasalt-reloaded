@@ -1,4 +1,5 @@
 #include "imgui_overlay.hpp"
+#include "imgui_widgets.hpp"
 #include "overlay_manager.hpp"
 #include "logical_swapchain.hpp"
 #include "config.hpp"
@@ -76,25 +77,12 @@ namespace vkBasalt
                 float step      = (p->step > 0) ? static_cast<float>(p->step) : 0.01f;
                 auto range      = static_cast<float>(p->maxVal - p->minVal);
                 float dragSpeed = range / kDragSpeedDivisor;
-                bool changed    = false;
                 ImGui::PushItemWidth(ImGui::CalcItemWidth());
-                if (ImGui::DragFloat(
-                        p->label.c_str(), &val, dragSpeed, static_cast<float>(p->minVal), static_cast<float>(p->maxVal),
-                        "%.3f"))
-                    changed = true;
-                if (ImGui::IsItemFocused() && !ImGui::IsItemActive()) {
-                    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-                        val -= step;
-                        changed = true;
-                    }
-                    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-                        val += step;
-                        changed = true;
-                    }
-                }
+                bool changed = dragFloatWithArrowKeys(
+                    p->label.c_str(), val, dragSpeed, static_cast<float>(p->minVal), static_cast<float>(p->maxVal),
+                    step, "%.3f");
                 ImGui::PopItemWidth();
                 if (changed) {
-                    val = std::clamp(val, static_cast<float>(p->minVal), static_cast<float>(p->maxVal));
                     setUIParam(p->key, static_cast<double>(val));
                     selectedEffect->setParam(p->key, static_cast<double>(val));
                     setConfigDebounced(p->key, doubleToConfigString(val), true);
@@ -107,24 +95,11 @@ namespace vkBasalt
                 int step        = (p->step > 0) ? static_cast<int>(p->step) : 1;
                 auto range      = static_cast<float>(p->maxVal - p->minVal);
                 float dragSpeed = std::max(0.05f, range / kDragSpeedDivisor);
-                bool changed    = false;
                 ImGui::PushItemWidth(ImGui::CalcItemWidth());
-                if (ImGui::DragInt(
-                        p->label.c_str(), &val, dragSpeed, static_cast<int>(p->minVal), static_cast<int>(p->maxVal)))
-                    changed = true;
-                if (ImGui::IsItemFocused() && !ImGui::IsItemActive()) {
-                    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-                        val -= step;
-                        changed = true;
-                    }
-                    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-                        val += step;
-                        changed = true;
-                    }
-                }
+                bool changed = dragIntWithArrowKeys(
+                    p->label.c_str(), val, dragSpeed, static_cast<int>(p->minVal), static_cast<int>(p->maxVal), step);
                 ImGui::PopItemWidth();
                 if (changed) {
-                    val = std::clamp(val, static_cast<int>(p->minVal), static_cast<int>(p->maxVal));
                     setUIParam(p->key, static_cast<double>(val));
                     selectedEffect->setParam(p->key, static_cast<double>(val));
                     setConfigDebounced(p->key, std::to_string(val), true);

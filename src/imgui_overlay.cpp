@@ -19,6 +19,7 @@
 #include "effect_nit_calibration.hpp"
 #include "overlay_manager.hpp"
 #include "imgui_theme.hpp"
+#include "imgui_widgets.hpp"
 
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
 #include "keyboard_input_wayland.hpp"
@@ -127,26 +128,12 @@ namespace vkBasalt
         float step      = 0.01f;
         float range     = maxVal - minVal;
         float dragSpeed = range / kDragSpeedDivisor;
-        bool changed    = false;
 
         ImGui::PushItemWidth(kSliderWidth);
-        if (ImGui::DragFloat(label, &val, dragSpeed, minVal, maxVal, fmt)) {
-            changed = true;
-        }
-        if (ImGui::IsItemFocused() && !ImGui::IsItemActive()) {
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-                val -= step;
-                changed = true;
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-                val += step;
-                changed = true;
-            }
-        }
+        const bool changed = dragFloatWithArrowKeys(label, val, dragSpeed, minVal, maxVal, step, fmt);
         ImGui::PopItemWidth();
 
         if (changed) {
-            val = std::clamp(val, minVal, maxVal);
             setConfigDebounced(key, doubleToConfigString(val), perGameCalib);
         }
         if (ImGui::BeginPopupContextItem()) {
