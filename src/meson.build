@@ -56,6 +56,7 @@ vkBasalt_src = [
     'hooks_image.cpp',
     'hooks_surface.cpp',
     'test_hooks.cpp',
+    'effect_registry.cpp',
     'game_detect.cpp',
     'keyboard_input.cpp',
     'keyboard_input_wayland.cpp',

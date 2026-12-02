@@ -31,16 +31,9 @@ namespace vkBasalt
     // Check if HDR output effect (Auto HDR or Calibration) is needed for the given swapchain.
     bool isHdrOutputNeeded(Config* pConfig, LogicalSwapchain* pLogicalSwapchain);
 
-    // Whether the effect writes into an image that must carry VK_IMAGE_USAGE_STORAGE_BIT (compute effects such as CMAA2).
-    bool effectRequiresStorageBit(const std::string& effectName);
-
     // True when the AutoHDR tab has drawn with scopes enabled within the last few frames.
     // Lets passthrough reclaim the fake pool while the checkbox is on but not viewed.
     bool scopesActivelyViewed();
-
-    // Whether the effect can consume and produce the sane image buffer, so it needs no second fake slice.
-    // Backed by the factory table, which mirrors Effect::supportsInPlace() on the created object.
-    bool effectSupportsInPlace(const std::string& effectName);
 
     // Whether the last normal effect may render straight into the real swapchain images, skipping the final transfer.
     // Graphics effects need only COLOR_ATTACHMENT_BIT (all swapchain formats support it).
