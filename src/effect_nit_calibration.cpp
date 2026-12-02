@@ -342,32 +342,9 @@ namespace vkBasalt
 
     void NitCalibrationEffect::applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer)
     {
-        // Barrier 1: Acquire inputImages for reading (Compute + Fragment)
-        VkImageMemoryBarrier memoryBarrier = {};
-        memoryBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        memoryBarrier.srcAccessMask        = isFirstInChain
-                                                 ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
-                                                 : (VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-        memoryBarrier.dstAccessMask        = VK_ACCESS_SHADER_READ_BIT;
-        memoryBarrier.oldLayout =
-            isFirstInChain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        memoryBarrier.newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        memoryBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        memoryBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        memoryBarrier.image               = inputImages[imageIndex];
-        memoryBarrier.subresourceRange    = {
-            .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-            .baseMipLevel   = 0,
-            .levelCount     = 1,
-            .baseArrayLayer = 0,
-            .layerCount     = 1};
-        pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer,
-            isFirstInChain ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-                           : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
-                              | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT),
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
-            &memoryBarrier);
+        // Barrier 1, also for the AutoHDR analyzer's compute passes, which read the input image too.
+        recordInputAcquireBarrier(
+            commandBuffer, imageIndex, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
 
         // Initialize DEVICE_LOCAL dummy metrics buffer on first frame
         if (!m_autoHdrAnalyzer && !m_dummyMetricsInitialized) {
@@ -419,19 +396,7 @@ namespace vkBasalt
                 &memBarrier, 0, nullptr, 0, nullptr);
         }
 
-        // Render Pass
-        VkRenderPassBeginInfo renderPassBeginInfo = {};
-        renderPassBeginInfo.sType                 = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-        renderPassBeginInfo.renderPass            = renderPass;
-        renderPassBeginInfo.framebuffer           = framebuffers[imageIndex];
-        renderPassBeginInfo.renderArea.offset     = {.x = 0, .y = 0};
-        renderPassBeginInfo.renderArea.extent     = imageExtent;
-        pLogicalDevice->vkd.CmdBeginRenderPass(commandBuffer, &renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
-
-        // Bind Set 0 (Image + UBO)
-        pLogicalDevice->vkd.CmdBindDescriptorSets(
-            commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &(imageDescriptorSets[imageIndex]), 0,
-            nullptr);
+        beginRenderPass(commandBuffer, imageIndex);
 
         // Bind Set 1 (Metrics SSBO)
         if (m_autoHdrAnalyzer) {
@@ -448,50 +413,12 @@ namespace vkBasalt
         pLogicalDevice->vkd.CmdDraw(commandBuffer, 3, 1, 0, 0);
         pLogicalDevice->vkd.CmdEndRenderPass(commandBuffer);
 
-        // Barrier 2: Restore inputImages layout after we're done reading it.
-        VkImageMemoryBarrier secondBarrier = {};
-        secondBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        secondBarrier.srcAccessMask        = VK_ACCESS_SHADER_READ_BIT;
-        secondBarrier.dstAccessMask        = isFirstInChain ? VK_ACCESS_MEMORY_READ_BIT : 0;
-        secondBarrier.oldLayout            = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        secondBarrier.newLayout =
-            isFirstInChain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        secondBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        secondBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        secondBarrier.image               = inputImages[imageIndex];
-        secondBarrier.subresourceRange    = {
-            .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-            .baseMipLevel   = 0,
-            .levelCount     = 1,
-            .baseArrayLayer = 0,
-            .layerCount     = 1};
-        pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr,
-            0, nullptr, 1, &secondBarrier);
+        recordInputReleaseBarrier(commandBuffer, imageIndex);
 
-        // Barrier 3: Prepare outputImages for the next consumer.
-        if (!isLastInChain) {
-            VkImageMemoryBarrier thirdBarrier = {};
-            thirdBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            thirdBarrier.srcAccessMask        = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            thirdBarrier.dstAccessMask        = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            thirdBarrier.oldLayout            = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; // Left by render pass
-            thirdBarrier.newLayout            = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            thirdBarrier.srcQueueFamilyIndex  = VK_QUEUE_FAMILY_IGNORED;
-            thirdBarrier.dstQueueFamilyIndex  = VK_QUEUE_FAMILY_IGNORED;
-            thirdBarrier.image                = outputImages[imageIndex];
-            thirdBarrier.subresourceRange     = {
-                .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-                .baseMipLevel   = 0,
-                .levelCount     = 1,
-                .baseArrayLayer = 0,
-                .layerCount     = 1};
-            pLogicalDevice->vkd.CmdPipelineBarrier(
-                commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
-                    | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                0, 0, nullptr, 0, nullptr, 1, &thirdBarrier);
-        }
+        // No barrier 3 when last: the render pass already leaves the real swapchain image in PRESENT_SRC and the
+        // present (or the overlay's ALL_COMMANDS barrier) is ordered by the submit semaphore. Keeps Auto HDR, which is
+        // always last, at one barrier less per frame; clean under synchronization validation (2026-12-02).
+        if (!isLastInChain) recordOutputBarrier(commandBuffer, imageIndex);
     }
 
 } // namespace vkBasalt

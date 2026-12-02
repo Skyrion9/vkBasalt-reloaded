@@ -195,9 +195,9 @@ namespace vkBasalt
         }
     }
 
-    void SimpleEffect::applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer)
+    void SimpleEffect::recordInputAcquireBarrier(
+        VkCommandBuffer commandBuffer, uint32_t imageIndex, VkPipelineStageFlags dstStages) const
     {
-        // Barrier 1: Acquire inputImages for reading
         VkImageMemoryBarrier memoryBarrier = {};
         memoryBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         memoryBarrier.srcAccessMask        = isFirstInChain
@@ -222,8 +222,11 @@ namespace vkBasalt
             isFirstInChain ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
                            : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
                               | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT),
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &memoryBarrier);
+            dstStages, 0, 0, nullptr, 0, nullptr, 1, &memoryBarrier);
+    }
 
+    void SimpleEffect::beginRenderPass(VkCommandBuffer commandBuffer, uint32_t imageIndex) const
+    {
         VkRenderPassBeginInfo renderPassBeginInfo = {};
         renderPassBeginInfo.sType                 = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         renderPassBeginInfo.renderPass            = renderPass;
@@ -241,17 +244,10 @@ namespace vkBasalt
         pLogicalDevice->vkd.CmdBindDescriptorSets(
             commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &(imageDescriptorSets[imageIndex]), 0,
             nullptr);
-        pLogicalDevice->vkd.CmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+    }
 
-        if (pushConstantSize > 0) {
-            pLogicalDevice->vkd.CmdPushConstants(
-                commandBuffer, pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, pushConstantSize, &pushConstants);
-        }
-
-        pLogicalDevice->vkd.CmdDraw(commandBuffer, 3, 1, 0, 0);
-        pLogicalDevice->vkd.CmdEndRenderPass(commandBuffer);
-
-        // Barrier 2: Restore inputImages layout after we're done reading it.
+    void SimpleEffect::recordInputReleaseBarrier(VkCommandBuffer commandBuffer, uint32_t imageIndex) const
+    {
         VkImageMemoryBarrier secondBarrier = {};
         secondBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         secondBarrier.srcAccessMask        = VK_ACCESS_SHADER_READ_BIT;
@@ -272,8 +268,10 @@ namespace vkBasalt
         pLogicalDevice->vkd.CmdPipelineBarrier(
             commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr,
             0, nullptr, 1, &secondBarrier);
+    }
 
-        // Barrier 3: Prepare outputImages for the next consumer or for presentation.
+    void SimpleEffect::recordOutputBarrier(VkCommandBuffer commandBuffer, uint32_t imageIndex) const
+    {
         VkImageMemoryBarrier thirdBarrier = {};
         thirdBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         thirdBarrier.srcAccessMask        = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -298,6 +296,23 @@ namespace vkBasalt
                           : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
                              | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT),
             0, 0, nullptr, 0, nullptr, 1, &thirdBarrier);
+    }
+
+    void SimpleEffect::applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer)
+    {
+        recordInputAcquireBarrier(commandBuffer, imageIndex, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        beginRenderPass(commandBuffer, imageIndex);
+        pLogicalDevice->vkd.CmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+
+        if (pushConstantSize > 0) {
+            pLogicalDevice->vkd.CmdPushConstants(
+                commandBuffer, pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, pushConstantSize, &pushConstants);
+        }
+
+        pLogicalDevice->vkd.CmdDraw(commandBuffer, 3, 1, 0, 0);
+        pLogicalDevice->vkd.CmdEndRenderPass(commandBuffer);
+        recordInputReleaseBarrier(commandBuffer, imageIndex);
+        recordOutputBarrier(commandBuffer, imageIndex);
     }
 
     SimpleEffect::~SimpleEffect()

@@ -100,6 +100,19 @@ namespace vkBasalt
         // subclasses can put DescriptorSets in here, but the first one will be the input image descriptorSet
         std::vector<VkDescriptorSetLayout> descriptorSetLayouts;
 
+        // The steps of applyEffect, for subclasses that record extra work around the draw (NitCalibrationEffect).
+        // Barrier 1: makes inputImages[imageIndex] readable as SHADER_READ_ONLY by dstStages, after the previous
+        // effect's (or, when first in chain, the game's) writes.
+        void recordInputAcquireBarrier(
+            VkCommandBuffer commandBuffer, uint32_t imageIndex, VkPipelineStageFlags dstStages) const;
+        // Begins the render pass on framebuffers[imageIndex] (clearing when needsClear) and binds the image
+        // descriptor set as set 0.
+        void beginRenderPass(VkCommandBuffer commandBuffer, uint32_t imageIndex) const;
+        // Barrier 2: returns inputImages[imageIndex] to the layout the previous user expects.
+        void recordInputReleaseBarrier(VkCommandBuffer commandBuffer, uint32_t imageIndex) const;
+        // Barrier 3: hands outputImages[imageIndex] to the next effect, or to presentation when last in chain.
+        void recordOutputBarrier(VkCommandBuffer commandBuffer, uint32_t imageIndex) const;
+
         void init(
             LogicalDevice* pLogicalDevice,
             VkFormat format,
