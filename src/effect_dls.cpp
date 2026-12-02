@@ -42,7 +42,7 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size() + 1);
 
-        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, ComboFallback::FirstOption);
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues);
 
         specData.colorSpaceMode = static_cast<int32_t>(csm);
         mapEntries.push_back(

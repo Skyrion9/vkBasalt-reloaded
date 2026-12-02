@@ -16,14 +16,10 @@ namespace vkBasalt
     // How an effect turns its EffectParamDesc list into config values and specialization constants. Shared by every
     // native effect so the read, clamp and spec write rules are the same everywhere.
 
-    // What a Combo resolves to when its config value is missing or not one of its options. Effects historically
-    // differ (crystalclear, deband and cmaa2 take the first option, nit_calibration the param default), and changing
-    // it would change which spec constants an existing config produces, so every caller states it.
-    enum class ComboFallback { FirstOption, Default };
-
-    // Value of p from the config, clamped to [minVal, maxVal]: Combo by option name (see ComboFallback), Int and Bool
-    // as int32 and Float as float, both falling back to def.
-    double readParamValue(Config* pConfig, const EffectParamDesc& p, double def, ComboFallback comboFallback);
+    // Value of p from the config, clamped to [minVal, maxVal]: Combo by option name, Int and Bool as int32 and Float
+    // as float. A missing value, or a Combo value that is not one of its options, falls back to def, so a config
+    // without the key runs what the UI shows as the default.
+    double readParamValue(Config* pConfig, const EffectParamDesc& p, double def);
 
     // For every param with a spec constant: reads it (readParamValue), records it in paramValues, writes it into
     // specData at p.specOffset (float for Float, int32 otherwise) and appends its map entry. defaultFor, when set,
@@ -34,7 +30,6 @@ namespace vkBasalt
         void* specData,
         std::vector<VkSpecializationMapEntry>& mapEntries,
         std::unordered_map<std::string, double>& paramValues,
-        ComboFallback comboFallback,
         const std::function<double(const EffectParamDesc&)>& defaultFor = nullptr);
 
     // When preset differs from the one recorded under appliedKey, writes the preset's values (presetValues, or each

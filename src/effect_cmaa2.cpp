@@ -152,7 +152,7 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size() + 2);
 
-        loadSpecParams(pConfig, params, &specDataLocal, mapEntries, m_paramValues, ComboFallback::FirstOption);
+        loadSpecParams(pConfig, params, &specDataLocal, mapEntries, m_paramValues);
 
         // extraSharpness has no specId, so it isn't written to specDataLocal by the loop.
         // We read it from m_paramValues (populated in Stage 1) and apply derived values.

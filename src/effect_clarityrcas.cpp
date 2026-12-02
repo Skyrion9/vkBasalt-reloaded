@@ -51,7 +51,7 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size() + 1);
 
-        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, ComboFallback::FirstOption);
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues);
 
         mapEntries.push_back(
             {.constantID = 16, .offset = offsetof(ClarityRcasSpecData, step1_x), .size = sizeof(float)});

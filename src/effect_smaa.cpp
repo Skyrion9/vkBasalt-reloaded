@@ -186,7 +186,7 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size() + 5);
 
-        loadSpecParams(pConfig, params, &smaaOptions, mapEntries, m_paramValues, ComboFallback::FirstOption);
+        loadSpecParams(pConfig, params, &smaaOptions, mapEntries, m_paramValues);
 
         smaaOptions.screenWidth         = static_cast<float>(imageExtent.width);
         smaaOptions.screenHeight        = static_cast<float>(imageExtent.height);

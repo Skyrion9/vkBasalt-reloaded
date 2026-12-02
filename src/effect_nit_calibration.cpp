@@ -100,16 +100,14 @@ namespace vkBasalt
         // Fetch system-detected display values to use as intelligent fallbacks
         DisplayHdrInfo detected = detectDisplayHdrCalibration(pConfig, monitorName);
 
-        loadSpecParams(
-            pConfig, params, &specData, mapEntries, m_paramValues, ComboFallback::Default,
-            [&](const EffectParamDesc& p) {
-                // System detected display values replace the hardcoded defaults when available and not 0.
-                if (p.key == "sdrWhitePointNits" && detected.detected && detected.sdrWhitePointNits > 0.0f)
-                    return static_cast<double>(detected.sdrWhitePointNits);
-                if (p.key == "hdrPeakNits" && detected.detected && detected.peakBrightnessNits > 0.0f)
-                    return static_cast<double>(detected.peakBrightnessNits);
-                return p.defaultVal;
-            });
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, [&](const EffectParamDesc& p) {
+            // System detected display values replace the hardcoded defaults when available and not 0.
+            if (p.key == "sdrWhitePointNits" && detected.detected && detected.sdrWhitePointNits > 0.0f)
+                return static_cast<double>(detected.sdrWhitePointNits);
+            if (p.key == "hdrPeakNits" && detected.detected && detected.peakBrightnessNits > 0.0f)
+                return static_cast<double>(detected.peakBrightnessNits);
+            return p.defaultVal;
+        });
 
         // Add non-user-configurable specialization constants
         specData.autoHdrEnabled = autoHdrActive ? 1 : 0;

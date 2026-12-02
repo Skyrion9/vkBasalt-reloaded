@@ -9,12 +9,12 @@
 
 namespace vkBasalt
 {
-    double readParamValue(Config* pConfig, const EffectParamDesc& p, double def, ComboFallback comboFallback)
+    double readParamValue(Config* pConfig, const EffectParamDesc& p, double def)
     {
         double val = def;
         if (p.type == ParamType::Combo) {
             const auto strVal = pConfig->getOption<std::string>(p.key, "");
-            int idx           = comboFallback == ComboFallback::Default ? static_cast<int>(def) : 0;
+            int idx           = static_cast<int>(def);
             for (size_t ci = 0; ci < p.comboOptions.size(); ci++) {
                 if (p.comboOptions[ci] == strVal) {
                     idx = static_cast<int>(ci);
@@ -36,14 +36,13 @@ namespace vkBasalt
         void* specData,
         std::vector<VkSpecializationMapEntry>& mapEntries,
         std::unordered_map<std::string, double>& paramValues,
-        ComboFallback comboFallback,
         const std::function<double(const EffectParamDesc&)>& defaultFor)
     {
         auto* bytes = static_cast<uint8_t*>(specData);
         for (const auto& p : params) {
             if (p.specId < 0) continue;
 
-            const double val   = readParamValue(pConfig, p, defaultFor ? defaultFor(p) : p.defaultVal, comboFallback);
+            const double val   = readParamValue(pConfig, p, defaultFor ? defaultFor(p) : p.defaultVal);
             paramValues[p.key] = val;
 
             if (p.type == ParamType::Float) {

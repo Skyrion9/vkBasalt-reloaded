@@ -75,7 +75,7 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size());
 
-        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, ComboFallback::FirstOption);
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues);
 
         {
             float shadowNeutral = (specData.stShadowR + specData.stShadowG + specData.stShadowB) * 0.33333333f;
