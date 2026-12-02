@@ -236,7 +236,8 @@ namespace vkBasalt
         dependency.srcStageMask        = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         dependency.dstStageMask        = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         dependency.srcAccessMask       = 0;
-        dependency.dstAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        // LOAD_OP_LOAD reads the image the chain left behind, so the read has to be made visible as well as the write.
+        dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 
         VkRenderPassCreateInfo info = {};
         info.sType                  = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -634,7 +635,9 @@ namespace vkBasalt
         VkImageMemoryBarrier barrier = {};
         barrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         barrier.srcAccessMask        = VK_ACCESS_MEMORY_READ_BIT;
-        barrier.dstAccessMask        = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        // The render pass loads (LOAD_OP_LOAD) the chain output before drawing over it, so the transition must be
+        // visible to attachment reads too (SYNC-HAZARD-READ-AFTER-WRITE otherwise).
+        barrier.dstAccessMask        = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         barrier.oldLayout            = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         barrier.newLayout            = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         barrier.image                = swapchainImage;
