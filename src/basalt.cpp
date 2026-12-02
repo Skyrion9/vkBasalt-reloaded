@@ -1,5 +1,4 @@
 #include "vkdispatch.hpp"
-#include <X11/X.h>
 #include <sys/types.h>
 #include <vulkan/vk_layer.h>
 #include <vulkan/vk_platform.h>
@@ -10,22 +9,6 @@
 #define VK_USE_PLATFORM_WAYLAND_KHR
 #include "vulkan_include.hpp"
 
-#define VK_USE_PLATFORM_XLIB_KHR
-#include <X11/Xlib.h>
-#include <X11/extensions/Xrandr.h>
-#include <vulkan/vulkan_xlib.h>
-// GLFW and Mesa zink (kopper) create X11 surfaces through XCB, so this hook is the only place
-// those games reveal their window. Header only, no xcb calls.
-#define VK_USE_PLATFORM_XCB_KHR
-#include <xcb/xcb.h>
-#include <vulkan/vulkan_xcb.h>
-#undef None
-#undef Bool
-#undef Status
-#undef Always
-#undef Success
-#undef True
-#undef False
 
 #include <cstdint>
 #include <iterator>
@@ -62,6 +45,9 @@
 #include "logger.hpp"
 #include "fake_image_tracker.hpp"
 #include "layer_globals.hpp"
+#include "hooks_image.hpp"
+#include "hooks_surface.hpp"
+#include "test_hooks.hpp"
 
 #define VKBASALT_NAME "VK_LAYER_VKBASALT_RELOADED_post_processing"
 
@@ -78,40 +64,6 @@ namespace vkBasalt
 
     static OverlayManager g_overlayManager;
 
-#ifdef VK_USE_PLATFORM_XLIB_KHR
-    static std::string getX11MonitorName(Display* dpy, Window win)
-    {
-        if (!dpy || !win) return "";
-        int x = 0, y = 0;
-        Window child = 0;
-        XWindowAttributes win_attrs;
-        if (!XGetWindowAttributes(dpy, win, &win_attrs)) return "";
-
-        XTranslateCoordinates(dpy, win, DefaultRootWindow(dpy), 0, 0, &x, &y, &child);
-        int win_center_x = x + (win_attrs.width / 2);
-        int win_center_y = y + (win_attrs.height / 2);
-
-        int nmonitors            = 0;
-        XRRMonitorInfo* monitors = XRRGetMonitors(dpy, DefaultRootWindow(dpy), 1, &nmonitors);
-        std::string monitor_name = "";
-
-        if (monitors) {
-            for (int i = 0; i < nmonitors; ++i) {
-                if (win_center_x >= monitors[i].x && win_center_x < (monitors[i].x + monitors[i].width)
-                    && win_center_y >= monitors[i].y && win_center_y < (monitors[i].y + monitors[i].height)) {
-                    char* atom_name = XGetAtomName(dpy, monitors[i].name);
-                    if (atom_name) {
-                        monitor_name = atom_name;
-                        XFree(atom_name);
-                    }
-                    break;
-                }
-            }
-            XRRFreeMonitors(monitors);
-        }
-        return monitor_name;
-    }
-#endif
 
 #ifdef _GCC_
     using scoped_lock __attribute__((unused)) = std::lock_guard<std::mutex>;
@@ -129,11 +81,6 @@ namespace vkBasalt
         }
     }
 
-    template<typename DispatchableType>
-    void* GetKey(DispatchableType inst)
-    {
-        return *(void**) inst;
-    }
 
     VkResult VKAPI_CALL vkBasalt_CreateInstance(
         const VkInstanceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkInstance* pInstance)
@@ -565,118 +512,65 @@ namespace vkBasalt
         deviceMap.erase(GetKey(device));
     }
 
-#ifdef VK_USE_PLATFORM_WAYLAND_KHR
-    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateWaylandSurfaceKHR(
-        VkInstance instance,
-        const VkWaylandSurfaceCreateInfoKHR* pCreateInfo,
-        const VkAllocationCallbacks* pAllocator,
-        VkSurfaceKHR* pSurface)
+    // Best HDR format the surface offers for Auto HDR, by preference: HDR10 PQ (A2B10G10R10, then A2R10G10B10), scRGB,
+    // HLG, BT.2020 linear, Display P3 linear. format is VK_FORMAT_UNDEFINED when the surface offers none of them.
+    static VkSurfaceFormatKHR pickAutoHdrSurfaceFormat(LogicalDevice* pLogicalDevice, VkSurfaceKHR surface)
     {
-        std::scoped_lock l(globalLock);
-        Logger::trace("vkCreateWaylandSurfaceKHR");
+        uint32_t formatCount = 0;
+        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
+            pLogicalDevice->physicalDevice, surface, &formatCount, nullptr);
+        std::vector<VkSurfaceFormatKHR> surfaceFormats(formatCount);
+        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
+            pLogicalDevice->physicalDevice, surface, &formatCount, surfaceFormats.data());
 
-        // Grab display pointer
-        if (pCreateInfo && pCreateInfo->display) {
-            // Skip Wayland input init under Wine/Proton to avoid conflicting with winewayland.so's event loop
-            // which causes deadlocks during vkCreateWaylandSurfaceKHR or the first QueuePresentKHR.
-            bool isWine =
-                (getenv("WINELOADER") != nullptr || getenv("WINEDLLPATH") != nullptr || getenv("WINEPREFIX") != nullptr
-                 || getenv("STEAM_COMPAT_DATA_PATH") != nullptr);
-            if (!isWine) {
-                setInputBackend(true); // Confirm Wayland backend
-                initWaylandInput(
-                    reinterpret_cast<void*>(pCreateInfo->display), reinterpret_cast<void*>(pCreateInfo->surface));
-            } else {
-                Logger::info("Using Wine-safe pointer-only Wayland input with X11 keyboard fallback");
-                setInputBackend(false); // Keep keyboard/hotkeys on X11
+        struct HdrTarget
+        {
+            VkFormat format;
+            VkColorSpaceKHR colorSpace;
+            int priority; // lower is better
+        };
+        HdrTarget bestTarget = {
+            .format = VK_FORMAT_UNDEFINED, .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .priority = 999};
 
-                const char* winePointerEnv = getenv("VKBASALT_WINE_WAYLAND_POINTER");
-                if (!winePointerEnv || std::strcmp(winePointerEnv, "0") != 0) {
-                    initWaylandPointerOnly(
-                        reinterpret_cast<void*>(pCreateInfo->display), reinterpret_cast<void*>(pCreateInfo->surface));
-                }
+        for (const auto& f : surfaceFormats) {
+            int prio = 999;
+            // 1. HDR10 PQ (10 bit) - Standard for HDR TVs/Monitors
+            // Prefer A2B10G10R10 (Rgb10A2) because our compute shaders (HdrDebugEffect) are compiled expecting this format for storage images.
+            // Using A2R10G10B10 causes Undefined-Value-StorageImage-FormatMismatch-ImageView validation warnings.
+            if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+                prio = 1;
+            }
+            // 2. HDR 10 PQ (10 bit) - ARGB
+            else if (
+                f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32) {
+                prio = 2;
+            }
+            // 3. scRGB (FP16 linear) - Standard Windows HDR path
+            else if (
+                f.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT && f.format == VK_FORMAT_R16G16B16A16_SFLOAT) {
+                prio = 3;
+            }
+            // 4. HLG (10 bit) - Broadcast standard
+            else if (
+                f.colorSpace == VK_COLOR_SPACE_HDR10_HLG_EXT
+                && (f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32)) {
+                prio = 4;
+            }
+            // 5. BT.2020 Linear (FP16 linear) - Wide Gamut Linear
+            else if (f.colorSpace == VK_COLOR_SPACE_BT2020_LINEAR_EXT && f.format == VK_FORMAT_R16G16B16A16_SFLOAT) {
+                prio = 5;
+            }
+            // 6. Display P3 Linear (FP16 linear) - Wide Gamut Linear
+            else if (
+                f.colorSpace == VK_COLOR_SPACE_DISPLAY_P3_LINEAR_EXT && f.format == VK_FORMAT_R16G16B16A16_SFLOAT) {
+                prio = 6;
+            }
+            if (prio < bestTarget.priority) {
+                bestTarget = {.format = f.format, .colorSpace = f.colorSpace, .priority = prio};
             }
         }
-
-        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
-        auto fpCreateWaylandSurfaceKHR = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(
-            dispatchTable.GetInstanceProcAddr(instance, "vkCreateWaylandSurfaceKHR"));
-
-        if (fpCreateWaylandSurfaceKHR) {
-            return fpCreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
-        }
-
-        return VK_ERROR_EXTENSION_NOT_PRESENT;
+        return {.format = bestTarget.format, .colorSpace = bestTarget.colorSpace};
     }
-#endif
-#ifdef VK_USE_PLATFORM_XLIB_KHR
-    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateXlibSurfaceKHR(
-        VkInstance instance,
-        const VkXlibSurfaceCreateInfoKHR* pCreateInfo,
-        const VkAllocationCallbacks* pAllocator,
-        VkSurfaceKHR* pSurface)
-    {
-        std::scoped_lock l(globalLock);
-        Logger::trace("vkCreateXlibSurfaceKHR");
-        // Grab display pointer and window handle for X11 input
-        if (pCreateInfo && pCreateInfo->dpy) {
-            setInputBackend(false); // Confirm X11/XWayland backend
-            initX11Input(
-                reinterpret_cast<void*>(pCreateInfo->dpy), (void*) static_cast<uintptr_t>(pCreateInfo->window));
-        }
-        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
-        auto fpCreateXlibSurfaceKHR    = reinterpret_cast<PFN_vkCreateXlibSurfaceKHR>(
-            dispatchTable.GetInstanceProcAddr(instance, "vkCreateXlibSurfaceKHR"));
-        if (fpCreateXlibSurfaceKHR) {
-            VkResult res = fpCreateXlibSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
-            if (res == VK_SUCCESS) {
-                SurfacePlatformInfo info;
-                info.type         = SurfacePlatformInfo::Type::Xlib;
-                info.display      = reinterpret_cast<void*>(pCreateInfo->dpy);
-                info.window       = (void*) pCreateInfo->window;
-                info.monitor_name = getX11MonitorName(pCreateInfo->dpy, pCreateInfo->window);
-                if (!info.monitor_name.empty()) {
-                    Logger::info("X11 Surface mapped to monitor: " + info.monitor_name);
-                }
-                g_surfaceMap[*pSurface] = info;
-            }
-            return res;
-        }
-        return VK_ERROR_EXTENSION_NOT_PRESENT;
-    }
-#endif
-#ifdef VK_USE_PLATFORM_XCB_KHR
-    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateXcbSurfaceKHR(
-        VkInstance instance,
-        const VkXcbSurfaceCreateInfoKHR* pCreateInfo,
-        const VkAllocationCallbacks* pAllocator,
-        VkSurfaceKHR* pSurface)
-    {
-        std::scoped_lock l(globalLock);
-        Logger::trace("vkCreateXcbSurfaceKHR");
-
-        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
-        auto fpCreateXcbSurfaceKHR     = reinterpret_cast<PFN_vkCreateXcbSurfaceKHR>(
-            dispatchTable.GetInstanceProcAddr(instance, "vkCreateXcbSurfaceKHR"));
-        if (!fpCreateXcbSurfaceKHR) return VK_ERROR_EXTENSION_NOT_PRESENT;
-
-        VkResult res = fpCreateXcbSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
-        if (res == VK_SUCCESS && pCreateInfo && pCreateInfo->window != 0) {
-            setInputBackend(false); // An X11 surface implies native X11 or XWayland input
-
-            // xcb_window_t shares the server wide XID space with Xlib Window, so it works with
-            // XQueryPointer on any connection. An xcb_connection_t can't become a Display*, so
-            // display stays null and X11 input uses its own DISPLAY connection.
-            // initX11Input is deliberately not called: a null display would clobber g_gameDisplay.
-            SurfacePlatformInfo info;
-            info.type               = SurfacePlatformInfo::Type::Xlib;
-            info.window             = reinterpret_cast<void*>(static_cast<uintptr_t>(pCreateInfo->window));
-            g_surfaceMap[*pSurface] = info;
-            Logger::debug("XCB surface window: " + std::to_string(pCreateInfo->window));
-        }
-        return res;
-    }
-#endif
 
     VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateSwapchainKHR(
         VkDevice device,
@@ -815,19 +709,10 @@ namespace vkBasalt
         // Platform monitor detection: Map surface to physical connector name
         auto surfIt = g_surfaceMap.find(pCreateInfo->surface);
         if (surfIt != g_surfaceMap.end()) {
-            pLogicalSwapchain->monitorName    = surfIt->second.monitor_name;
+            // Re-evaluated for X11 in case the window moved since surface creation
+            pLogicalSwapchain->monitorName    = currentSurfaceMonitorName(surfIt->second);
             pLogicalSwapchain->surfaceDisplay = surfIt->second.display;
             pLogicalSwapchain->surfaceWindow  = surfIt->second.window;
-#ifdef VK_USE_PLATFORM_XLIB_KHR
-            // Re-evaluate X11 position in case window moved since surface creation
-            if (surfIt->second.type == SurfacePlatformInfo::Type::Xlib) {
-                std::string currentMonitor =
-                    getX11MonitorName(static_cast<Display*>(surfIt->second.display), (Window) surfIt->second.window);
-                if (!currentMonitor.empty()) {
-                    pLogicalSwapchain->monitorName = currentMonitor;
-                }
-            }
-#endif
         }
 
         // Auto HDR: Mutate real swapchain to HDR10 if display supports it and config is enabled
@@ -863,62 +748,7 @@ namespace vkBasalt
         // We can't mutate the swapchain to HDR10 without triggering validation errors and game crashes.
         if (((srcCsm == ColorSpaceMode::SDR_SRGB && autoHdrEnabled) || forceHdrPgo)
             && pLogicalDevice->supportsMutableFormat && pLogicalDevice->supportsSwapchainColorspace && !isX11Surface) {
-            uint32_t formatCount = 0;
-            pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
-                pLogicalDevice->physicalDevice, pCreateInfo->surface, &formatCount, nullptr);
-            std::vector<VkSurfaceFormatKHR> surfaceFormats(formatCount);
-            pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
-                pLogicalDevice->physicalDevice, pCreateInfo->surface, &formatCount, surfaceFormats.data());
-
-            struct HdrTarget
-            {
-                VkFormat format;
-                VkColorSpaceKHR colorSpace;
-                int priority; // lower is better
-            };
-            HdrTarget bestTarget = {
-                .format = VK_FORMAT_UNDEFINED, .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .priority = 999};
-
-            for (const auto& f : surfaceFormats) {
-                int prio = 999;
-                // 1. HDR10 PQ (10 bit) - Standard for HDR TVs/Monitors
-                // Prefer A2B10G10R10 (Rgb10A2) because our compute shaders (HdrDebugEffect) are compiled expecting this format for storage images.
-                // Using A2R10G10B10 causes Undefined-Value-StorageImage-FormatMismatch-ImageView validation warnings.
-                if (f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
-                    prio = 1;
-                }
-                // 2. HDR 10 PQ (10 bit) - ARGB
-                else if (
-                    f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32) {
-                    prio = 2;
-                }
-                // 3. scRGB (FP16 linear) - Standard Windows HDR path
-                else if (
-                    f.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT
-                    && f.format == VK_FORMAT_R16G16B16A16_SFLOAT) {
-                    prio = 3;
-                }
-                // 4. HLG (10 bit) - Broadcast standard
-                else if (
-                    f.colorSpace == VK_COLOR_SPACE_HDR10_HLG_EXT
-                    && (f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32
-                        || f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32)) {
-                    prio = 4;
-                }
-                // 5. BT.2020 Linear (FP16 linear) - Wide Gamut Linear
-                else if (
-                    f.colorSpace == VK_COLOR_SPACE_BT2020_LINEAR_EXT && f.format == VK_FORMAT_R16G16B16A16_SFLOAT) {
-                    prio = 5;
-                }
-                // 6. Display P3 Linear (FP16 linear) - Wide Gamut Linear
-                else if (
-                    f.colorSpace == VK_COLOR_SPACE_DISPLAY_P3_LINEAR_EXT && f.format == VK_FORMAT_R16G16B16A16_SFLOAT) {
-                    prio = 6;
-                }
-                if (prio < bestTarget.priority) {
-                    bestTarget = {.format = f.format, .colorSpace = f.colorSpace, .priority = prio};
-                }
-            }
+            const VkSurfaceFormatKHR bestTarget = pickAutoHdrSurfaceFormat(pLogicalDevice, pCreateInfo->surface);
 
             if (bestTarget.format != VK_FORMAT_UNDEFINED) {
                 modifiedCreateInfo.imageFormat     = bestTarget.format;
@@ -1174,33 +1004,7 @@ namespace vkBasalt
             }
 
             uint64_t frameNumber = g_globalFrameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
-
-            // Test only: VKBASALT_SCREENSHOT_AT_FRAME=N captures frame N. The frame number pins both the content
-            // (vkcube spins per frame) and the dither/grain seed, so two builds can be compared pixel for pixel.
-            static const uint64_t s_screenshotFrame = []() -> uint64_t {
-                const char* v = std::getenv("VKBASALT_SCREENSHOT_AT_FRAME");
-                return v ? std::strtoull(v, nullptr, 10) : 0;
-            }();
-            if (s_screenshotFrame != 0 && frameNumber == s_screenshotFrame) {
-                Logger::info("Test capture: screenshot at frame " + std::to_string(frameNumber));
-                g_triggerScreenshot.store(true);
-            }
-
-            // Test only: VKBASALT_TEST_FP16_BENCH_AT_FRAME=N starts the Settings tab FP16 test at frame N, so it can
-            // run headless under the validation layer.
-            static const uint64_t s_fp16BenchFrame = []() -> uint64_t {
-                const char* v = std::getenv("VKBASALT_TEST_FP16_BENCH_AT_FRAME");
-                return v ? std::strtoull(v, nullptr, 10) : 0;
-            }();
-            if (s_fp16BenchFrame != 0 && frameNumber == s_fp16BenchFrame) g_triggerFp16Bench.store(true);
-
-            // Test only: VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=N opens the overlay at frame N, like its hotkey, so the
-            // overlay input path runs headless where no key can be pressed (Wayland).
-            static const uint64_t s_openOverlayFrame = []() -> uint64_t {
-                const char* v = std::getenv("VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME");
-                return v ? std::strtoull(v, nullptr, 10) : 0;
-            }();
-            if (s_openOverlayFrame != 0 && frameNumber == s_openOverlayFrame) g_overlayManager.toggleAllOverlays();
+            processTestHooks(frameNumber, g_overlayManager);
 
             if (processHotkeysAndReloads(pConfig, swapchainMap, g_overlayManager)) {
                 LogicalDevice* pDev = deviceMap[GetKey(queue)].get();
@@ -1552,20 +1356,6 @@ namespace vkBasalt
         return result;
     }
 
-    VKAPI_ATTR void VKAPI_CALL
-    vkBasalt_DestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator)
-    {
-        if (!surface) return;
-        std::scoped_lock l(globalLock);
-
-        // Clean up platform surface tracking to prevent memory leaks and stale handle reuse
-        g_surfaceMap.erase(surface);
-
-        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
-        if (dispatchTable.DestroySurfaceKHR) {
-            dispatchTable.DestroySurfaceKHR(instance, surface, pAllocator);
-        }
-    }
 
     VKAPI_ATTR void VKAPI_CALL
     vkBasalt_DestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain, const VkAllocationCallbacks* pAllocator)
@@ -1606,242 +1396,6 @@ namespace vkBasalt
         pLogicalDevice->vkd.DestroySwapchainKHR(device, swapchain, pAllocator);
     }
 
-    static void rerecordAllCommandBuffers(
-        LogicalDevice* pLogicalDevice, VkImage depthImage, VkImageView depthImageView, VkFormat depthFormat)
-    {
-        // Wait for GPU to finish before freeing command buffers to prevent pending state validation errors.
-        pLogicalDevice->vkd.QueueWaitIdle(pLogicalDevice->queue);
-        for (auto& it_swap : swapchainMap) {
-            LogicalSwapchain* pLogicalSwapchain = it_swap.second.get();
-            if (pLogicalSwapchain->pLogicalDevice != pLogicalDevice) continue;
-            if (pLogicalSwapchain->effects.empty() || pLogicalSwapchain->commandBuffersEffect.empty()) continue;
-
-            pLogicalDevice->vkd.FreeCommandBuffers(
-                pLogicalDevice->device, pLogicalDevice->commandPool, pLogicalSwapchain->commandBuffersEffect.size(),
-                pLogicalSwapchain->commandBuffersEffect.data());
-
-            pLogicalSwapchain->commandBuffersEffect.clear();
-            pLogicalSwapchain->commandBuffersEffect =
-                allocateCommandBuffer(pLogicalDevice, pLogicalSwapchain->imageCount);
-            Logger::debug("allocated CommandBuffers for swapchain " + convertToString(it_swap.first));
-
-            ChainTiming* timing = resolveTiming(
-                pLogicalDevice, pLogicalSwapchain->timingMain, pConfig->getOption<bool>("effectTiming", true));
-            writeCommandBuffers(
-                pLogicalDevice, pLogicalSwapchain, pLogicalSwapchain->effects, depthImage, depthImageView, depthFormat,
-                pLogicalSwapchain->commandBuffersEffect, timing);
-            Logger::debug("wrote CommandBuffers");
-        }
-    }
-
-    static void bindTrackedDepthImage(LogicalDevice* pLogicalDevice, VkImage image)
-    {
-        auto it = std::ranges::find(pLogicalDevice->depthImages, image);
-        if (it == pLogicalDevice->depthImages.end()) return;
-
-        size_t index = std::distance(pLogicalDevice->depthImages.begin(), it);
-
-        if (pLogicalDevice->depthImageViews.size() <= index) {
-            pLogicalDevice->depthImageViews.resize(index + 1, VK_NULL_HANDLE);
-        }
-
-        if (pLogicalDevice->depthImageViews[index] != VK_NULL_HANDLE) return;
-
-        VkFormat depthFormat = pLogicalDevice->depthFormats[index];
-        VkImageView depthImageView =
-            createImageViews(pLogicalDevice, depthFormat, {image}, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT)[0];
-        pLogicalDevice->depthImageViews[index] = depthImageView;
-
-        // Only re-record for the first valid depth buffer
-        bool isFirstDepthBuffer = true;
-        for (size_t i = 0; i < index; ++i) {
-            if (pLogicalDevice->depthImageViews[i] != VK_NULL_HANDLE) {
-                isFirstDepthBuffer = false;
-                break;
-            }
-        }
-        if (isFirstDepthBuffer) {
-            rerecordAllCommandBuffers(pLogicalDevice, image, depthImageView, depthFormat);
-        }
-    }
-
-    static void untrackDepthImage(LogicalDevice* pLogicalDevice, VkImage image)
-    {
-        for (uint32_t i = 0; i < pLogicalDevice->depthImages.size(); i++) {
-            if (pLogicalDevice->depthImages[i] != image) continue;
-
-            pLogicalDevice->depthImages.erase(pLogicalDevice->depthImages.begin() + i);
-
-            if (i < pLogicalDevice->depthImageViews.size()) {
-                if (pLogicalDevice->depthImageViews[i] != VK_NULL_HANDLE) {
-                    pLogicalDevice->vkd.DestroyImageView(
-                        pLogicalDevice->device, pLogicalDevice->depthImageViews[i], nullptr);
-                }
-                pLogicalDevice->depthImageViews.erase(pLogicalDevice->depthImageViews.begin() + i);
-            }
-            pLogicalDevice->depthFormats.erase(pLogicalDevice->depthFormats.begin() + i);
-
-            VkImageView depthImageView =
-                pLogicalDevice->depthImageViews.empty() ? VK_NULL_HANDLE : pLogicalDevice->depthImageViews[0];
-            VkImage depthImage = pLogicalDevice->depthImages.empty() ? VK_NULL_HANDLE : pLogicalDevice->depthImages[0];
-            VkFormat depthFormat =
-                pLogicalDevice->depthFormats.empty() ? VK_FORMAT_UNDEFINED : pLogicalDevice->depthFormats[0];
-
-            rerecordAllCommandBuffers(pLogicalDevice, depthImage, depthImageView, depthFormat);
-            return;
-        }
-    }
-
-    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateImageView(
-        VkDevice device,
-        const VkImageViewCreateInfo* pCreateInfo,
-        const VkAllocationCallbacks* pAllocator,
-        VkImageView* pView)
-    {
-        std::scoped_lock l(globalLock);
-        LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
-
-        if (pCreateInfo) {
-            VkImageUsageFlags restrictedUsage = 0;
-            bool needsRestriction             = false;
-
-            // Only restrict if the image is tracked (i.e., we might have added STORAGE_BIT to it). If it's untracked, it's a regular game image.
-            // Therefore we can't safely guess the usage subset without risking VUID-VkImageViewCreateInfo-pNext-02662 or 08931.
-            if (getStorageStrippedViewUsage(
-                    pLogicalDevice, pCreateInfo->image, pCreateInfo->format, &restrictedUsage)) {
-                needsRestriction = true;
-            }
-
-            if (needsRestriction) {
-                // Patch the game's usage restriction without dropping any other pNext struct.
-                // Use VkBaseOutStructure because we temporarily relink the chain, then restore it.
-                VkBaseOutStructure* prev = nullptr;
-                const void* pNext        = pCreateInfo->pNext;
-
-                while (pNext) {
-                    auto* base = const_cast<VkBaseOutStructure*>(reinterpret_cast<const VkBaseOutStructure*>(pNext));
-
-                    if (base->sType == VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO) {
-                        VkImageViewUsageCreateInfo patched = *reinterpret_cast<const VkImageViewUsageCreateInfo*>(base);
-                        patched.usage &= ~VK_IMAGE_USAGE_STORAGE_BIT;
-                        patched.pNext = base->pNext;
-
-                        // Save the original predecessor target, which is base itself, not base->pNext.
-                        VkBaseOutStructure* savedPrevNext = base;
-                        if (prev) prev->pNext = reinterpret_cast<VkBaseOutStructure*>(&patched);
-
-                        VkImageViewCreateInfo modifiedCreateInfo = *pCreateInfo;
-                        if (!prev) modifiedCreateInfo.pNext = &patched;
-
-                        VkResult r =
-                            pLogicalDevice->vkd.CreateImageView(device, &modifiedCreateInfo, pAllocator, pView);
-                        if (prev) prev->pNext = savedPrevNext;
-                        return r;
-                    }
-
-                    if (base->sType == VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_2_CREATE_INFO_KHR) {
-                        VkImageViewUsage2CreateInfoKHR patched =
-                            *reinterpret_cast<const VkImageViewUsage2CreateInfoKHR*>(base);
-                        patched.usage &= ~VK_IMAGE_USAGE_2_STORAGE_BIT_KHR;
-                        patched.pNext = base->pNext;
-
-                        VkBaseOutStructure* savedPrevNext = base;
-                        if (prev) prev->pNext = reinterpret_cast<VkBaseOutStructure*>(&patched);
-
-                        VkImageViewCreateInfo modifiedCreateInfo = *pCreateInfo;
-                        if (!prev) modifiedCreateInfo.pNext = &patched;
-
-                        VkResult r =
-                            pLogicalDevice->vkd.CreateImageView(device, &modifiedCreateInfo, pAllocator, pView);
-                        if (prev) prev->pNext = savedPrevNext;
-                        return r;
-                    }
-
-                    prev  = base;
-                    pNext = base->pNext;
-                }
-
-                // No existing structure found, safely prepend ours.
-                VkImageViewUsageCreateInfo usageRestriction = {};
-                usageRestriction.sType                      = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
-                usageRestriction.pNext                      = pCreateInfo->pNext;
-                usageRestriction.usage                      = restrictedUsage;
-
-                VkImageViewCreateInfo modifiedCreateInfo = *pCreateInfo;
-                modifiedCreateInfo.pNext                 = &usageRestriction;
-                return pLogicalDevice->vkd.CreateImageView(device, &modifiedCreateInfo, pAllocator, pView);
-            }
-        }
-
-        return pLogicalDevice->vkd.CreateImageView(device, pCreateInfo, pAllocator, pView);
-    }
-
-    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateImage(
-        VkDevice device, const VkImageCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkImage* pImage)
-    {
-        std::scoped_lock l(globalLock);
-        LogicalDevice* pLogicalDevice        = deviceMap[GetKey(device)].get();
-        VkImageCreateInfo modifiedCreateInfo = *pCreateInfo;
-
-        // Fix game bugs: if the game provides a format list with >1 formats but forgets MUTABLE_FORMAT_BIT, add it.
-        // This prevents VUID-VkImageCreateInfo-flags-04738 validation errors from poorly written game engines.
-        const void* pNext = modifiedCreateInfo.pNext;
-        while (pNext) {
-            const VkBaseInStructure* base = reinterpret_cast<const VkBaseInStructure*>(pNext);
-            if (base->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO) {
-                const VkImageFormatListCreateInfo* formatList =
-                    reinterpret_cast<const VkImageFormatListCreateInfo*>(base);
-                if (formatList->viewFormatCount > 1
-                    && !(modifiedCreateInfo.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)) {
-                    modifiedCreateInfo.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-                }
-                break;
-            }
-            pNext = base->pNext;
-        }
-
-        bool isDepth = isDepthFormat(pCreateInfo->format) && pCreateInfo->samples == VK_SAMPLE_COUNT_1_BIT
-                       && (pCreateInfo->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-        if (isDepth) {
-            // SAMPLED_BIT is required for depth capture visualization and effects that sample depth.
-            // TRANSFER_SRC_BIT is required for async screenshot readback of the depth buffer.
-            modifiedCreateInfo.usage |= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        }
-
-        VkResult result = pLogicalDevice->vkd.CreateImage(device, &modifiedCreateInfo, pAllocator, pImage);
-        if (result == VK_SUCCESS && pImage && *pImage) {
-            // Only track actual depth images for depth capture feature.
-            if (isDepth) {
-                pLogicalDevice->depthImages.push_back(*pImage);
-                pLogicalDevice->depthFormats.push_back(pCreateInfo->format);
-            }
-        }
-
-        return result;
-    }
-
-    VKAPI_ATTR VkResult VKAPI_CALL
-    vkBasalt_BindImageMemory(VkDevice device, VkImage image, VkDeviceMemory memory, VkDeviceSize memoryOffset)
-    {
-        std::scoped_lock l(globalLock);
-        LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
-
-        VkResult result = pLogicalDevice->vkd.BindImageMemory(device, image, memory, memoryOffset);
-        bindTrackedDepthImage(pLogicalDevice, image);
-        return result;
-    }
-
-    VKAPI_ATTR void VKAPI_CALL
-    vkBasalt_DestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks* pAllocator)
-    {
-        if (!image) return;
-        std::scoped_lock l(globalLock);
-        LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
-
-        unregisterFakeImageUsage(image);
-        untrackDepthImage(pLogicalDevice, image);
-        pLogicalDevice->vkd.DestroyImage(pLogicalDevice->device, image, pAllocator);
-    }
 
     // Enumeration function
     VkResult VKAPI_CALL
@@ -1920,30 +1474,12 @@ extern "C"
 
     // vkGetDeviceProcAddr needs to behave like vkGetInstanceProcAddr thanks to some games
 
-#ifdef VK_USE_PLATFORM_WAYLAND_KHR
-#define VKBASALT_INTERCEPT_WAYLAND GETPROCADDR(CreateWaylandSurfaceKHR);
-#else
-#define VKBASALT_INTERCEPT_WAYLAND
-#endif
-#ifdef VK_USE_PLATFORM_XLIB_KHR
-#define VKBASALT_INTERCEPT_XLIB GETPROCADDR(CreateXlibSurfaceKHR);
-#else
-#define VKBASALT_INTERCEPT_XLIB
-#endif
-#ifdef VK_USE_PLATFORM_XCB_KHR
-#define VKBASALT_INTERCEPT_XCB GETPROCADDR(CreateXcbSurfaceKHR);
-#else
-#define VKBASALT_INTERCEPT_XCB
-#endif
-
 #define INTERCEPT_CALLS \
     /* instance chain functions we intercept */ \
     if (!std::strcmp(pName, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction) & vkBasalt_GetInstanceProcAddr; \
     GETPROCADDR(CreateInstance); \
     GETPROCADDR(DestroyInstance); \
-    VKBASALT_INTERCEPT_WAYLAND \
-    VKBASALT_INTERCEPT_XLIB \
-    VKBASALT_INTERCEPT_XCB \
+    if (PFN_vkVoidFunction fn = vkBasalt::getSurfaceHook(pName)) return fn; \
 \
     /* device chain functions we intercept*/ \
     if (!std::strcmp(pName, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction) & vkBasalt_GetDeviceProcAddr; \
@@ -1953,14 +1489,7 @@ extern "C"
     GETPROCADDR(GetSwapchainImagesKHR); \
     GETPROCADDR(QueuePresentKHR); \
     GETPROCADDR(DestroySwapchainKHR); \
-    GETPROCADDR(DestroySurfaceKHR); \
-    GETPROCADDR(CreateImageView); \
-\
-    if (vkBasalt::pConfig->getOption<std::string>("depthCapture", "off") == "on") { \
-        GETPROCADDR(CreateImage); \
-        GETPROCADDR(DestroyImage); \
-        GETPROCADDR(BindImageMemory); \
-    }
+    if (PFN_vkVoidFunction fn = vkBasalt::getImageHook(pName)) return fn;
 
     VK_BASALT_EXPORT PFN_vkVoidFunction VKAPI_CALL vkBasalt_GetDeviceProcAddr(VkDevice device, const char* pName)
     {

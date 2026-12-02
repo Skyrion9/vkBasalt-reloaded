@@ -21,6 +21,14 @@ namespace vkBasalt
     // Global config instance (defined in layer_globals.cpp, constructed by ensureConfig in basalt.cpp)
     extern std::shared_ptr<Config> pConfig;
 
+    // Key of a dispatchable handle (instance, device, queue, command buffer) in the dispatch maps: the loader's
+    // dispatch table pointer, shared by every handle of the same instance or device.
+    template<typename DispatchableType>
+    void* GetKey(DispatchableType inst)
+    {
+        return *(void**) inst;
+    }
+
     // Synchronization
     extern std::mutex globalLock;
 
