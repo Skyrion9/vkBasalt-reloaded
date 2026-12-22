@@ -64,6 +64,8 @@ frameData;
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;
 
+#include "hdr_output_begin.h"
+
 #define BILATERAL_WEIGHT(diff) (1.0 - smoothstep(edgeThreshLow * hdrNorm, edgeThreshHigh * hdrNorm, abs(diff)))
 #define BILATERAL_DIFF(neighbor, weight) ((lE - neighbor) * BILATERAL_WEIGHT(lE - neighbor) * weight)
 
@@ -367,3 +369,5 @@ void main()
 //#############################
 //##############P##############
 //##############P##############
+
+#include "hdr_output_end.h"

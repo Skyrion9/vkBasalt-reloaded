@@ -8,7 +8,6 @@
 
 #include "config.hpp"
 #include "format.hpp"
-#include "auto_hdr_analyzer.hpp"
 
 namespace vkBasalt
 {
@@ -28,22 +27,13 @@ namespace vkBasalt
             VkColorSpaceKHR destColorSpace,
             bool autoHdrActive,
             const std::string& monitorName = "");
-        ~NitCalibrationEffect() override;
 
-        void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
-        void updateEffect(uint32_t imageIndex) override;
         const std::vector<EffectParamDesc>& getParamDescs() const override { return getCalibrationParams(); }
 
         std::string getName() const override { return "nitcalibration"; }
         static const std::vector<EffectParamDesc>& getCalibrationParams();
 
-        void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) override;
-        AutoHdrAnalyzer* getAutoHdrAnalyzer() override { return m_autoHdrAnalyzer.get(); }
-
     private:
-        Config* m_pConfigRef;
-        std::string m_monitorName;
-
         struct NitCalibrationSpecData
         {
             float sdrWhitePoint;
@@ -59,16 +49,5 @@ namespace vkBasalt
         NitCalibrationSpecData m_specData{};
         std::vector<VkSpecializationMapEntry> m_specMapEntries;
         VkSpecializationInfo m_specInfo{};
-        std::unique_ptr<AutoHdrAnalyzer> m_autoHdrAnalyzer;
-
-        // Dummy metrics buffer for when adaptive is off
-        VkDescriptorSetLayout m_dummyMetricsSetLayout = VK_NULL_HANDLE;
-        VkBuffer m_dummyMetricsBuffer                 = VK_NULL_HANDLE;
-        VkDeviceMemory m_dummyMetricsMemory           = VK_NULL_HANDLE;
-        VkDescriptorPool m_dummyMetricsPool           = VK_NULL_HANDLE;
-        std::vector<VkDescriptorSet> m_dummyMetricsSets;
-
-        bool m_dummyMetricsInitialized = false;
-        bool m_hdrAdaptive             = true;
     };
 } // namespace vkBasalt

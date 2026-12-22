@@ -32,6 +32,8 @@ layout(constant_id = 1) const float denoise = 0.17;
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;
 
+#include "hdr_output_begin.h"
+
 #define textureLod0Offset(img, coord, offset) textureLodOffset(img, coord, 0.0f, offset)
 #define textureLod0(img, coord)               textureLod(img, coord, 0.0f)
 
@@ -165,3 +167,5 @@ void main()
     vec3 finalColor   = max(encodedColor, 0.0);
     fragColor         = vec4(finalColor, x_raw.a);
 }
+
+#include "hdr_output_end.h"

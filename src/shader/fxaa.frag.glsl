@@ -20,6 +20,8 @@ layout(constant_id = 4) const float screenHeight                = 1080;
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;
 
+#include "hdr_output_begin.h"
+
 void main()
 {
     vec2 size                = vec2(screenWidth, screenHeight);
@@ -40,3 +42,5 @@ void main()
 
     fragColor = vec4(outColor, fxaaColor.a);
 }
+
+#include "hdr_output_end.h"

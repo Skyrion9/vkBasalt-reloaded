@@ -10,6 +10,8 @@ layout(location = 0) out vec4 fragColor;
 layout(location = 0) in vec2 textureCoord;
 layout(location = 1) in vec4 offset;
 
+#include "hdr_output_begin.h"
+
 vec4 SMAADecodeFetch(vec4 raw)
 {
     return vec4(decodeToSpatial(raw.rgb), raw.a);
@@ -32,3 +34,5 @@ void main()
 
     fragColor = vec4(outColor, smaaColor.a);
 }
+
+#include "hdr_output_end.h"

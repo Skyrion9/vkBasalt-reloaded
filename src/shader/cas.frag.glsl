@@ -30,6 +30,8 @@ layout(constant_id = 1) const float contrastLimit = 0.0; // Suppresses sharpenin
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;
 
+#include "hdr_output_begin.h"
+
 #ifdef VKB_FP16
 // SDR only: decode/encode are identities there and 8 bit gamma texels are exact enough in half, so the whole filter
 // runs packed and the fetches can return half directly (no conversions). HDR keeps the float path below.
@@ -156,3 +158,5 @@ void main()
     vec3 finalColor   = max(encodedColor, 0.0);
     fragColor         = vec4(finalColor, inputColor.a);
 }
+
+#include "hdr_output_end.h"

@@ -32,10 +32,13 @@ namespace vkBasalt
         std::vector<VkImage> inputImages,
         std::vector<VkImage> outputImages,
         Config* pConfig,
-        VkColorSpaceKHR colorSpace)
+        VkColorSpaceKHR colorSpace,
+        std::shared_ptr<HdrOutput> hdr)
     {
+        hdrOutput = std::move(hdr);
+
         vertexCode             = decompressShaderCached(full_screen_triangle_vert);
-        fragmentCode           = decompressShaderCached(lut_frag);
+        fragmentCode           = decompressShaderCached(hdrOutput ? lut_hdr_frag : lut_frag);
         this->pushConstantSize = 0;
 
         ColorSpaceMode csm = getColorSpaceMode(format, colorSpace);

@@ -38,6 +38,20 @@ shader_fp16_src = [
     'crystalclear.frag.glsl',
 ]
 
+# Shaders that also get variants converting to HDR10 themselves (VKB_HDR_OUTPUT, see hdr_output.h), used when the effect
+# runs last under Auto HDR. FP16 shaders get an FP16 one as well.
+shader_hdr_src = [
+    'cas.frag.glsl',
+    'clarity.frag.glsl',
+    'clarityrcas.frag.glsl',
+    'crystalclear.frag.glsl',
+    'deband.frag.glsl',
+    'dls.frag.glsl',
+    'fxaa.frag.glsl',
+    'lut.frag.glsl',
+    'smaa_neighbor.frag.glsl',
+]
+
 # 1. Find the required external programs
 glsl_compiler   = find_program('glslang', 'glslangValidator')
 spirv_optimizer = find_program('spirv-opt')
@@ -74,7 +88,7 @@ message('Shader SPIR-V target environment: ' + spirv_target)
 # 3. Common includes that shaders depend on. Ensure rebuilds on changes.
 shader_includes = files(
     'cmaa2_common.glsl',
-    'color_space.h',
+    'color_space.h', 'hdr_output.h', 'hdr_output_begin.h', 'hdr_output_end.h',
     'precision16.h',
     'smaa_settings.h',
     'smaa.h',
@@ -89,6 +103,13 @@ endforeach
 foreach shader : shader_fp16_src
     parts = shader.split('.')
     shader_h_names += parts[0] + '_fp16.' + parts[1] + '.h'
+endforeach
+foreach shader : shader_hdr_src
+    parts = shader.split('.')
+    shader_h_names += parts[0] + '_hdr.' + parts[1] + '.h'
+    if shader in shader_fp16_src
+        shader_h_names += parts[0] + '_fp16_hdr.' + parts[1] + '.h'
+    endif
 endforeach
 shader_outputs = shader_h_names + ['shader_dict.h']
 
@@ -119,6 +140,7 @@ shader_include = custom_target('shader_headers',
         zstd_cli.full_path(),
         '@OUTDIR@',
         ','.join(shader_fp16_src),
+        ','.join(shader_hdr_src),
         '@INPUT@'
     ],
     depend_files : shader_includes,

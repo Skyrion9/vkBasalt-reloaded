@@ -12,6 +12,10 @@ layout(constant_id = 1) const int flipGB  = 0;
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;
 
+// The LUT is set 1
+#define HDR_METRICS_SET 2
+#include "hdr_output_begin.h"
+
 #define textureLod0Offset(img, coord, offset) textureLodOffset(img, coord, 0.0f, offset)
 #define textureLod0(img, coord)               textureLod(img, coord, 0.0f)
 
@@ -51,3 +55,5 @@ void main()
     vec3 outColor = max(finalEncoded, 0.0);
     fragColor     = vec4(outColor, rawColor.a);
 }
+
+#include "hdr_output_end.h"

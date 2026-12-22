@@ -25,6 +25,8 @@ layout(constant_id = 12) const float step2_y       = 0.0;
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;
 
+#include "hdr_output_begin.h"
+
 #define BILATERAL_WEIGHT(diff)           (1.0 - smoothstep(edgeThreshLow, edgeThreshHigh, abs(diff)))
 #define BILATERAL_DIFF(neighbor, weight) ((lE - neighbor) * BILATERAL_WEIGHT(lE - neighbor) * weight)
 
@@ -153,3 +155,5 @@ void main()
     vec3 outColor     = max(encodedColor, 0.0);
     fragColor         = vec4(outColor, centerColor.a);
 }
+
+#include "hdr_output_end.h"

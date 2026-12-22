@@ -165,6 +165,8 @@ frameData;
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;
 
+#include "hdr_output_begin.h"
+
 // perceptual green heavy luma for edge detection, sharpening masks, and FXAA.
 float getLuma(vec3 rgb)
 {
@@ -1055,3 +1057,5 @@ void main()
     vec3 outColor     = max(encodedColor, 0.0);
     fragColor         = vec4(outColor, centerColor.a);
 }
+
+#include "hdr_output_end.h"

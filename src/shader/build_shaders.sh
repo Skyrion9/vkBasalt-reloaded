@@ -10,7 +10,9 @@ OUTDIR="$5"
 # Comma separated file names (as in shader_fp16_src) that also get an FP16 variant: compiled again with
 # VKB_FP16 defined into <name>_fp16.<stage>.h. May be empty.
 FP16_LIST=",$6,"
-shift 6
+# Same for the variants that convert to HDR10 themselves (VKB_HDR_OUTPUT): <name>_hdr and, with FP16, <name>_fp16_hdr.
+HDR_LIST=",$7,"
+shift 7
 
 GLSL_FILES=("$@")
 
@@ -103,6 +105,12 @@ for INPUT in "${GLSL_FILES[@]}"; do
     if [[ "$FP16_LIST" == *",$(basename "$INPUT"),"* ]]; then
         # crystalclear.frag -> crystalclear_fp16.frag, so the header and symbol become crystalclear_fp16_frag
         compile_shader "$INPUT" "${BASENAME%%.*}_fp16.${BASENAME#*.}" -DVKB_FP16=1
+    fi
+    if [[ "$HDR_LIST" == *",$(basename "$INPUT"),"* ]]; then
+        compile_shader "$INPUT" "${BASENAME%%.*}_hdr.${BASENAME#*.}" -DVKB_HDR_OUTPUT=1
+        if [[ "$FP16_LIST" == *",$(basename "$INPUT"),"* ]]; then
+            compile_shader "$INPUT" "${BASENAME%%.*}_fp16_hdr.${BASENAME#*.}" -DVKB_FP16=1 -DVKB_HDR_OUTPUT=1
+        fi
     fi
 done
 

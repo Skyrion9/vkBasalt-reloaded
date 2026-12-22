@@ -34,12 +34,16 @@ namespace vkBasalt
         std::vector<VkImage> inputImages,
         std::vector<VkImage> outputImages,
         Config* pConfig,
-        VkColorSpaceKHR colorSpace)
+        VkColorSpaceKHR colorSpace,
+        std::shared_ptr<HdrOutput> hdr)
     {
+        hdrOutput = std::move(hdr);
+
         Logger::debug("in creating ClarityRcasEffect");
         vertexCode             = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode           = decompressShaderCached(pickFp16Shader(
-            pLogicalDevice, pConfig, "clarityrcas", clarityrcas_frag, clarityrcas_fp16_frag, &m_usesFp16));
+            pLogicalDevice, pConfig, "clarityrcas", hdrOutput ? clarityrcas_hdr_frag : clarityrcas_frag,
+            hdrOutput ? clarityrcas_fp16_hdr_frag : clarityrcas_fp16_frag, &m_usesFp16));
         this->pushConstantSize = 0;
         needsUniformBuffer     = true;
         uniformSize            = sizeof(FrameData);

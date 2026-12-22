@@ -17,6 +17,7 @@
 #include "effect_fxaa.hpp"
 #include "effect_lut.hpp"
 #include "effect_smaa.hpp"
+#include "hdr_output.hpp"
 
 namespace vkBasalt
 {
@@ -34,11 +35,12 @@ namespace vkBasalt
                 const std::vector<VkImage>& secondImages,
                 Config* pConfig,
                 VkColorSpaceKHR colorSpace,
-                const std::string& name)>;
+                const std::shared_ptr<HdrOutput>& hdrOutput)>;
 
             Creator creator;
             bool requiresStorageBit; // effect writes into an image that must carry VK_IMAGE_USAGE_STORAGE_BIT
             bool supportsInPlace;    // effect may read and write the same image buffer (needs no second fake slice)
+            bool supportsHdrOutput;  // effect has VKB_HDR_OUTPUT shader variants and accepts an HdrOutput
         };
 
         const std::unordered_map<std::string, EffectFactoryInfo> builtinEffects = {
@@ -52,19 +54,26 @@ namespace vkBasalt
                      const std::vector<VkImage>& out,
                      Config* cfg,
                      VkColorSpaceKHR cs,
-                     const std::string&) { return std::make_shared<FxaaEffect>(dev, uf, ext, in, out, cfg, cs); },
-              .requiresStorageBit = false}},
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<FxaaEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
+                  },
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"cas",
-             {.creator = [](LogicalDevice* dev,
-                            VkFormat uf,
-                            VkFormat /*sf*/,
-                            VkExtent2D ext,
-                            const std::vector<VkImage>& in,
-                            const std::vector<VkImage>& out,
-                            Config* cfg,
-                            VkColorSpaceKHR cs,
-                            const std::string&) { return std::make_shared<CasEffect>(dev, uf, ext, in, out, cfg, cs); },
-              .requiresStorageBit = false}},
+             {.creator =
+                  [](LogicalDevice* dev,
+                     VkFormat uf,
+                     VkFormat /*sf*/,
+                     VkExtent2D ext,
+                     const std::vector<VkImage>& in,
+                     const std::vector<VkImage>& out,
+                     Config* cfg,
+                     VkColorSpaceKHR cs,
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<CasEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
+                  },
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"deband",
              {.creator =
                   [](LogicalDevice* dev,
@@ -75,8 +84,11 @@ namespace vkBasalt
                      const std::vector<VkImage>& out,
                      Config* cfg,
                      VkColorSpaceKHR cs,
-                     const std::string&) { return std::make_shared<DebandEffect>(dev, uf, ext, in, out, cfg, cs); },
-              .requiresStorageBit = false}},
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<DebandEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
+                  },
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"smaa",
              {.creator =
                   [](LogicalDevice* dev,
@@ -87,30 +99,41 @@ namespace vkBasalt
                      const std::vector<VkImage>& out,
                      Config* cfg,
                      VkColorSpaceKHR cs,
-                     const std::string&) { return std::make_shared<SmaaEffect>(dev, uf, ext, in, out, cfg, cs); },
-              .requiresStorageBit = false}},
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<SmaaEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
+                  },
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"lut",
-             {.creator = [](LogicalDevice* dev,
-                            VkFormat uf,
-                            VkFormat /*sf*/,
-                            VkExtent2D ext,
-                            const std::vector<VkImage>& in,
-                            const std::vector<VkImage>& out,
-                            Config* cfg,
-                            VkColorSpaceKHR cs,
-                            const std::string&) { return std::make_shared<LutEffect>(dev, uf, ext, in, out, cfg, cs); },
-              .requiresStorageBit = false}},
+             {.creator =
+                  [](LogicalDevice* dev,
+                     VkFormat uf,
+                     VkFormat /*sf*/,
+                     VkExtent2D ext,
+                     const std::vector<VkImage>& in,
+                     const std::vector<VkImage>& out,
+                     Config* cfg,
+                     VkColorSpaceKHR cs,
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<LutEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
+                  },
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"dls",
-             {.creator = [](LogicalDevice* dev,
-                            VkFormat uf,
-                            VkFormat /*sf*/,
-                            VkExtent2D ext,
-                            const std::vector<VkImage>& in,
-                            const std::vector<VkImage>& out,
-                            Config* cfg,
-                            VkColorSpaceKHR cs,
-                            const std::string&) { return std::make_shared<DlsEffect>(dev, uf, ext, in, out, cfg, cs); },
-              .requiresStorageBit = false}},
+             {.creator =
+                  [](LogicalDevice* dev,
+                     VkFormat uf,
+                     VkFormat /*sf*/,
+                     VkExtent2D ext,
+                     const std::vector<VkImage>& in,
+                     const std::vector<VkImage>& out,
+                     Config* cfg,
+                     VkColorSpaceKHR cs,
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<DlsEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
+                  },
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"clarity",
              {.creator =
                   [](LogicalDevice* dev,
@@ -121,8 +144,11 @@ namespace vkBasalt
                      const std::vector<VkImage>& out,
                      Config* cfg,
                      VkColorSpaceKHR cs,
-                     const std::string&) { return std::make_shared<ClarityEffect>(dev, uf, ext, in, out, cfg, cs); },
-              .requiresStorageBit = false}},
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<ClarityEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
+                  },
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"clarityrcas",
              {.creator =
                   [](LogicalDevice* dev,
@@ -133,10 +159,11 @@ namespace vkBasalt
                      const std::vector<VkImage>& out,
                      Config* cfg,
                      VkColorSpaceKHR cs,
-                     const std::string&) {
-                      return std::make_shared<ClarityRcasEffect>(dev, uf, ext, in, out, cfg, cs);
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<ClarityRcasEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
                   },
-              .requiresStorageBit = false}},
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"crystalclear",
              {.creator =
                   [](LogicalDevice* dev,
@@ -147,10 +174,11 @@ namespace vkBasalt
                      const std::vector<VkImage>& out,
                      Config* cfg,
                      VkColorSpaceKHR cs,
-                     const std::string&) {
-                      return std::make_shared<CrystalClearEffect>(dev, uf, ext, in, out, cfg, cs);
+                     const std::shared_ptr<HdrOutput>& hdr) {
+                      return std::make_shared<CrystalClearEffect>(dev, uf, ext, in, out, cfg, cs, hdr);
                   },
-              .requiresStorageBit = false}},
+              .requiresStorageBit = false,
+              .supportsHdrOutput  = true}},
             {"cmaa2",
              {
                  .creator =
@@ -162,7 +190,9 @@ namespace vkBasalt
                         const std::vector<VkImage>& out,
                         Config* cfg,
                         VkColorSpaceKHR cs,
-                        const std::string&) { return std::make_shared<Cmaa2Effect>(dev, uf, ext, in, out, cfg, cs); },
+                        const std::shared_ptr<HdrOutput>& /*hdr*/) {
+                         return std::make_shared<Cmaa2Effect>(dev, uf, ext, in, out, cfg, cs);
+                     },
                  .requiresStorageBit = true, // needs STORAGE_BIT on the image it writes
                  .supportsInPlace    = true  // its deferred apply pass writes back into the image it sampled
              }},
@@ -182,6 +212,12 @@ namespace vkBasalt
         return (it != builtinEffects.end()) ? it->second.supportsInPlace : false;
     }
 
+    bool effectSupportsHdrOutput(const std::string& name)
+    {
+        auto it = builtinEffects.find(name);
+        return (it != builtinEffects.end()) ? it->second.supportsHdrOutput : false;
+    }
+
     std::shared_ptr<Effect> createBuiltinEffect(
         const std::string& name,
         LogicalDevice* pLogicalDevice,
@@ -191,11 +227,13 @@ namespace vkBasalt
         const std::vector<VkImage>& firstImages,
         const std::vector<VkImage>& secondImages,
         Config* pConfig,
-        VkColorSpaceKHR colorSpace)
+        VkColorSpaceKHR colorSpace,
+        const std::shared_ptr<HdrOutput>& hdrOutput)
     {
         auto it = builtinEffects.find(name);
         if (it == builtinEffects.end()) return nullptr;
         return it->second.creator(
-            pLogicalDevice, unormFormat, srgbFormat, imageExtent, firstImages, secondImages, pConfig, colorSpace, name);
+            pLogicalDevice, unormFormat, srgbFormat, imageExtent, firstImages, secondImages, pConfig, colorSpace,
+            hdrOutput);
     }
 } // namespace vkBasalt

@@ -25,7 +25,8 @@ namespace vkBasalt
             std::vector<VkImage> inputImages,
             std::vector<VkImage> outputImages,
             Config* pConfig,
-            VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+            VkColorSpaceKHR colorSpace     = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            std::shared_ptr<HdrOutput> hdr = nullptr);
         ~FxaaEffect() override;
 
         std::string getName() const override { return "fxaa"; }

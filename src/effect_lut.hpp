@@ -25,7 +25,8 @@ namespace vkBasalt
             std::vector<VkImage> inputImages,
             std::vector<VkImage> outputImages,
             Config* pConfig,
-            VkColorSpaceKHR colorSpace);
+            VkColorSpaceKHR colorSpace,
+            std::shared_ptr<HdrOutput> hdr = nullptr);
         ~LutEffect() override;
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
 

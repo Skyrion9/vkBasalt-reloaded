@@ -10,13 +10,15 @@ namespace vkBasalt
 {
     class Config;
     class Effect;
+    class HdrOutput;
     struct LogicalDevice;
 
     // The built in (native) effects by config name. Adding an effect means one entry in effect_registry.cpp; the
     // chain logic in effect_chain.cpp only asks these functions.
 
     // Creates the built in effect called name, reading firstImages and writing secondImages (the same images when in
-    // place). Returns nullptr when name is not a built in effect, so the caller can try a ReShade .fx of that name.
+    // place). With hdrOutput (only when effectSupportsHdrOutput) it converts to HDR and writes HDR swapchain images.
+    // Returns nullptr when name is not a built in effect, so the caller can try a ReShade .fx of that name.
     std::shared_ptr<Effect> createBuiltinEffect(
         const std::string& name,
         LogicalDevice* pLogicalDevice,
@@ -26,7 +28,8 @@ namespace vkBasalt
         const std::vector<VkImage>& firstImages,
         const std::vector<VkImage>& secondImages,
         Config* pConfig,
-        VkColorSpaceKHR colorSpace);
+        VkColorSpaceKHR colorSpace,
+        const std::shared_ptr<HdrOutput>& hdrOutput = nullptr);
 
     // Whether the effect writes into an image that must carry VK_IMAGE_USAGE_STORAGE_BIT (compute effects such as CMAA2).
     bool effectRequiresStorageBit(const std::string& effectName);
@@ -34,4 +37,7 @@ namespace vkBasalt
     // Whether the effect can consume and produce the same image buffer, so it needs no second fake slice.
     // Mirrors Effect::supportsInPlace() on the created object.
     bool effectSupportsInPlace(const std::string& effectName);
+
+    // Whether the effect can do the Auto HDR conversion in its own shader when it runs last, saving the separate HDR pass.
+    bool effectSupportsHdrOutput(const std::string& effectName);
 } // namespace vkBasalt

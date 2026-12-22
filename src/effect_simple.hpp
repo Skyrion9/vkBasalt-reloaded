@@ -11,6 +11,7 @@
 
 #include "effect.hpp"
 #include "config.hpp"
+#include "hdr_output.hpp"
 
 #include "logical_device.hpp"
 
@@ -46,6 +47,12 @@ namespace vkBasalt
         SimpleEffect();
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
         ~SimpleEffect() override;
+
+        void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) override
+        {
+            if (hdrOutput) hdrOutput->update(swapchain, imageIndex);
+        }
+        AutoHdrAnalyzer* getAutoHdrAnalyzer() override { return hdrOutput ? hdrOutput->analyzer() : nullptr; }
 
     protected:
         LogicalDevice* pLogicalDevice{};
@@ -96,6 +103,11 @@ namespace vkBasalt
 
         // Pre-computed push constants for basic texel sizes
         SimplePushConstants pushConstants = {};
+
+        // Set before init() when this effect writes the HDR swapchain itself. init() then uses its format for the output,
+        // passes the tone mapper as specialization constant 65532 and adds the metrics as the last descriptor set.
+        std::shared_ptr<HdrOutput> hdrOutput;
+        uint32_t hdrMetricsSetIndex = 0;
 
         // subclasses can put DescriptorSets in here, but the first one will be the input image descriptorSet
         std::vector<VkDescriptorSetLayout> descriptorSetLayouts;

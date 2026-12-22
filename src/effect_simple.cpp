@@ -47,7 +47,8 @@ namespace vkBasalt
 
         inputImageViews = createImageViews(pLogicalDevice, format, inputImages);
         Logger::debug("created input ImageViews");
-        outputImageViews = createImageViews(pLogicalDevice, format, outputImages);
+        const VkFormat outputFormat = hdrOutput ? hdrOutput->destFormat() : format;
+        outputImageViews            = createImageViews(pLogicalDevice, outputFormat, outputImages);
         Logger::debug("created ImageViews");
         sampler = createSampler(pLogicalDevice);
         Logger::debug("created sampler");
@@ -143,9 +144,15 @@ namespace vkBasalt
         createShaderModule(pLogicalDevice, fragmentCode, &fragmentModule);
 
         // Pass the dynamic clear and layout flags to the render pass creator
-        renderPass = createRenderPass(pLogicalDevice, format, needsClear, finalLayout);
+        renderPass = createRenderPass(pLogicalDevice, outputFormat, needsClear, finalLayout);
 
         descriptorSetLayouts.insert(descriptorSetLayouts.begin(), imageSamplerDescriptorSetLayout);
+        HdrSpecialization hdrSpecialization;
+        if (hdrOutput) {
+            hdrMetricsSetIndex = static_cast<uint32_t>(descriptorSetLayouts.size());
+            descriptorSetLayouts.push_back(hdrOutput->metricsSetLayout());
+            pFragmentSpecInfo = hdrSpecialization.extend(pFragmentSpecInfo, *hdrOutput);
+        }
 
         // Pass the dynamic pushConstantSize to the layout creator
         pipelineLayout = createGraphicsPipelineLayout(pLogicalDevice, descriptorSetLayouts, this->pushConstantSize);
@@ -300,8 +307,18 @@ namespace vkBasalt
 
     void SimpleEffect::applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer)
     {
-        recordInputAcquireBarrier(commandBuffer, imageIndex, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        VkPipelineStageFlags readStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        if (hdrOutput) readStages |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT; // the analyzer reads the input too
+        recordInputAcquireBarrier(commandBuffer, imageIndex, readStages);
+        if (hdrOutput) hdrOutput->recordAnalysis(commandBuffer, imageIndex);
+
         beginRenderPass(commandBuffer, imageIndex);
+        if (hdrOutput) {
+            VkDescriptorSet metricsSet = hdrOutput->metricsSet(imageIndex);
+            pLogicalDevice->vkd.CmdBindDescriptorSets(
+                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, hdrMetricsSetIndex, 1, &metricsSet, 0,
+                nullptr);
+        }
         pLogicalDevice->vkd.CmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
 
         if (pushConstantSize > 0) {
@@ -312,7 +329,11 @@ namespace vkBasalt
         pLogicalDevice->vkd.CmdDraw(commandBuffer, 3, 1, 0, 0);
         pLogicalDevice->vkd.CmdEndRenderPass(commandBuffer);
         recordInputReleaseBarrier(commandBuffer, imageIndex);
-        recordOutputBarrier(commandBuffer, imageIndex);
+
+        // No barrier 3 for the HDR output when last: the render pass already leaves the real swapchain image in PRESENT_SRC
+        // and the present (or the overlay's ALL_COMMANDS barrier) is ordered by the submit semaphore. Clean under
+        // synchronization validation (2026-12-02).
+        if (!hdrOutput || !isLastInChain) recordOutputBarrier(commandBuffer, imageIndex);
     }
 
     SimpleEffect::~SimpleEffect()

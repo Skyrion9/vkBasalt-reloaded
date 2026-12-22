@@ -23,7 +23,8 @@ namespace vkBasalt
             std::vector<VkImage> inputImages,
             std::vector<VkImage> outputImages,
             Config* pConfig,
-            VkColorSpaceKHR colorSpace);
+            VkColorSpaceKHR colorSpace,
+            std::shared_ptr<HdrOutput> hdr = nullptr);
         ~CasEffect() override;
 
         std::string getName() const override { return "cas"; }

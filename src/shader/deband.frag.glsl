@@ -38,6 +38,8 @@ layout(constant_id = 8) const int iterations            = 3;
 layout(location = 0) in vec2 texcoord;
 layout(location = 0) out vec4 fragColor;
 
+#include "hdr_output_begin.h"
+
 vec3 decodeFetch(vec4 raw)
 {
     return decodeToSpatial(raw.rgb);
@@ -186,3 +188,5 @@ void main()
     vec3 finalColor   = max(encodedColor, 0.0);
     fragColor         = vec4(finalColor, ori_alpha.a);
 }
+
+#include "hdr_output_end.h"

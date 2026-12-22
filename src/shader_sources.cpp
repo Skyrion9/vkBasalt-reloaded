@@ -8,23 +8,36 @@
 
 #include "cas.frag.h"
 #include "cas_fp16.frag.h"
+#include "cas_fp16_hdr.frag.h"
+#include "cas_hdr.frag.h"
 #include "clarity.frag.h"
+#include "clarity_hdr.frag.h"
+#include "clarity_fp16_hdr.frag.h"
 #include "clarity_fp16.frag.h"
 #include "clarityrcas.frag.h"
+#include "clarityrcas_hdr.frag.h"
+#include "clarityrcas_fp16_hdr.frag.h"
 #include "clarityrcas_fp16.frag.h"
 #include "crystalclear.frag.h"
+#include "crystalclear_hdr.frag.h"
+#include "crystalclear_fp16_hdr.frag.h"
 #include "crystalclear_fp16.frag.h"
 #include "deband.frag.h"
+#include "deband_hdr.frag.h"
 #include "dls.frag.h"
+#include "dls_hdr.frag.h"
 #include "full_screen_triangle.vert.h"
 #include "fxaa.frag.h"
+#include "fxaa_hdr.frag.h"
 #include "lut.frag.h"
+#include "lut_hdr.frag.h"
 #include "smaa_blend.frag.h"
 #include "smaa_blend.vert.h"
 #include "smaa_edge_color.frag.h"
 #include "smaa_edge_luma.frag.h"
 #include "smaa_edge.vert.h"
 #include "smaa_neighbor.frag.h"
+#include "smaa_neighbor_hdr.frag.h"
 #include "smaa_neighbor.vert.h"
 #include "cmaa2_edges.comp.h"
 #include "cmaa2_dispatch_args.comp.h"
@@ -43,12 +56,34 @@ namespace vkBasalt
 {
     const CompressedShader cas_frag = {
         .data = cas_frag_zst, .compressedSize = sizeof(cas_frag_zst), .originalSize = cas_frag_spirv_size};
+    const CompressedShader cas_hdr_frag = {
+        .data = cas_hdr_frag_zst, .compressedSize = sizeof(cas_hdr_frag_zst), .originalSize = cas_hdr_frag_spirv_size};
+    const CompressedShader cas_fp16_hdr_frag = {
+        .data           = cas_fp16_hdr_frag_zst,
+        .compressedSize = sizeof(cas_fp16_hdr_frag_zst),
+        .originalSize   = cas_fp16_hdr_frag_spirv_size};
     const CompressedShader cas_fp16_frag = {
         .data           = cas_fp16_frag_zst,
         .compressedSize = sizeof(cas_fp16_frag_zst),
         .originalSize   = cas_fp16_frag_spirv_size};
+    const CompressedShader clarity_hdr_frag = {
+        .data           = clarity_hdr_frag_zst,
+        .compressedSize = sizeof(clarity_hdr_frag_zst),
+        .originalSize   = clarity_hdr_frag_spirv_size};
+    const CompressedShader clarity_fp16_hdr_frag = {
+        .data           = clarity_fp16_hdr_frag_zst,
+        .compressedSize = sizeof(clarity_fp16_hdr_frag_zst),
+        .originalSize   = clarity_fp16_hdr_frag_spirv_size};
     const CompressedShader clarity_frag = {
         .data = clarity_frag_zst, .compressedSize = sizeof(clarity_frag_zst), .originalSize = clarity_frag_spirv_size};
+    const CompressedShader clarityrcas_hdr_frag = {
+        .data           = clarityrcas_hdr_frag_zst,
+        .compressedSize = sizeof(clarityrcas_hdr_frag_zst),
+        .originalSize   = clarityrcas_hdr_frag_spirv_size};
+    const CompressedShader clarityrcas_fp16_hdr_frag = {
+        .data           = clarityrcas_fp16_hdr_frag_zst,
+        .compressedSize = sizeof(clarityrcas_fp16_hdr_frag_zst),
+        .originalSize   = clarityrcas_fp16_hdr_frag_spirv_size};
     const CompressedShader clarityrcas_frag = {
         .data           = clarityrcas_frag_zst,
         .compressedSize = sizeof(clarityrcas_frag_zst),
@@ -61,6 +96,14 @@ namespace vkBasalt
         .data           = clarityrcas_fp16_frag_zst,
         .compressedSize = sizeof(clarityrcas_fp16_frag_zst),
         .originalSize   = clarityrcas_fp16_frag_spirv_size};
+    const CompressedShader crystalclear_hdr_frag = {
+        .data           = crystalclear_hdr_frag_zst,
+        .compressedSize = sizeof(crystalclear_hdr_frag_zst),
+        .originalSize   = crystalclear_hdr_frag_spirv_size};
+    const CompressedShader crystalclear_fp16_hdr_frag = {
+        .data           = crystalclear_fp16_hdr_frag_zst,
+        .compressedSize = sizeof(crystalclear_fp16_hdr_frag_zst),
+        .originalSize   = crystalclear_fp16_hdr_frag_spirv_size};
     const CompressedShader crystalclear_frag = {
         .data           = crystalclear_frag_zst,
         .compressedSize = sizeof(crystalclear_frag_zst),
@@ -69,16 +112,28 @@ namespace vkBasalt
         .data           = crystalclear_fp16_frag_zst,
         .compressedSize = sizeof(crystalclear_fp16_frag_zst),
         .originalSize   = crystalclear_fp16_frag_spirv_size};
+    const CompressedShader deband_hdr_frag = {
+        .data           = deband_hdr_frag_zst,
+        .compressedSize = sizeof(deband_hdr_frag_zst),
+        .originalSize   = deband_hdr_frag_spirv_size};
     const CompressedShader deband_frag = {
         .data = deband_frag_zst, .compressedSize = sizeof(deband_frag_zst), .originalSize = deband_frag_spirv_size};
+    const CompressedShader dls_hdr_frag = {
+        .data = dls_hdr_frag_zst, .compressedSize = sizeof(dls_hdr_frag_zst), .originalSize = dls_hdr_frag_spirv_size};
     const CompressedShader dls_frag = {
         .data = dls_frag_zst, .compressedSize = sizeof(dls_frag_zst), .originalSize = dls_frag_spirv_size};
     const CompressedShader full_screen_triangle_vert = {
         .data           = full_screen_triangle_vert_zst,
         .compressedSize = sizeof(full_screen_triangle_vert_zst),
         .originalSize   = full_screen_triangle_vert_spirv_size};
+    const CompressedShader fxaa_hdr_frag = {
+        .data           = fxaa_hdr_frag_zst,
+        .compressedSize = sizeof(fxaa_hdr_frag_zst),
+        .originalSize   = fxaa_hdr_frag_spirv_size};
     const CompressedShader fxaa_frag = {
         .data = fxaa_frag_zst, .compressedSize = sizeof(fxaa_frag_zst), .originalSize = fxaa_frag_spirv_size};
+    const CompressedShader lut_hdr_frag = {
+        .data = lut_hdr_frag_zst, .compressedSize = sizeof(lut_hdr_frag_zst), .originalSize = lut_hdr_frag_spirv_size};
     const CompressedShader lut_frag = {
         .data = lut_frag_zst, .compressedSize = sizeof(lut_frag_zst), .originalSize = lut_frag_spirv_size};
     const CompressedShader smaa_blend_frag = {
@@ -101,6 +156,10 @@ namespace vkBasalt
         .data           = smaa_edge_vert_zst,
         .compressedSize = sizeof(smaa_edge_vert_zst),
         .originalSize   = smaa_edge_vert_spirv_size};
+    const CompressedShader smaa_neighbor_hdr_frag = {
+        .data           = smaa_neighbor_hdr_frag_zst,
+        .compressedSize = sizeof(smaa_neighbor_hdr_frag_zst),
+        .originalSize   = smaa_neighbor_hdr_frag_spirv_size};
     const CompressedShader smaa_neighbor_frag = {
         .data           = smaa_neighbor_frag_zst,
         .compressedSize = sizeof(smaa_neighbor_frag_zst),

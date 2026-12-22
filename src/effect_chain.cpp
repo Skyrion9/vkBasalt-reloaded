@@ -24,6 +24,7 @@
 #include "command_buffer.hpp"
 #include "format.hpp"
 #include "effect_registry.hpp"
+#include "hdr_output.hpp"
 #include "effect_reshade.hpp"
 #include "effect_transfer.hpp"
 #include "pipeline_cache.hpp"
@@ -289,6 +290,17 @@ namespace vkBasalt
 
         bool bypassedAndReclaimed = !g_effectsEnabled.load() && g_vramReclaimedForCurrentBypass;
 
+        // Under Auto HDR the last effect can convert to HDR in its own shader, which saves writing and reading a full screen
+        // image. The HDR debug pattern and the scopes need the final SDR image, so they keep the separate HDR pass.
+        const bool mergeHdrOutput =
+            shouldAppendHdrOutput && pLogicalSwapchain->autoHdrActive && srcCsm == ColorSpaceMode::SDR_SRGB
+            && getColorSpaceMode(pLogicalSwapchain->destFormat, pLogicalSwapchain->destColorSpace)
+                   == ColorSpaceMode::HDR10_PQ
+            && !effectStrings.empty() && effectSupportsHdrOutput(effectStrings.back()) && !g_hdrDebugToolActive.load()
+            && !(g_frameAnalyzerRequested.load() && scopesActivelyViewed())
+            && pConfig->getOption<bool>("hdrMergeOutput", true);
+        Effect* mergedHdrEffect = nullptr;
+
         if (!bypassedAndReclaimed) {
             uint32_t currentFakeSlice = 0;
             for (uint32_t i = 0; i < effectStrings.size(); i++) {
@@ -306,6 +318,8 @@ namespace vkBasalt
                         canWriteDirectToRealSwapchain(pLogicalDevice, pLogicalSwapchain->format, effectStrings[i]);
                 }
 
+                const bool writesHdr = isLast && mergeHdrOutput;
+
                 if (canDirectWrite) isInPlace = false; // Direct write means input (fake) != output (real)
 
                 uint32_t srcSlice = currentFakeSlice;
@@ -319,7 +333,7 @@ namespace vkBasalt
                     + ")");
 
                 std::vector<VkImage> secondImages;
-                if (canDirectWrite) {
+                if (canDirectWrite || writesHdr) {
                     secondImages = pLogicalSwapchain->images;
                     Logger::debug("using swapchain images as second images");
                 } else {
@@ -330,13 +344,32 @@ namespace vkBasalt
                 }
                 Logger::debug(std::to_string(secondImages.size()) + " images in secondImages");
 
+                std::shared_ptr<HdrOutput> hdrOutput;
+                if (writesHdr) {
+                    hdrOutput = std::make_shared<HdrOutput>(HdrOutput::Info{
+                        .pLogicalDevice   = pLogicalDevice,
+                        .pConfig          = pConfig,
+                        .sourceFormat     = pLogicalSwapchain->sourceFormat,
+                        .sourceColorSpace = pLogicalSwapchain->sourceColorSpace,
+                        .destFormat       = pLogicalSwapchain->destFormat,
+                        .imageExtent      = pLogicalSwapchain->imageExtent,
+                        .inputImages      = firstImages,
+                        .autoHdrActive    = true,
+                        .passthrough      = false,
+                        .monitorName      = pLogicalSwapchain->monitorName});
+                }
+
                 // Dispatch via factory map
                 if (auto effect = createBuiltinEffect(
                         effectStrings[i], pLogicalDevice, unormFormat, srgbFormat, pLogicalSwapchain->imageExtent,
-                        firstImages, secondImages, pConfig, effectColorSpace(pLogicalSwapchain->sourceColorSpace))) {
+                        firstImages, secondImages, pConfig, effectColorSpace(pLogicalSwapchain->sourceColorSpace),
+                        hdrOutput)) {
                     effect->setInPlace(isInPlace);
                     pLogicalSwapchain->effects.push_back(effect);
-                    Logger::debug("created " + effectStrings[i] + " effect" + (isInPlace ? " (in-place)" : ""));
+                    if (writesHdr) mergedHdrEffect = effect.get();
+                    Logger::debug(
+                        "created " + effectStrings[i] + " effect" + (isInPlace ? " (in-place)" : "")
+                        + (writesHdr ? " (converts to HDR)" : ""));
                 } else {
                     // ReShade fallback
                     auto shaderPath = pConfig->getOption<std::string>("reshadeShaderPath", "");
@@ -363,7 +396,7 @@ namespace vkBasalt
                 }
 
                 // Advance slice for the next effect, unless the current effect was in-place
-                if (!isInPlace) {
+                if (!isInPlace && !writesHdr) {
                     currentFakeSlice = dstSlice;
                 }
 
@@ -377,8 +410,8 @@ namespace vkBasalt
         }
 
         // Append HDR Output Effect (Auto HDR / Nit Calibration)
-        pLogicalSwapchain->nitCalibrationEffect = nullptr;
-        if (shouldAppendHdrOutput && !bypassedAndReclaimed) {
+        pLogicalSwapchain->nitCalibrationEffect = mergedHdrEffect;
+        if (shouldAppendHdrOutput && !bypassedAndReclaimed && !mergedHdrEffect) {
             std::vector<VkImage> hdrInputImages;
             if (effectStrings.empty()) {
                 hdrInputImages = std::vector<VkImage>(

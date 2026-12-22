@@ -12,6 +12,7 @@
 
 #include "effect.hpp"
 #include "config.hpp"
+#include "hdr_output.hpp"
 #include "logical_device.hpp"
 
 namespace vkBasalt
@@ -26,7 +27,8 @@ namespace vkBasalt
             const std::vector<VkImage>& inputImages,
             const std::vector<VkImage>& outputImages,
             Config* pConfig,
-            VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+            VkColorSpaceKHR colorSpace     = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            std::shared_ptr<HdrOutput> hdr = nullptr);
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
         ~SmaaEffect() override;
 
@@ -35,7 +37,15 @@ namespace vkBasalt
 
         using PresetMap = std::unordered_map<std::string, double>;
 
+        void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) override
+        {
+            if (hdrOutput) hdrOutput->update(swapchain, imageIndex);
+        }
+        AutoHdrAnalyzer* getAutoHdrAnalyzer() override { return hdrOutput ? hdrOutput->analyzer() : nullptr; }
+
     private:
+        std::shared_ptr<HdrOutput> hdrOutput; // set when the last pass writes the HDR swapchain itself
+
         struct SmaaOptions
         {
             float screenWidth;
