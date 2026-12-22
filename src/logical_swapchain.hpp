@@ -41,6 +41,9 @@ namespace vkBasalt
         // possible (SDR display, X11 surface, no HDR10 format). Reloads compare against this, not autoHdrActive,
         // so an unachievable request does not force a swapchain recreation on every rebuild.
         bool autoHdrWanted = false;
+        // Whether this swapchain could be switched to HDR at all: never on X11/Xwayland surfaces, and only with mutable
+        // format and swapchain colorspace support. The AutoHDR hotkey and checkbox do nothing without it.
+        bool autoHdrSupported              = false;
         bool swapchainMutableFormat        = false;
         VkImageUsageFlags actualImageUsage = 0; // The actual usage flags the swapchain images were created with
 

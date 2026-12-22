@@ -654,7 +654,8 @@ namespace vkBasalt
         ImGui::Text(
             "[Space]Toggle checkbox  [Esc]Close  [%s]Toggle  [%s]Reload  [%s]Overlay  [%s]Screenshot  [/] Search",
             kbToggle.c_str(), kbReload.c_str(), kbOverlay.c_str(), kbScreenshot.c_str());
-        ImGui::Text("[%s]AutoHDR  (SDR source only, forces a swapchain rebuild)", kbAutoHdr.c_str());
+        ImGui::Text(
+            "[%s]AutoHDR  (SDR games on Wayland, or native HDR games in Manual Calibration mode)", kbAutoHdr.c_str());
         ImGui::PopStyleColor();
     }
 

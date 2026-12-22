@@ -86,8 +86,9 @@ namespace vkBasalt
         fragmentCode = decompressShaderCached(nit_calibration_frag);
 
         // Determine calibration mode for native HDR passthrough
-        auto calibMode            = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough");
-        bool isPassthrough        = (calibMode == "passthrough");
+        auto calibMode = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough");
+        bool isPassthrough =
+            (calibMode == "passthrough") || (calibMode == "manual" && g_manualCalibrationPaused.load());
         int32_t applyGainVal      = (autoHdrActive || !isPassthrough) ? 1 : 0;
         int32_t analyzerCalibMode = autoHdrActive ? 0 : (isPassthrough ? 1 : 0);
 

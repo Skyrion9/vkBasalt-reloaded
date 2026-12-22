@@ -52,7 +52,8 @@ namespace vkBasalt
                 ImGui::SameLine();
 
                 // Auto HDR toggle inline
-                ImGui::BeginDisabled(gameIsHDR);
+                const bool autoHdrSupported = m_pSwapchain->autoHdrSupported;
+                ImGui::BeginDisabled(gameIsHDR || !autoHdrSupported);
                 bool autoHdr     = m_pConfig->getOption<bool>("autoHdr", true);
                 bool forceHdrPgo = (std::getenv("VKBASALT_FORCE_HDR_PGO") != nullptr);
 
@@ -66,14 +67,19 @@ namespace vkBasalt
                     if (m_pSwapchain) m_pSwapchain->forceSwapchainRebuild = true;
                 }
                 ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    if (gameIsHDR) {
+                        ImGui::SetTooltip("Disabled: Game is already outputting HDR.");
+                    } else if (!autoHdrSupported) {
+                        ImGui::SetTooltip(
+                            "Disabled: HDR output needs a native Wayland surface (not X11/Xwayland)\n"
+                            "and driver support for HDR swapchains.");
+                    }
+                }
 
                 if (forceHdrPgo) {
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(0.9f, 0.5f, 0.1f, 1.0f), "(PGO Forced)");
-                }
-
-                if (gameIsHDR && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
-                    ImGui::SetTooltip("Disabled: Game is already outputting HDR.");
                 }
 
                 // Source -> Output format line
@@ -241,6 +247,7 @@ namespace vkBasalt
                         if (ImGui::Selectable(modeNames[i], is_sel)) {
                             std::string newMode = (i == 0) ? "passthrough" : (i == 1 ? "manual" : "off");
                             m_pConfig->setOption("hdrCalibrationMode", newMode);
+                            g_manualCalibrationPaused = false; // an explicit choice wins over the hotkey
                             m_pConfig->savePerGame();
                             invalidateScopeTextures();
                             g_triggerSoftReload = true;
@@ -256,7 +263,14 @@ namespace vkBasalt
                         "to send accurate dynamic MaxCLL/MaxFALL metadata to your display.\n\n"
                         "Manual Calibration: Apply custom SDR white point and peak brightness gain.\n"
                         "Use this if the game lacks its own HDR calibration slider.\n\n"
-                        "Off: No processing or metadata updates.");
+                        "Off: No processing or metadata updates.\n\n"
+                        "The AutoHDR key switches between Manual Calibration and the game's own HDR.\n"
+                        "It does nothing in the other two modes.");
+                }
+                if (calibMode == "manual" && g_manualCalibrationPaused.load()) {
+                    ImGui::TextColored(
+                        ImVec4(0.9f, 0.6f, 0.2f, 1.0f),
+                        "Manual Calibration paused by the AutoHDR key (showing game HDR)");
                 }
             }
             ImGui::EndDisabled();

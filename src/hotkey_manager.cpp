@@ -3,6 +3,7 @@
 #include "effect_chain.hpp"
 #include "screenshot.hpp"
 #include "config.hpp"
+#include "format.hpp"
 #include "keyboard_input.hpp"
 #include "logger.hpp"
 #include "logical_swapchain.hpp"
@@ -19,6 +20,24 @@
 
 namespace vkBasalt
 {
+    // What the AutoHDR hotkey may do for the current swapchains. A native HDR swapchain takes precedence: the game
+    // brings its own HDR, so a leftover SDR swapchain (launcher, splash) must not get the autoHdr option flipped.
+    enum class AutoHdrKeyAction { None, ToggleAutoHdr, ToggleManualCalibration };
+
+    static AutoHdrKeyAction resolveAutoHdrKeyAction(
+        Config* pConfig, const std::unordered_map<VkSwapchainKHR, std::shared_ptr<LogicalSwapchain>>& swapchainMap)
+    {
+        AutoHdrKeyAction action = AutoHdrKeyAction::None;
+        for (const auto& [sc, lsc] : swapchainMap) {
+            if (!lsc) continue;
+            if (getColorSpaceMode(lsc->sourceFormat, lsc->sourceColorSpace) != ColorSpaceMode::SDR_SRGB) {
+                const bool manual = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough") == "manual";
+                return manual ? AutoHdrKeyAction::ToggleManualCalibration : AutoHdrKeyAction::None;
+            }
+            if (lsc->autoHdrSupported) action = AutoHdrKeyAction::ToggleAutoHdr;
+        }
+        return action;
+    }
 
     bool processHotkeysAndReloads(
         std::shared_ptr<Config>& pConfig,
@@ -155,12 +174,32 @@ namespace vkBasalt
         if (!anyBinding && isKeyPressed(autoHdrKeySymbol)) {
             if (!autoHdrPressed) {
                 autoHdrPressed = true;
-                bool cur       = pConfig->getOption<bool>("autoHdr", true);
-                pConfig->setOption("autoHdr", cur ? "off" : "on");
-                pConfig->savePerGame();
-                Logger::debug(std::string("AutoHDR toggled ") + (cur ? "off" : "on") + " via hotkey");
-                rebuildAll();
-                overlayManager.updateAllOverlays(pConfig.get(), false);
+                switch (resolveAutoHdrKeyAction(pConfig.get(), swapchainMap)) {
+                    case AutoHdrKeyAction::ToggleAutoHdr: {
+                        bool cur = pConfig->getOption<bool>("autoHdr", true);
+                        pConfig->setOption("autoHdr", cur ? "off" : "on");
+                        pConfig->savePerGame();
+                        Logger::debug(std::string("AutoHDR toggled ") + (cur ? "off" : "on") + " via hotkey");
+                        rebuildAll();
+                        overlayManager.updateAllOverlays(pConfig.get(), false);
+                        break;
+                    }
+                    case AutoHdrKeyAction::ToggleManualCalibration: {
+                        // Both states keep the HDR output effect in the chain, so this rebuilds in place.
+                        bool paused               = !g_manualCalibrationPaused.load();
+                        g_manualCalibrationPaused = paused;
+                        Logger::debug(
+                            std::string("Native HDR manual calibration ") + (paused ? "paused" : "resumed")
+                            + " via hotkey");
+                        rebuildAll();
+                        break;
+                    }
+                    case AutoHdrKeyAction::None:
+                        Logger::debug(
+                            "AutoHDR hotkey ignored: HDR output is not available here, or the game is native HDR "
+                            "without Manual Calibration");
+                        break;
+                }
             }
         } else {
             autoHdrPressed = false;

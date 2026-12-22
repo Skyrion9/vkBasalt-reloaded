@@ -730,6 +730,9 @@ namespace vkBasalt
         // Skip HDR mutation on X11/Xwayland surfaces as X11 compositors don't support HDR.
         bool isX11Surface = (surfIt != g_surfaceMap.end() && surfIt->second.type == SurfacePlatformInfo::Type::Xlib);
 
+        pLogicalSwapchain->autoHdrSupported =
+            pLogicalDevice->supportsMutableFormat && pLogicalDevice->supportsSwapchainColorspace && !isX11Surface;
+
         // Same expression rebuildEffectChain uses to detect an AutoHDR toggle; see LogicalSwapchain::autoHdrWanted.
         pLogicalSwapchain->autoHdrWanted = (srcCsm == ColorSpaceMode::SDR_SRGB) && (autoHdrEnabled || forceHdrPgo);
 
@@ -747,7 +750,7 @@ namespace vkBasalt
         // Strictly require the instance extension to be enabled. If it wasn't supported by the driver,
         // We can't mutate the swapchain to HDR10 without triggering validation errors and game crashes.
         if (((srcCsm == ColorSpaceMode::SDR_SRGB && autoHdrEnabled) || forceHdrPgo)
-            && pLogicalDevice->supportsMutableFormat && pLogicalDevice->supportsSwapchainColorspace && !isX11Surface) {
+            && pLogicalSwapchain->autoHdrSupported) {
             const VkSurfaceFormatKHR bestTarget = pickAutoHdrSurfaceFormat(pLogicalDevice, pCreateInfo->surface);
 
             if (bestTarget.format != VK_FORMAT_UNDEFINED) {
