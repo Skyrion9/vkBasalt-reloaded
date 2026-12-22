@@ -162,10 +162,10 @@ wait_for_stage_settled() {
             settled=true
             if [ -n "$expected" ]; then
                 for eff in $expected; do
-                    echo "$new_log" | grep -qiE "created $eff effect|current effectString $eff|falling back to plain transfer|Appended HDR Output Effect|using NitCalibrationEffect|created ReshadeEffect for $eff" || settled=false
+                    grep -qiE "created $eff effect|current effectString $eff|falling back to plain transfer|Appended HDR Output Effect|using NitCalibrationEffect|created ReshadeEffect for $eff" <<< "$new_log" || settled=false
                 done
             else
-                echo "$new_log" | grep -qiE "falling back to plain transfer|buildDefaultNoEffectChain|TransferEffect|effect string count: 0" || settled=false
+                grep -qiE "falling back to plain transfer|buildDefaultNoEffectChain|TransferEffect|effect string count: 0" <<< "$new_log" || settled=false
             fi
             [ "$settled" = true ] && return 0
         fi
@@ -215,7 +215,7 @@ run_stage() {
     if [ "$end_val_lines" -gt "$start_val_lines" ]; then
         local new_val
         new_val=$(sed -n "$((start_val_lines + 1)),$((end_val_lines))p" "$VAL_LOG")
-        if echo "$new_val" | grep -qE "Validation Error|Validation Warning"; then
+        if grep -qE "Validation Error|Validation Warning" <<< "$new_val"; then
             echo "  [FAIL] Validation Errors/Warnings detected:" >> "$STAGE_LOG"
             echo "$new_val" | grep -E "Validation Error|Validation Warning" | sed 's/^/    /' >> "$STAGE_LOG"
             STAGE_FAILURES=$((STAGE_FAILURES + 1))
@@ -231,7 +231,7 @@ run_stage() {
         local new_stderr
         new_stderr=$(sed -n "$((start_stderr_lines + 1)),$((end_stderr_lines))p" "$STDERR_LOG")
         
-        if echo "$new_stderr" | grep -qE "Rebuilding effects|CreateSwapchainKHR|config file"; then
+        if grep -qE "Rebuilding effects|CreateSwapchainKHR|config file" <<< "$new_stderr"; then
             echo "  [OK] Config reload/swapchain rebuild detected in logs." >> "$STAGE_LOG"
         else
             echo "  [WARN] No explicit reload/rebuild log detected (layer might have cached it or hotkey missed)." >> "$STAGE_LOG"
@@ -240,7 +240,7 @@ run_stage() {
         local effects_ok=true
         if [ -n "$expected_effects" ]; then
             for eff in $expected_effects; do
-                if echo "$new_stderr" | grep -qiE "created $eff effect|current effectString $eff|falling back to plain transfer|Appended HDR Output Effect|using NitCalibrationEffect|created ReshadeEffect for $eff"; then
+                if grep -qiE "created $eff effect|current effectString $eff|falling back to plain transfer|Appended HDR Output Effect|using NitCalibrationEffect|created ReshadeEffect for $eff" <<< "$new_stderr"; then
                     echo "  [OK] Effect '$eff' verified in logs." >> "$STAGE_LOG"
                 else
                     echo "  [FAIL] Effect '$eff' NOT found in layer logs!" >> "$STAGE_LOG"
@@ -248,7 +248,7 @@ run_stage() {
                 fi
             done
         else
-            if echo "$new_stderr" | grep -qiE "falling back to plain transfer|buildDefaultNoEffectChain|TransferEffect|effect string count: 0"; then
+            if grep -qiE "falling back to plain transfer|buildDefaultNoEffectChain|TransferEffect|effect string count: 0" <<< "$new_stderr"; then
                 echo "  [OK] Empty chain / transfer fallback verified." >> "$STAGE_LOG"
             else
                 echo "  [WARN] Empty chain fallback not explicitly logged." >> "$STAGE_LOG"
