@@ -7,11 +7,15 @@
 //   before.exr  must match between the two sets, otherwise the inputs differed and the comparison is void.
 //   after.exr   max / mean code difference, share of differing pixels, PSNR.
 //
+// --hdr compares after.exr as 10 bit PQ code values instead, for captures of an HDR10 swapchain (autoHdr=on). The sRGB
+// codes clamp at 100 nits, which hides every difference in brighter pixels. before.exr stays in sRGB codes, it is the
+// game's SDR image.
+//
 // Exit status: 0 when every case stays within --max-code-diff, 1 otherwise or on missing files / mismatched
 // inputs, 2 on usage errors.
 //
 // Usage:
-//   vkbasalt-image-diff REF_DIR TEST_DIR [--max-code-diff N] [--bits 8|10] [--ignore-below N] [--heatmap DIR]
+//   vkbasalt-image-diff REF_DIR TEST_DIR [--hdr] [--max-code-diff N] [--bits 8|10] [--ignore-below N] [--heatmap DIR]
 //   vkbasalt-image-diff REF.exr TEST.exr [same options]
 
 #include <tinyexr.h>
@@ -38,6 +42,7 @@ namespace
         int maxCodeDiff = 1;
         int bits        = 8;
         int ignoreBelow = 0;
+        bool hdr        = false;
     };
 
     struct Image
@@ -63,7 +68,15 @@ namespace
         return static_cast<int32_t>(std::lround(srgb * static_cast<float>(scale)));
     }
 
-    std::optional<Image> loadCodes(const std::string& path, int bits)
+    // Linear 1.0 = 100 nits, like the layer's screenshot code writes it.
+    int32_t linearToPqCode(float linear)
+    {
+        const double l  = std::pow(std::clamp(static_cast<double>(linear) / 100.0, 0.0, 1.0), 0.1593017578125);
+        const double pq = std::pow((0.8359375 + 18.8515625 * l) / (1.0 + 18.6875 * l), 78.84375);
+        return static_cast<int32_t>(std::lround(pq * 1023.0));
+    }
+
+    std::optional<Image> loadCodes(const std::string& path, int bits, bool pq)
     {
         float* rgba     = nullptr;
         int w           = 0;
@@ -81,7 +94,7 @@ namespace
         const int scale = (1 << bits) - 1;
         for (size_t i = 0; i < static_cast<size_t>(w) * h; i++) {
             for (int c = 0; c < 3; c++) {
-                img.codes[i * 3 + c] = linearToCode(rgba[i * 4 + c], scale);
+                img.codes[i * 3 + c] = pq ? linearToPqCode(rgba[i * 4 + c]) : linearToCode(rgba[i * 4 + c], scale);
             }
         }
         std::free(rgba);
@@ -136,10 +149,10 @@ namespace
     }
 
     // Compares one image pair; nullopt with a printed reason on failure.
-    std::optional<Stats> comparePair(const fs::path& ref, const fs::path& test, const Options& o)
+    std::optional<Stats> comparePair(const fs::path& ref, const fs::path& test, const Options& o, bool pq)
     {
-        auto a = loadCodes(ref.string(), o.bits);
-        auto b = loadCodes(test.string(), o.bits);
+        auto a = loadCodes(ref.string(), o.bits, pq);
+        auto b = loadCodes(test.string(), o.bits, pq);
         if (!a || !b) return std::nullopt;
         if (a->width != b->width || a->height != b->height) {
             std::printf("size mismatch %dx%d vs %dx%d", a->width, a->height, b->width, b->height);
@@ -161,6 +174,8 @@ namespace
                 if (a == "--bits") o.bits = std::atoi(v);
                 if (a == "--ignore-below") o.ignoreBelow = std::atoi(v);
                 if (a == "--heatmap") o.heatmapDir = v;
+            } else if (a == "--hdr") {
+                o.hdr = true;
             } else if (a == "-h" || a == "--help" || a.rfind("--", 0) == 0) {
                 return false;
             } else {
@@ -168,6 +183,7 @@ namespace
             }
         }
         if (positional.size() != 2 || (o.bits != 8 && o.bits != 10)) return false;
+        if (o.hdr) o.bits = 10; // PQ codes, also the PSNR scale
         o.ref  = positional[0];
         o.test = positional[1];
         return true;
@@ -178,17 +194,19 @@ int main(int argc, char** argv)
 {
     Options o;
     if (!parseArgs(argc, argv, o)) {
-        std::fprintf(stderr,
-                     "usage: %s REF TEST [--max-code-diff N] [--bits 8|10] [--ignore-below N] [--heatmap DIR]\n"
-                     "  REF/TEST are capture directories from test_perf.sh --capture, or two .exr files.\n",
-                     argv[0]);
+        std::fprintf(
+            stderr,
+            "usage: %s REF TEST [--hdr] [--max-code-diff N] [--bits 8|10] [--ignore-below N] [--heatmap DIR]\n"
+            "  REF/TEST are capture directories from test_perf.sh --capture, or two .exr files.\n"
+            "  --hdr compares after.exr in 10 bit PQ codes, use it for autoHdr=on captures.\n",
+            argv[0]);
         return 2;
     }
     if (!o.heatmapDir.empty()) fs::create_directories(o.heatmapDir);
 
     // Single image mode
     if (fs::is_regular_file(o.ref) && fs::is_regular_file(o.test)) {
-        auto s = comparePair(o.ref, o.test, o);
+        auto s = comparePair(o.ref, o.test, o, o.hdr);
         if (!s) {
             std::printf("\nFAIL\n");
             return 1;
@@ -197,7 +215,7 @@ int main(int argc, char** argv)
         std::printf("%s max %d  mean %.4f  differing %.3f%%  >%d: %.3f%%  PSNR %.2f dB\n", ok ? "OK  " : "FAIL",
                     s->maxDiff, s->meanDiff, s->differingPct, o.ignoreBelow, s->aboveIgnPct, psnr(s->mse, o.bits));
         if (!o.heatmapDir.empty()) {
-            auto img = loadCodes(o.ref, o.bits);
+            auto img = loadCodes(o.ref, o.bits, o.hdr);
             if (img) writeHeatmap(*s, img->width, img->height, fs::path(o.heatmapDir) / "diff.ppm");
         }
         return ok ? 0 : 1;
@@ -229,12 +247,12 @@ int main(int argc, char** argv)
         // The input must be identical, otherwise differences are not caused by the build.
         std::string input = "n/a";
         if (fs::is_regular_file(rDir / "before.exr") && fs::is_regular_file(tDir / "before.exr")) {
-            auto b = comparePair(rDir / "before.exr", tDir / "before.exr", o);
+            auto b = comparePair(rDir / "before.exr", tDir / "before.exr", o, false);
             input  = (b && b->maxDiff == 0) ? "same" : "DIFFERS";
         }
 
         std::printf("%-24s %-7s ", c.c_str(), input.c_str());
-        auto s = comparePair(rDir / "after.exr", tDir / "after.exr", o);
+        auto s = comparePair(rDir / "after.exr", tDir / "after.exr", o, o.hdr);
         if (!s) {
             std::printf("  FAIL\n");
             failed = true;
@@ -245,7 +263,7 @@ int main(int argc, char** argv)
         std::printf("%4d %8.4f %9.3f %8.3f %9.2f%s\n", s->maxDiff, s->meanDiff, s->differingPct, s->aboveIgnPct,
                     psnr(s->mse, o.bits), bad ? "  FAIL" : "");
         if (!o.heatmapDir.empty()) {
-            auto img = loadCodes((rDir / "after.exr").string(), o.bits);
+            auto img = loadCodes((rDir / "after.exr").string(), o.bits, o.hdr);
             if (img) writeHeatmap(*s, img->width, img->height, fs::path(o.heatmapDir) / (c + ".ppm"));
         }
     }
