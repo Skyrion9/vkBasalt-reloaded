@@ -604,16 +604,28 @@ namespace vkBasalt
         pLogicalDevice->vkd.CmdDispatchIndirect(cmdBuf, m_frameSlotBuffer, slotOffset + offsetof(FrameSlot, reduce));
 
         // Copy metrics to staging buffer for CPU readback (dynamic HDR metadata)
-        VkBufferMemoryBarrier reduceToCopyBarrier = {};
-        reduceToCopyBarrier.sType                 = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-        reduceToCopyBarrier.srcAccessMask         = VK_ACCESS_SHADER_WRITE_BIT;
-        reduceToCopyBarrier.dstAccessMask         = VK_ACCESS_TRANSFER_READ_BIT;
-        reduceToCopyBarrier.buffer                = m_metricsBuffer;
-        reduceToCopyBarrier.offset                = 0;
-        reduceToCopyBarrier.size                  = 32;
+        // The second barrier orders this copy after the previous one into the same slot. With mailbox presentation an image
+        // can come back before that submission is synchronized (SYNC-HAZARD-WRITE-AFTER-WRITE otherwise).
+        const VkBufferMemoryBarrier copyBarriers[] = {
+            {.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+             .srcAccessMask       = VK_ACCESS_SHADER_WRITE_BIT,
+             .dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT,
+             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+             .buffer              = m_metricsBuffer,
+             .offset              = 0,
+             .size                = kMetricsSlotSize},
+            {.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+             .srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
+             .dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
+             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+             .buffer              = m_stagingMetricsBuffer,
+             .offset              = imageIndex * kMetricsSlotSize,
+             .size                = kMetricsSlotSize}};
         pLogicalDevice->vkd.CmdPipelineBarrier(
-            cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1,
-            &reduceToCopyBarrier, 0, nullptr);
+            cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 2, copyBarriers, 0, nullptr);
 
         VkBufferCopy copyRegion = {.srcOffset = 0, .dstOffset = imageIndex * kMetricsSlotSize, .size = kMetricsSlotSize};
         pLogicalDevice->vkd.CmdCopyBuffer(cmdBuf, m_metricsBuffer, m_stagingMetricsBuffer, 1, &copyRegion);
