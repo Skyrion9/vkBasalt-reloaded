@@ -1,6 +1,6 @@
 #version 450
 
-layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) buffer HistogramBuffer
 {
@@ -34,93 +34,69 @@ layout(constant_id = 13) const float peakScale       = 1.0;
 layout(constant_id = 14) const float midtoneRange    = 0.05;
 layout(constant_id = 15) const int calibrationMode   = 0; // 0=adaptive expansion, 1=passthrough (measure only)
 
-layout(push_constant) uniform PushConstants
+// Written by the CPU before every submit: command buffers are prerecorded, so a push constant could not change per frame.
+layout(set = 0, binding = 3) readonly buffer FrameSlot
 {
-    float deltaTime;
+    uint dispatchArgs[8]; // read by the indirect dispatches, see AutoHdrAnalyzer::FrameSlot
+    float deltaTime;      // seconds since the previous measurement
 }
-pc;
+frame;
 
-shared uint sharedPrefix[256];
-shared float sharedWeighted[256];
+// Two level sum over the 256 bins: each of the 16 threads sums one block of 16 bins, then thread 0 combines the blocks and
+// walks them to the P99 bin. One barrier instead of a prefix sum's 16, and no subgroup support needed.
+shared uint blockCount[16];
+shared float blockWeighted[16];
+
+float binToLinear(uint bin)
+{
+    float mapped = (float(bin) + 0.5) / 256.0;
+    return mapped / (1.0 - mapped);
+}
 
 void main()
 {
     uint tid = gl_LocalInvocationID.x;
 
-    uint val          = bins[tid];
-    sharedPrefix[tid] = val;
-    barrier();
-    // Blelloch work efficient exclusive prefix sum. Up sweep (reduce) build partial sums from leaves to root, reduces shared memory writes.
-    for (uint d = 1; d < 256; d *= 2) {
-        uint index = (tid + 1) * d * 2 - 1;
-        if (index < 256) {
-            sharedPrefix[index] += sharedPrefix[index - d];
-        }
-        barrier();
+    uint count     = 0;
+    float weighted = 0.0;
+    for (uint i = 0; i < 16; i++) {
+        uint bin = tid * 16 + i;
+        count += bins[bin];
+        weighted += float(bins[bin]) * binToLinear(bin);
     }
-    if (tid == 0) sharedPrefix[255] = 0;
+    blockCount[tid]    = count;
+    blockWeighted[tid] = weighted;
     barrier();
-    // Down sweep distribute sums from root back to leaves.
-    for (uint d = 128; d >= 1; d >>= 1) {
-        uint index = (tid + 1) * d * 2 - 1;
-        if (index < 256) {
-            uint temp               = sharedPrefix[index - d];
-            sharedPrefix[index - d] = sharedPrefix[index];
-            sharedPrefix[index] += temp;
-        }
-        barrier();
-    }
-    // Convert exclusive -> inclusive (P99 search expects inclusive prefix sums)
-    sharedPrefix[tid] += val;
-    barrier();
+    if (tid != 0) return;
 
-    uint totalPixels = sharedPrefix[255];
-
-    if (totalPixels == 0) {
-        if (tid == 0) {
-            metrics.targetWhite   = targetWhite;
-            metrics.targetPeak    = targetPeak;
-            metrics.intensity     = 1.0;
-            metrics.measuredWhite = targetWhite;
-            metrics.measuredPeak  = targetPeak;
-
-            metrics.chromaticCeiling = min(targetWhite * 3.0, targetPeak);
-            metrics.fastCompression  = targetWhite * targetWhite / (4.0 * targetPeak);
-        }
-        return;
+    uint totalPixels  = 0;
+    float weightedSum = 0.0;
+    for (uint i = 0; i < 16; i++) {
+        totalPixels += blockCount[i];
+        weightedSum += blockWeighted[i];
     }
 
-    // Parallel weighted sum reduction (avoids serial 256-iteration loop on thread 0)
-    float binLuma    = (float(tid) + 0.5) / 256.0;
-    float linearLuma = binLuma / (1.0 - binLuma);
+    // Nothing was counted: keep the last metrics. The CPU can turn the accumulate dispatch off while an older frame that
+    // uses the same slot is still in flight, and falling back to defaults would flash.
+    if (totalPixels == 0) return;
 
-    sharedWeighted[tid] = float(bins[tid]) * linearLuma;
-    barrier();
-
-    for (uint offset = 128; offset > 0; offset >>= 1) {
-        if (tid < offset) {
-            sharedWeighted[tid] += sharedWeighted[tid + offset];
-        }
-        barrier();
-    }
-
-    if (tid == 0) {
+    {
+        // P99: first bin whose running total reaches the target. Skip whole blocks, then walk the bins of one.
         uint targetP99 = uint(float(totalPixels) * 0.99);
-        float p99Luma  = 0.0;
-        // Binary search on the monotonic prefix sum
-        uint lo = 0u, hi = 255u;
-        while (lo < hi) {
-            uint mid = (lo + hi) >> 1u;
-            if (sharedPrefix[mid] >= targetP99)
-                hi = mid;
-            else
-                lo = mid + 1u;
+        uint running   = 0;
+        uint block     = 0;
+        while (block < 15 && running + blockCount[block] < targetP99) {
+            running += blockCount[block];
+            block++;
         }
-        {
-            float bL = (float(lo) + 0.5) / 256.0;
-            p99Luma  = bL / (1.0 - bL);
+        uint bin = block * 16;
+        while (bin < 255) {
+            running += bins[bin];
+            if (running >= targetP99) break;
+            bin++;
         }
-        float avgLuma = sharedWeighted[0] / float(totalPixels);
+        float p99Luma = binToLinear(bin);
+        float avgLuma = weightedSum / float(totalPixels);
 
         // Guard against uninitialized DEVICE_LOCAL memory (NaN or out of range garbage). This handles the edge case where the first acquired swapchain image is not index 0.
         bool temporalValid = (temporal.smoothedP99 == temporal.smoothedP99)
@@ -137,8 +113,8 @@ void main()
             float speedP99 = (p99Luma > temporal.smoothedP99) ? adaptationSpeed * 3.0 : adaptationSpeed;
             float speedAvg = (avgLuma > temporal.smoothedAvg) ? adaptationSpeed * 3.0 : adaptationSpeed;
 
-            float alphaP99 = 1.0 - exp(-pc.deltaTime * speedP99);
-            float alphaAvg = 1.0 - exp(-pc.deltaTime * speedAvg);
+            float alphaP99 = 1.0 - exp(-frame.deltaTime * speedP99);
+            float alphaAvg = 1.0 - exp(-frame.deltaTime * speedAvg);
 
             temporal.smoothedP99 = temporal.smoothedP99 + alphaP99 * (p99Luma - temporal.smoothedP99);
             temporal.smoothedAvg = temporal.smoothedAvg + alphaAvg * (avgLuma - temporal.smoothedAvg);

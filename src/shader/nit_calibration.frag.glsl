@@ -35,9 +35,11 @@ layout(constant_id = 65534) const int destColorSpace    = CSP_SDR_SRGB;
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;
 
+// Only for sources without hardware decode (10 bit SDR). Fitted for the smallest error after the PQ encode, so dark tones
+// stay accurate: at most 2.8 of a 10 bit code value at 203 nits white.
 vec3 srgb_to_linear_fast(vec3 c)
 {
-    return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
+    return c * (c * (c * (c * -0.686604302 + 1.38279065) + 0.209769925) + 0.0685435086);
 }
 
 vec3 decodeSource(vec3 c)

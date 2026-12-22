@@ -47,7 +47,7 @@ namespace vkBasalt
         bool hardwareDecoded,
         int32_t sampleStride,
         int32_t calibrationMode,
-        const std::string& monitorName) : pLogicalDevice(pDevice), m_extent(extent), m_imageCount(imageCount)
+        const std::string& monitorName) : pLogicalDevice(pDevice), m_imageCount(imageCount)
     {
         // 1. Populate Specialization Data
         m_accSpecData = {
@@ -127,6 +127,28 @@ namespace vkBasalt
             std::memset(m_mappedMetrics, 0, kMetricsSlotSize * m_imageCount);
         }
 
+        const uint32_t groupPixels = kAccumulateGroupSamples * static_cast<uint32_t>(sampleStride);
+        m_accumulateGroups         = {
+            .x = (extent.width + groupPixels - 1) / groupPixels,
+            .y = (extent.height + groupPixels - 1) / groupPixels,
+            .z = 1};
+
+        const VkDeviceSize align =
+            std::max<VkDeviceSize>(pLogicalDevice->physicalDeviceProperties.limits.minStorageBufferOffsetAlignment, 4);
+        m_frameSlotStride = (sizeof(FrameSlot) + align - 1) / align * align;
+        m_frameSlotBuffer = createBuffer(
+            m_frameSlotStride * m_imageCount, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+            m_frameSlotMemory, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        pLogicalDevice->vkd.MapMemory(
+            pLogicalDevice->device, m_frameSlotMemory, 0, VK_WHOLE_SIZE, 0, &m_mappedFrameSlots);
+        // Every slot starts out measuring, so a submit before the first updateFrameSlot never reads empty metrics.
+        const FrameSlot firstSlot = {
+            .accumulate = m_accumulateGroups, .reduce = {.x = 1, .y = 1, .z = 1}, .deltaTime = 0.1f};
+        for (uint32_t i = 0; m_mappedFrameSlots && i < m_imageCount; i++) {
+            std::memcpy(
+                static_cast<uint8_t*>(m_mappedFrameSlots) + i * m_frameSlotStride, &firstSlot, sizeof(firstSlot));
+        }
+
         // 3. Create Sampler
         VkSamplerCreateInfo samplerInfo = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         samplerInfo.magFilter           = VK_FILTER_LINEAR;
@@ -161,7 +183,7 @@ namespace vkBasalt
         pLogicalDevice->vkd.CreateDescriptorSetLayout(
             pLogicalDevice->device, &accLayoutInfo, nullptr, &m_accumulateSetLayout);
 
-        std::vector<VkDescriptorSetLayoutBinding> redBindings(3);
+        std::vector<VkDescriptorSetLayoutBinding> redBindings(4);
         redBindings[0] = {
             .binding            = 0,
             .descriptorType     = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -180,11 +202,17 @@ namespace vkBasalt
             .descriptorCount    = 1,
             .stageFlags         = VK_SHADER_STAGE_COMPUTE_BIT,
             .pImmutableSamplers = nullptr};
+        redBindings[3] = {
+            .binding            = 3,
+            .descriptorType     = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount    = 1,
+            .stageFlags         = VK_SHADER_STAGE_COMPUTE_BIT,
+            .pImmutableSamplers = nullptr};
         VkDescriptorSetLayoutCreateInfo redLayoutInfo = {
             .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext        = nullptr,
             .flags        = 0,
-            .bindingCount = 3,
+            .bindingCount = 4,
             .pBindings    = redBindings.data()};
         pLogicalDevice->vkd.CreateDescriptorSetLayout(
             pLogicalDevice->device, &redLayoutInfo, nullptr, &m_reduceSetLayout);
@@ -208,7 +236,7 @@ namespace vkBasalt
         // 5. Descriptor Pool
         std::vector<VkDescriptorPoolSize> poolSizes = {
             {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = m_imageCount},
-            {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = m_imageCount * 5}};
+            {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = m_imageCount * 6}};
         VkDescriptorPoolCreateInfo poolInfo = {
             .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
             .pNext         = nullptr,
@@ -245,7 +273,10 @@ namespace vkBasalt
         VkDescriptorBufferInfo metBufInfo  = {.buffer = m_metricsBuffer, .offset = 0, .range = VK_WHOLE_SIZE};
 
         for (uint32_t i = 0; i < m_imageCount; i++) {
-            VkWriteDescriptorSet redWrites[3] = {};
+            VkDescriptorBufferInfo slotBufInfo = {
+                .buffer = m_frameSlotBuffer, .offset = i * m_frameSlotStride, .range = sizeof(FrameSlot)};
+
+            VkWriteDescriptorSet redWrites[4] = {};
             redWrites[0]                      = {
                 .sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .pNext            = nullptr,
@@ -279,7 +310,18 @@ namespace vkBasalt
                 .pImageInfo       = nullptr,
                 .pBufferInfo      = &metBufInfo,
                 .pTexelBufferView = nullptr};
-            pLogicalDevice->vkd.UpdateDescriptorSets(pLogicalDevice->device, 3, redWrites, 0, nullptr);
+            redWrites[3] = {
+                .sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext            = nullptr,
+                .dstSet           = m_reduceSets[i],
+                .dstBinding       = 3,
+                .dstArrayElement  = 0,
+                .descriptorCount  = 1,
+                .descriptorType   = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .pImageInfo       = nullptr,
+                .pBufferInfo      = &slotBufInfo,
+                .pTexelBufferView = nullptr};
+            pLogicalDevice->vkd.UpdateDescriptorSets(pLogicalDevice->device, 4, redWrites, 0, nullptr);
 
             VkWriteDescriptorSet metWrite = {
                 .sType            = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -345,16 +387,14 @@ namespace vkBasalt
         pLogicalDevice->vkd.CreateComputePipelines(
             pLogicalDevice->device, pLogicalDevice->pipelineCache, 1, &accCpInfo, nullptr, &m_accumulatePipeline);
 
-        // Reduce: Only deltaTime (4 bytes) as push constant
-        VkPushConstantRange redPushRange     = {.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .offset = 0, .size = 4};
         VkPipelineLayoutCreateInfo redPlInfo = {
             .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext                  = nullptr,
             .flags                  = 0,
             .setLayoutCount         = 1,
             .pSetLayouts            = &m_reduceSetLayout,
-            .pushConstantRangeCount = 1,
-            .pPushConstantRanges    = &redPushRange};
+            .pushConstantRangeCount = 0,
+            .pPushConstantRanges    = nullptr};
         pLogicalDevice->vkd.CreatePipelineLayout(pLogicalDevice->device, &redPlInfo, nullptr, &m_reduceLayout);
 
         VkComputePipelineCreateInfo redCpInfo = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -385,6 +425,32 @@ namespace vkBasalt
         std::memcpy(m_metrics, slot, sizeof(m_metrics));
     }
 
+    void AutoHdrAnalyzer::updateFrameSlot(uint32_t imageIndex)
+    {
+        if (!m_mappedFrameSlots || imageIndex >= m_imageCount) return;
+        const auto now         = std::chrono::steady_clock::now();
+        const float frameTime  = std::chrono::duration<float>(now - m_lastFrame).count();
+        const float sinceScene = std::chrono::duration<float>(now - m_lastMeasurement).count();
+        m_lastFrame            = now;
+
+        // Measuring every second frame is enough for a smoothed average. Slow games measure every frame, where the longer
+        // gap would show as brightness steps.
+        constexpr float kSlowFrame = 1.0f / 35.0f;
+        const bool measure         = !m_measuredLastFrame || frameTime > kSlowFrame;
+        m_measuredLastFrame        = measure;
+
+        FrameSlot slot = {};
+        if (measure) {
+            m_lastMeasurement = now;
+            slot.accumulate   = m_accumulateGroups;
+            slot.reduce       = {.x = 1, .y = 1, .z = 1};
+            // The cap keeps a loading screen or a paused game from turning into one visible brightness jump.
+            // The first call is measured from the clock's epoch, so it lands on the cap as well.
+            slot.deltaTime = std::clamp(sinceScene, 0.0f, 0.1f);
+        }
+        std::memcpy(static_cast<uint8_t*>(m_mappedFrameSlots) + imageIndex * m_frameSlotStride, &slot, sizeof(slot));
+    }
+
     void AutoHdrAnalyzer::getCurrentMetrics(float& outWhite, float& outPeak, float& outIntensity) const
     {
         const float* data = m_metrics;
@@ -408,8 +474,12 @@ namespace vkBasalt
         float peak  = data[1] * 100.0f;
         float white = data[0] * 100.0f;
 
-        // Only update if changed significantly (> 1 nit) to avoid spamming the driver
-        if (std::abs(peak - m_lastPeak) > 1.0f || std::abs(white - m_lastWhite) > 1.0f) {
+        // Every update is compositor protocol traffic, and a fade moves the values a little each frame. Skip changes nobody
+        // can see: below 2 % of the last sent value, and never less than 1 nit.
+        const auto changed = [](float value, float last) {
+            return std::abs(value - last) > std::max(1.0f, last * 0.02f);
+        };
+        if (changed(peak, m_lastPeak) || changed(white, m_lastWhite)) {
             outPeak     = peak;
             outWhite    = white;
             m_lastPeak  = peak;
@@ -440,6 +510,9 @@ namespace vkBasalt
             pLogicalDevice->vkd.DestroyBuffer(pLogicalDevice->device, m_stagingMetricsBuffer, nullptr);
         if (m_stagingMetricsMemory)
             pLogicalDevice->vkd.FreeMemory(pLogicalDevice->device, m_stagingMetricsMemory, nullptr);
+        if (m_mappedFrameSlots) pLogicalDevice->vkd.UnmapMemory(pLogicalDevice->device, m_frameSlotMemory);
+        if (m_frameSlotBuffer) pLogicalDevice->vkd.DestroyBuffer(pLogicalDevice->device, m_frameSlotBuffer, nullptr);
+        if (m_frameSlotMemory) pLogicalDevice->vkd.FreeMemory(pLogicalDevice->device, m_frameSlotMemory, nullptr);
         if (m_metricsBuffer) pLogicalDevice->vkd.DestroyBuffer(pLogicalDevice->device, m_metricsBuffer, nullptr);
         if (m_histogramMemory) pLogicalDevice->vkd.FreeMemory(pLogicalDevice->device, m_histogramMemory, nullptr);
         if (m_temporalMemory) pLogicalDevice->vkd.FreeMemory(pLogicalDevice->device, m_temporalMemory, nullptr);
@@ -507,10 +580,9 @@ namespace vkBasalt
             cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_accumulateLayout, 0, 1, &m_accumulateSets[imageIndex], 0,
             nullptr);
 
-        const uint32_t groupPixels = kAccumulateGroupSamples * static_cast<uint32_t>(m_accSpecData.stride);
-        uint32_t groupCountX       = (m_extent.width + groupPixels - 1) / groupPixels;
-        uint32_t groupCountY       = (m_extent.height + groupPixels - 1) / groupPixels;
-        pLogicalDevice->vkd.CmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
+        const VkDeviceSize slotOffset = imageIndex * m_frameSlotStride;
+        pLogicalDevice->vkd.CmdDispatchIndirect(
+            cmdBuf, m_frameSlotBuffer, slotOffset + offsetof(FrameSlot, accumulate));
 
         VkBufferMemoryBarrier accToRedBarrier = {};
         accToRedBarrier.sType                 = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
@@ -525,17 +597,11 @@ namespace vkBasalt
             cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1,
             &accToRedBarrier, 0, nullptr);
 
-        // Reduce Pass (Only deltaTime pushed)
+        // Reduce Pass
         pLogicalDevice->vkd.CmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_reducePipeline);
         pLogicalDevice->vkd.CmdBindDescriptorSets(
             cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_reduceLayout, 0, 1, &m_reduceSets[imageIndex], 0, nullptr);
-        // Use a fixed 60fps estimate; the reduce shader's exponential smoothing treats this
-        // as the per frame integration step. At higher framerates adaptation is slightly
-        // slower, at lower framerates slightly faster, but user configurable.
-        float dt = 1.0f / 60.0f;
-        pLogicalDevice->vkd.CmdPushConstants(
-            cmdBuf, m_reduceLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(float), &dt);
-        pLogicalDevice->vkd.CmdDispatch(cmdBuf, 1, 1, 1);
+        pLogicalDevice->vkd.CmdDispatchIndirect(cmdBuf, m_frameSlotBuffer, slotOffset + offsetof(FrameSlot, reduce));
 
         // Copy metrics to staging buffer for CPU readback (dynamic HDR metadata)
         VkBufferMemoryBarrier reduceToCopyBarrier = {};

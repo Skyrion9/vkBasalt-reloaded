@@ -2,6 +2,7 @@
 #include "logical_device.hpp"
 #include "config.hpp"
 #include <vulkan/vulkan_core.h>
+#include <chrono>
 #include <vector>
 
 namespace vkBasalt
@@ -41,6 +42,9 @@ namespace vkBasalt
         // previous submission has completed (the image was re-acquired), so the slot holds finished results
         // while slots of in flight frames are left alone. All getters read the cache.
         void readbackMetrics(uint32_t imageIndex);
+        // Decides whether imageIndex's next submission measures the scene and stores the time since the last measurement
+        // for its adaptation step. Call before submitting imageIndex.
+        void updateFrameSlot(uint32_t imageIndex);
         void getCurrentMetrics(float& outWhite, float& outPeak, float& outIntensity) const;
         void getTargetMetrics(float& outWhite, float& outPeak) const;
         bool getUpdatedMetadata(float& outPeak, float& outWhite);
@@ -53,7 +57,6 @@ namespace vkBasalt
 
     private:
         LogicalDevice* pLogicalDevice;
-        VkExtent2D m_extent;
         uint32_t m_imageCount;
 
         // Samples one accumulate workgroup takes per axis: 16 threads * 4 blocks (see the shader)
@@ -99,6 +102,24 @@ namespace vkBasalt
         VkDeviceMemory m_stagingMetricsMemory = VK_NULL_HANDLE;
         void* m_mappedMetrics                 = nullptr; // kMetricsSlotSize bytes per swapchain image
         static constexpr VkDeviceSize kMetricsSlotSize = 32;
+        // CPU written per frame data, one slot per swapchain image like the readback above. The command buffers are
+        // prerecorded, so a frame skips the measurement through indirect dispatches of zero workgroups.
+        struct FrameSlot
+        {
+            VkDispatchIndirectCommand accumulate;
+            uint32_t padding0;
+            VkDispatchIndirectCommand reduce;
+            uint32_t padding1;
+            float deltaTime; // layout shared with auto_hdr_reduce.comp.glsl
+        };
+        VkDispatchIndirectCommand m_accumulateGroups{};
+        VkBuffer m_frameSlotBuffer       = VK_NULL_HANDLE;
+        VkDeviceMemory m_frameSlotMemory = VK_NULL_HANDLE;
+        void* m_mappedFrameSlots         = nullptr;
+        VkDeviceSize m_frameSlotStride   = 0;
+        std::chrono::steady_clock::time_point m_lastFrame{};
+        std::chrono::steady_clock::time_point m_lastMeasurement{};
+        bool m_measuredLastFrame              = false;
         float m_metrics[8]                    = {};      // last completed readback, see readbackMetrics
         float m_lastPeak                      = -1.0f;
         float m_lastWhite                     = -1.0f;

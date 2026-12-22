@@ -311,7 +311,10 @@ namespace vkBasalt
     void NitCalibrationEffect::updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex)
     {
         // Read back even without HDR metadata support: the AutoHDR tab shows the same cached metrics.
-        if (m_autoHdrAnalyzer) m_autoHdrAnalyzer->readbackMetrics(imageIndex);
+        if (m_autoHdrAnalyzer) {
+            m_autoHdrAnalyzer->readbackMetrics(imageIndex);
+            m_autoHdrAnalyzer->updateFrameSlot(imageIndex);
+        }
         if (!pLogicalDevice->supportsHdrMetadata) return;
 
         float peak = 0.0f, white = 0.0f;
