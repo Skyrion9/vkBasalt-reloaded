@@ -484,6 +484,7 @@ namespace vkBasalt
             std::vector<VkImage> computeSrcImages;
             VkFormat analyzerFormat;
             VkColorSpaceKHR analyzerColorSpace;
+            bool srgbViewAllowed = false;
 
             // Now that the loop is done, set computeSrcSlice based on the tracked state
             pLogicalSwapchain->computeSrcSlice =
@@ -502,10 +503,15 @@ namespace vkBasalt
                     pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount * (srcSlice + 1));
                 analyzerFormat     = pLogicalSwapchain->sourceFormat;
                 analyzerColorSpace = pLogicalSwapchain->sourceColorSpace;
+
+                const auto& viewFormats = pLogicalSwapchain->mergedViewFormats;
+                srgbViewAllowed = std::find(viewFormats.begin(), viewFormats.end(), convertToSRGB(analyzerFormat))
+                                  != viewFormats.end();
             }
 
             auto fa = std::make_shared<FrameAnalyzer>(
-                pLogicalDevice, pLogicalSwapchain->imageExtent, computeSrcImages, analyzerFormat, analyzerColorSpace);
+                pLogicalDevice, pLogicalSwapchain->imageExtent, computeSrcImages, analyzerFormat, analyzerColorSpace,
+                srgbViewAllowed);
             fa->setEnabled(true); // Start enabled since user explicitly requested it
             pLogicalSwapchain->computePasses.push_back(fa);
             Logger::debug("created compute passes (FrameAnalyzer)");

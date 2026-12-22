@@ -18,7 +18,8 @@ namespace vkBasalt
             VkExtent2D extent,
             const std::vector<VkImage>& inputImages,
             VkFormat inputFormat,
-            VkColorSpaceKHR colorSpace);
+            VkColorSpaceKHR colorSpace,
+            bool srgbViewAllowed); // the images' view format list contains inputFormat's _SRGB format
         ~FrameAnalyzer() override;
 
         void recordCommands(VkCommandBuffer commandBuffer, uint32_t imageIndex) override;
@@ -52,6 +53,7 @@ namespace vkBasalt
         std::vector<VkImageView> m_inputViews;
         VkFormat m_inputFormat;
         int m_colorSpaceMode;
+        bool m_hardwareDecoded; // sample through an _SRGB view instead of decoding in the shader
 
         // SSBOs: histogram (4KB), waveform (256KB), vectorscope (256KB)
         static constexpr VkDeviceSize HIST_SIZE  = 1024 * sizeof(uint32_t);
@@ -104,6 +106,7 @@ namespace vkBasalt
         {
             uint32_t width;
             uint32_t height;
+            int32_t hardwareDecoded;
             int32_t colorSpaceMode;
         };
         PushConstants m_pushConstants{};

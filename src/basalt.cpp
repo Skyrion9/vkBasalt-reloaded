@@ -759,6 +759,8 @@ namespace vkBasalt
                 // Must flag as mutable and add the HDR format to the view list, otherwise the game will crash when creating SDR ImageViews on the HDR swapchain images.
                 modifiedCreateInfo.flags |= VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR;
 
+                // NitCalibration reads the fake images through the sRGB view (hardware decode), even if the game's list lacks it.
+                addFormat(srgbFormat);
                 addFormat(bestTarget.format);
                 addFormat(getAlternate10BitFormat(bestTarget.format));
 

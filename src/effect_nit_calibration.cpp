@@ -34,7 +34,7 @@ namespace vkBasalt
              .category     = "Display Calibration",
              .tooltip      = "HDR tone mapping algorithm.\n"
                              "quality: Reinhard, rational curve with matched slope, Hunt effect, achromatic clipping.\n"
-                             "fast: Polynomial sRGB decode, simpler curve, MaxRGB clamp.\n"
+                             "fast: Simpler curve, MaxRGB clamp.\n"
                              "hermite: BT.2390 cubic spline, C1 continuous roll-off (default).",
              SPEC(65532, toneMapperMode)},
 
@@ -95,7 +95,7 @@ namespace vkBasalt
         // Read config, apply defaults, clamp, write to specData by offset, and build mapEntries
         NitCalibrationSpecData specData = {};
         std::vector<VkSpecializationMapEntry> mapEntries;
-        mapEntries.reserve(getParamDescs().size() + 3); // +3 for autoHdr, source/dest colorspace
+        mapEntries.reserve(getParamDescs().size() + 5); // +5 for the constants added below
         const auto& params = getParamDescs();
 
         // Fetch system-detected display values to use as intelligent fallbacks
@@ -118,6 +118,16 @@ namespace vkBasalt
         specData.applyGain = applyGainVal;
         mapEntries.push_back(
             {.constantID = 3, .offset = offsetof(NitCalibrationSpecData, applyGain), .size = sizeof(int32_t)});
+
+        // Auto HDR samples the fake images through their _SRGB format, so the texture unit does the sRGB decode for free.
+        // CreateSwapchainKHR guarantees that format in the images' view list. Formats without an sRGB twin (10 bit SDR)
+        // come back unchanged and keep the shader decode.
+        const bool sdrSource           = getColorSpaceMode(sourceFormat, sourceColorSpace) == ColorSpaceMode::SDR_SRGB;
+        const VkFormat inputViewFormat = (autoHdrActive && sdrSource) ? convertToSRGB(sourceFormat) : sourceFormat;
+        const bool hardwareDecoded     = autoHdrActive && sdrSource && isSRGB(inputViewFormat);
+        specData.hardwareDecoded       = hardwareDecoded ? 1 : 0;
+        mapEntries.push_back(
+            {.constantID = 4, .offset = offsetof(NitCalibrationSpecData, hardwareDecoded), .size = sizeof(int32_t)});
 
         specData.sourceColorSpace = static_cast<int32_t>(getColorSpaceMode(sourceFormat, sourceColorSpace));
         mapEntries.push_back(
@@ -150,7 +160,8 @@ namespace vkBasalt
         if (willCreateAnalyzer) {
             auto srcCsmInt    = static_cast<int32_t>(getColorSpaceMode(sourceFormat, sourceColorSpace));
             m_autoHdrAnalyzer = std::make_unique<AutoHdrAnalyzer>(
-                pLogicalDevice, imageExtent, inputImages.size(), pConfig, srcCsmInt, analyzerCalibMode, monitorName);
+                pLogicalDevice, imageExtent, inputImages.size(), pConfig, srcCsmInt, hardwareDecoded, analyzerCalibMode,
+                monitorName);
             this->descriptorSetLayouts.push_back(m_autoHdrAnalyzer->getMetricsSetLayout());
         } else {
             // Create dummy metrics set layout
@@ -238,8 +249,8 @@ namespace vkBasalt
         // Init with destFormat so renderpass/framebuffers match the real HDR swapchain
         init(pLogicalDevice, destFormat, imageExtent, inputImages, std::move(outputImages), pConfig);
 
-        // Recreate input views with sourceFormat as fake images are SDR
-        if (sourceFormat != destFormat) {
+        // Recreate input views in the source's format as fake images are SDR
+        if (inputViewFormat != destFormat) {
             for (size_t i = 0; i < inputImages.size(); i++) {
                 pLogicalDevice->vkd.DestroyImageView(pLogicalDevice->device, inputImageViews[i], nullptr);
                 // Restrict usage to SAMPLED_BIT to satisfy VUID-VkImageViewCreateInfo-usage-02275.
@@ -253,7 +264,7 @@ namespace vkBasalt
                 viewInfo.pNext                 = &usageRestriction;
                 viewInfo.image                 = inputImages[i];
                 viewInfo.viewType              = VK_IMAGE_VIEW_TYPE_2D;
-                viewInfo.format                = sourceFormat;
+                viewInfo.format                = inputViewFormat;
                 viewInfo.subresourceRange      = {
                     .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
                     .baseMipLevel   = 0,
@@ -355,15 +366,12 @@ namespace vkBasalt
             float fallbackPeak =
                 (detected.detected && detected.peakBrightnessNits > 0.0f) ? detected.peakBrightnessNits : 1000.0f;
 
+            const float white  = m_pConfigRef->getOption<float>("sdrWhitePointNits", fallbackWhite) * 0.01f;
+            const float peak   = m_pConfigRef->getOption<float>("hdrPeakNits", fallbackPeak) * 0.01f;
             float dummyData[8] = {
-                m_pConfigRef->getOption<float>("sdrWhitePointNits", fallbackWhite) * 0.01f,
-                m_pConfigRef->getOption<float>("hdrPeakNits", fallbackPeak) * 0.01f,
-                1.0f,
-                0.0f,
-                0.0f,
-                0.0f,
-                0.0f,
-                0.0f};
+                white, peak, 1.0f,
+                0.0f,  0.0f, std::min(white * 3.0f, peak), // chromaticCeiling, computed by the reduce shader otherwise
+                0.0f,  0.0f};
             pLogicalDevice->vkd.CmdUpdateBuffer(commandBuffer, m_dummyMetricsBuffer, 0, 32, dummyData);
 
             VkBufferMemoryBarrier initBarrier = {};

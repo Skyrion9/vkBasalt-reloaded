@@ -21,9 +21,9 @@ layout(set = 0, binding = 2) buffer MetricsBuffer
     float intensity;     // [2] For tone mapper / UI
     float measuredWhite; // [3] For UI (actual scene average)
     float measuredPeak;  // [4] For UI (actual scene peak)
+    float chromaticCeiling; // [5] For tone mapper, peak of fully chromatic pixels
     float padding1;
     float padding2;
-    float padding3;
 }
 metrics;
 
@@ -83,6 +83,8 @@ void main()
             metrics.intensity     = 1.0;
             metrics.measuredWhite = targetWhite;
             metrics.measuredPeak  = targetPeak;
+
+            metrics.chromaticCeiling = min(targetWhite * 3.0, targetPeak);
         }
         return;
     }
@@ -167,5 +169,7 @@ void main()
             metrics.measuredWhite = temporal.smoothedAvg * targetWhite;
             metrics.measuredPeak  = temporal.smoothedP99 * targetWhite;
         }
+        // Same for every pixel of the frame, so the tone mapper reads it instead of deriving it per pixel.
+        metrics.chromaticCeiling = min(metrics.targetWhite * 3.0, metrics.targetPeak);
     }
 }

@@ -26,6 +26,7 @@ layout(set = 0, binding = 4) buffer ActiveFlag
 
 layout(constant_id = 0) const uint width  = 1920;
 layout(constant_id = 1) const uint height = 1080;
+layout(constant_id = 2) const int hardwareDecoded = 0; // 1 = the input view is _SRGB, texels arrive linear
 
 void main()
 {
@@ -36,7 +37,7 @@ void main()
     vec2 uv  = (vec2(pixel) + 0.5) / vec2(width, height);
     vec4 raw = textureLod(inputImage, uv, 0.0);
 
-    vec3 linear = decodeToLinear(raw.rgb);
+    vec3 linear = (hardwareDecoded == 1) ? raw.rgb : decodeToLinear(raw.rgb);
 
     // Luma coefficients depend on the color space primaries. scRGB uses Rec.709 primaries, so it correctly falls through to the default.
     vec3 lumaCoeffs = getLumaCoeffs(colorSpaceMode);

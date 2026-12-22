@@ -8,6 +8,7 @@ layout(constant_id = 0) const float sdrWhitePoint = 203.0;
 layout(constant_id = 1) const float hdrPeakNits   = 1000.0;
 layout(constant_id = 2) const int autoHdrEnabled  = 0;
 layout(constant_id = 3) const int applyGain       = 1; // 0=passthrough (game calibrated), 1=apply manual/auto gain
+layout(constant_id = 4) const int hardwareDecoded = 0; // 1 = the input view is _SRGB, texels arrive linear
 
 layout(set = 1, binding = 0) readonly buffer AdaptiveMetrics
 {
@@ -16,9 +17,9 @@ layout(set = 1, binding = 0) readonly buffer AdaptiveMetrics
     float intensity;     // [2] For tone mapper
     float measuredWhite; // [3] For UI (unused in shader)
     float measuredPeak;  // [4] For UI (unused in shader)
+    float chromaticCeiling; // [5] For tone mapper, min(3 * targetWhite, targetPeak)
     float padding1;
     float padding2;
-    float padding3;
 }
 metrics;
 
@@ -41,6 +42,7 @@ vec3 srgb_to_linear_fast(vec3 c)
 
 vec3 decodeSource(vec3 c)
 {
+    if (hardwareDecoded == 1) return c;
     if (sourceColorSpace == CSP_HDR10_PQ) return pq_to_linear(c);
     if (sourceColorSpace == CSP_HDR_HLG) return hlg_to_linear(c);
     if (sourceColorSpace == CSP_SDR_SRGB || sourceColorSpace == CSP_DISPLAY_P3_NONLINEAR) {
@@ -132,8 +134,7 @@ void main()
             float chromaLen        = length(chromaVec);
             float chromaRatio      = chromaLen / max(luma, 0.0001);
             float achromWeight     = 1.0 - clamp(chromaRatio, 0.0, 1.0);
-            float chromaticCeiling = min(targetWhite * 3.0, targetPeak);
-            float effectivePeak    = mix(chromaticCeiling, targetPeak, achromWeight);
+            float effectivePeak    = mix(metrics.chromaticCeiling, targetPeak, achromWeight);
 
             if (hdrToneMapperMode == HDR_TM_QUALITY) {
                 if (luma <= 1.0) {

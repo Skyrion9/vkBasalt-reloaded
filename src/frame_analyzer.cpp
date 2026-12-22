@@ -17,16 +17,25 @@ namespace vkBasalt
         VkExtent2D extent,
         const std::vector<VkImage>& inputImages,
         VkFormat inputFormat,
-        VkColorSpaceKHR colorSpace) :
+        VkColorSpaceKHR colorSpace,
+        bool srgbViewAllowed) :
         m_pDevice(pDevice), m_extent(extent), m_inputImages(inputImages), m_inputFormat(inputFormat),
-        m_colorSpaceMode(static_cast<int>(getColorSpaceMode(inputFormat, colorSpace)))
+        m_colorSpaceMode(static_cast<int>(getColorSpaceMode(inputFormat, colorSpace))),
+        m_hardwareDecoded(
+            srgbViewAllowed && getColorSpaceMode(inputFormat, colorSpace) == ColorSpaceMode::SDR_SRGB
+            && isSRGB(convertToSRGB(inputFormat)))
     {
         m_pushConstants = {0};
 
-        m_specData       = {.width = extent.width, .height = extent.height, .colorSpaceMode = m_colorSpaceMode};
+        m_specData = {
+            .width           = extent.width,
+            .height          = extent.height,
+            .hardwareDecoded = m_hardwareDecoded ? 1 : 0,
+            .colorSpaceMode  = m_colorSpaceMode};
         m_specMapEntries = {
             {.constantID = 0, .offset = offsetof(SpecData, width), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(SpecData, height), .size = sizeof(uint32_t)},
+            {.constantID = 2, .offset = offsetof(SpecData, hardwareDecoded), .size = sizeof(int32_t)},
             {.constantID = 65535, .offset = offsetof(SpecData, colorSpaceMode), .size = sizeof(int32_t)}};
         m_specInfo               = {};
         m_specInfo.mapEntryCount = static_cast<uint32_t>(m_specMapEntries.size());
@@ -94,9 +103,10 @@ namespace vkBasalt
             m_scopeViews[i] = createImageView(m_pDevice, m_scopeImages[i], VK_FORMAT_R8G8B8A8_UNORM);
         }
 
-        // Input image views + sampler - Use UNORM view to prevent hardware sRGB decode (shader handles color space via colorSpaceMode).
+        // Input image views + sampler - An _SRGB view lets the texture unit decode when the images allow one, otherwise a
+        // UNORM view keeps hardware decode out and the shader handles the color space via colorSpaceMode.
         // Restrict usage to SAMPLED_BIT to avoid inheriting STORAGE_BIT from fake images, which violates VUID-VkImageViewCreateInfo-usage-02275 since sRGB formats lack STORAGE_IMAGE feature.
-        VkFormat viewFormat = convertToUNORM(m_inputFormat);
+        VkFormat viewFormat = m_hardwareDecoded ? convertToSRGB(m_inputFormat) : convertToUNORM(m_inputFormat);
         if (viewFormat == VK_FORMAT_UNDEFINED) viewFormat = VK_FORMAT_B8G8R8A8_UNORM;
 
         m_inputViews.resize(m_inputImages.size());

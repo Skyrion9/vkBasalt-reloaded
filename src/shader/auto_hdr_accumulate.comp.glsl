@@ -11,10 +11,13 @@ layout(set = 0, binding = 1) buffer HistogramBuffer
 };
 
 // Resolution and color space are constant per pipeline lifetime -> Spec Constants
-layout(constant_id = 0) const uint width      = 1920;
-layout(constant_id = 1) const uint height     = 1080;
-layout(constant_id = 2) const float invWidth  = 0.000520833;
-layout(constant_id = 3) const float invHeight = 0.000925925;
+layout(constant_id = 0) const uint width          = 1920;
+layout(constant_id = 1) const uint height         = 1080;
+layout(constant_id = 2) const int hardwareDecoded = 0; // 1 = the input view is _SRGB, texels arrive linear
+
+// Each thread takes BLOCKS x BLOCKS samples, so a workgroup covers BLOCKS * 32 pixels per axis. Fewer workgroups mean
+// fewer global atomics on the 256 shared bins. Keep in sync with AutoHdrAnalyzer::kAccumulateGroupPixels.
+const int BLOCKS = 4;
 
 shared uint sharedBins[256];
 
@@ -24,13 +27,16 @@ void main()
     sharedBins[gl_LocalInvocationIndex] = 0;
     barrier();
 
-    // Opt: stride 2 sampling, each thread group covers a 32x32 screen area but only samples 16x16 pixels.
+    // Opt: stride 2 sampling, a 32x32 screen area only takes 16x16 samples.
     // This reduces read bandwidth by 4x with negligible impact on luminance statistics.
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) * 2;
-    if (pixel.x < int(width) && pixel.y < int(height)) {
-        vec2 uv     = (vec2(pixel) + 0.5) * vec2(invWidth, invHeight);
-        vec4 raw    = textureLod(inputImage, uv, 0.0);
-        vec3 linear = decodeToLinear(raw.rgb);
+    // The threads of a group read one compact 32x32 block per iteration, which keeps the texture cache coherent.
+    ivec2 origin = (ivec2(gl_WorkGroupID.xy) * BLOCKS * 16 + ivec2(gl_LocalInvocationID.xy)) * 2;
+    for (int i = 0; i < BLOCKS * BLOCKS; i++) {
+        ivec2 pixel = origin + ivec2(i % BLOCKS, i / BLOCKS) * 32;
+        if (pixel.x >= int(width) || pixel.y >= int(height)) continue;
+
+        vec3 raw    = texelFetch(inputImage, pixel, 0).rgb;
+        vec3 linear = (hardwareDecoded == 1) ? raw : decodeToLinear(raw);
 
         float luma = dot(linear, getLumaCoeffs(colorSpaceMode));
 
