@@ -32,10 +32,10 @@ namespace vkBasalt
              .step         = 1.0,
              .comboOptions = {"quality", "fast", "hermite"},
              .category     = "Display Calibration",
-             .tooltip      = "HDR tone mapping algorithm.\n"
-                             "quality: Reinhard, rational curve with matched slope, Hunt effect, achromatic clipping.\n"
-                             "fast: Simpler curve, MaxRGB clamp.\n"
-                             "hermite: BT.2390 cubic spline, C1 continuous roll-off (default).",
+             .tooltip      = "Look and cost of the SDR to HDR conversion.\n"
+                             "quality: Straight linear scale to the white point, exact PQ encode.\n"
+                             "hermite: Lifts midtones slightly with a smooth curve, near exact encode (default).\n"
+                             "fast: Cheapest, for handhelds and integrated GPUs. Compresses bright tones, less exact.",
              SPEC(65532, toneMapperMode)},
 
             {.key        = "sdrWhitePointNits",
@@ -159,9 +159,11 @@ namespace vkBasalt
         // Create analyzer or dummy metrics buffer and add its descriptor set layout before init()
         if (willCreateAnalyzer) {
             auto srcCsmInt    = static_cast<int32_t>(getColorSpaceMode(sourceFormat, sourceColorSpace));
-            m_autoHdrAnalyzer = std::make_unique<AutoHdrAnalyzer>(
-                pLogicalDevice, imageExtent, inputImages.size(), pConfig, srcCsmInt, hardwareDecoded, analyzerCalibMode,
-                monitorName);
+            // The fast tone mapper (1) takes a quarter of the samples, enough for an average and P99 on small GPUs.
+            const int32_t sampleStride = (specData.toneMapperMode == 1) ? 4 : 2;
+            m_autoHdrAnalyzer          = std::make_unique<AutoHdrAnalyzer>(
+                pLogicalDevice, imageExtent, inputImages.size(), pConfig, srcCsmInt, hardwareDecoded, sampleStride,
+                analyzerCalibMode, monitorName);
             this->descriptorSetLayouts.push_back(m_autoHdrAnalyzer->getMetricsSetLayout());
         } else {
             // Create dummy metrics set layout
@@ -369,9 +371,16 @@ namespace vkBasalt
             const float white  = m_pConfigRef->getOption<float>("sdrWhitePointNits", fallbackWhite) * 0.01f;
             const float peak   = m_pConfigRef->getOption<float>("hdrPeakNits", fallbackPeak) * 0.01f;
             float dummyData[8] = {
-                white, peak, 1.0f,
-                0.0f,  0.0f, std::min(white * 3.0f, peak), // chromaticCeiling, computed by the reduce shader otherwise
-                0.0f,  0.0f};
+                white,
+                peak,
+                1.0f,
+                0.0f,
+                0.0f,
+                std::min(
+                    white * 3.0f,
+                    peak), // chromaticCeiling and fastCompression, computed by the reduce shader otherwise
+                white * white / (4.0f * peak),
+                0.0f};
             pLogicalDevice->vkd.CmdUpdateBuffer(commandBuffer, m_dummyMetricsBuffer, 0, 32, dummyData);
 
             VkBufferMemoryBarrier initBarrier = {};

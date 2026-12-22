@@ -18,8 +18,8 @@ layout(set = 1, binding = 0) readonly buffer AdaptiveMetrics
     float measuredWhite; // [3] For UI (unused in shader)
     float measuredPeak;  // [4] For UI (unused in shader)
     float chromaticCeiling; // [5] For tone mapper, min(3 * targetWhite, targetPeak)
+    float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
     float padding1;
-    float padding2;
 }
 metrics;
 
@@ -51,9 +51,43 @@ vec3 decodeSource(vec3 c)
     return c;
 }
 
+// PQ encode as a degree 7 minimax polynomial in log2 of the luminance, instead of the two pow and the division per
+// channel in linear_to_pq. Max error over 0 to 10000 nits is 0.19 of a 10 bit code value. Below 2^-32 PQ is under
+// 0.01 code values, so the clamp maps black to 0.
+vec3 linear_to_pq_fast(vec3 c)
+{
+    vec3 t = clamp(log2(max(c, vec3(0.0)) * 0.01), -32.0, 0.0);
+    vec3 r = vec3(3.2424205e-10);
+    r      = r * t + 3.82980261e-08;
+    r      = r * t + 1.65706638e-06;
+    r      = r * t + 2.88941537e-05;
+    r      = r * t + 9.00025916e-05;
+    r      = r * t - 3.72052193e-04;
+    r      = r * t + 7.33458772e-02;
+    r      = r * t + 1.00014424;
+    return r;
+}
+
+// Cheapest PQ encode, for the fast tone mapper: degree 5, off by up to 2.7 code values in dark tones. Black stays black.
+vec3 linear_to_pq_fastest(vec3 c)
+{
+    vec3 t = clamp(log2(max(c, vec3(0.0)) * 0.01), -28.0, 0.0);
+    vec3 r = vec3(-1.3349397e-07);
+    r      = r * t - 1.31389324e-05;
+    r      = r * t - 4.26004117e-04;
+    r      = r * t - 3.46501614e-03;
+    r      = r * t + 6.6212751e-02;
+    r      = r * t + 9.97392714e-01;
+    return r;
+}
+
 vec3 encodeDest(vec3 c)
 {
-    if (destColorSpace == CSP_HDR10_PQ) return linear_to_pq(c);
+    if (destColorSpace == CSP_HDR10_PQ) {
+        // Native HDR games keep the exact encode, passthrough must not alter their image.
+        if (autoHdrEnabled == 0 || hdrToneMapperMode == HDR_TM_QUALITY) return linear_to_pq(c);
+        return (hdrToneMapperMode == HDR_TM_FAST) ? linear_to_pq_fastest(c) : linear_to_pq_fast(c);
+    }
     if (destColorSpace == CSP_HDR_HLG) return linear_to_hlg(c);
     if (destColorSpace == CSP_SDR_SRGB || destColorSpace == CSP_DISPLAY_P3_NONLINEAR) return linear_to_srgb(c);
     return c;
@@ -126,64 +160,34 @@ void main()
         float targetWhite = metrics.targetWhite;
         float targetPeak  = metrics.targetPeak;
 
+        // SDR input keeps luma within 0 to 1, so every curve is luma times a gain that needs no division, and scaling the
+        // color by that gain keeps its hue and saturation.
         if (hdrToneMapperMode == HDR_TM_QUALITY || hdrToneMapperMode == HDR_TM_HERMITE) {
-            float satFactor = 1.0;
+            float gain = targetWhite;
 
-            // Specular weighting: achromatic pixels (light sources) expand to full peak, chromatic pixels (surfaces) expand to a lower ceiling.
-            vec3 chromaVec         = linear - vec3(luma);
-            float chromaLen        = length(chromaVec);
-            float chromaRatio      = chromaLen / max(luma, 0.0001);
-            float achromWeight     = 1.0 - clamp(chromaRatio, 0.0, 1.0);
-            float effectivePeak    = mix(metrics.chromaticCeiling, targetPeak, achromWeight);
-
-            if (hdrToneMapperMode == HDR_TM_QUALITY) {
-                if (luma <= 1.0) {
-                    mappedLuma = luma * targetWhite;
-                } else {
-                    float x        = luma - 1.0;
-                    float W        = targetWhite;
-                    float headroom = effectivePeak - W;
-                    float num      = x * headroom * W;
-                    float den      = x * W + headroom;
-                    mappedLuma     = W + num / max(den, 0.0001);
-                }
-            } else { // HDR_TM_HERMITE
-                if (luma <= 1.0) {
-                    float t    = luma;
-                    float m0   = targetWhite;
-                    float m1   = (targetWhite * (effectivePeak - targetWhite)) / max(effectivePeak, 0.0001);
-                    float t2   = t * t;
-                    float t3   = t2 * t;
-                    float h10  = t3 - 2.0 * t2 + t;
-                    float h01  = -2.0 * t3 + 3.0 * t2;
-                    float h11  = t3 - t2;
-                    mappedLuma = h10 * m0 + h01 * targetWhite + h11 * m1;
-                } else {
-                    float num  = luma * effectivePeak * targetWhite;
-                    float den  = luma * targetWhite + (effectivePeak - targetWhite);
-                    mappedLuma = num / max(den, 0.0001);
-                }
+            if (hdrToneMapperMode == HDR_TM_HERMITE) {
+                // Hermite spline from (0, 0) to (1, targetWhite), start slope targetWhite, end slope
+                // targetWhite * (peak - targetWhite) / peak, divided by luma. Achromatic pixels (light sources) use the
+                // full peak, chromatic pixels (surfaces) a lower ceiling.
+                float chromaRatio   = length(linear - vec3(luma)) / max(luma, 0.0001);
+                float achromWeight  = 1.0 - clamp(chromaRatio, 0.0, 1.0);
+                float effectivePeak = mix(metrics.chromaticCeiling, targetPeak, achromWeight);
+                gain += luma * (1.0 - luma) * targetWhite * targetWhite / max(effectivePeak, 0.0001);
             }
 
-            float invSatRange = 1.0 / max(effectivePeak - targetWhite, 0.0001);
-            float t           = clamp((mappedLuma - targetWhite) * invSatRange, 0.0, 1.0);
-            satFactor         = 1.0 - 0.15 * (t * t * (3.0 - 2.0 * t));
+            mappedLuma = luma * gain;
+            linear *= gain;
 
-            float expansionRatio = mappedLuma / max(luma, 0.0001);
-            vec3 expandedChroma  = chromaVec * expansionRatio;
-            linear               = mappedLuma + expandedChroma * satFactor;
-            linear               = achromaticGamutClip(linear, mappedLuma, targetPeak);
+            // Gamut clip toward the achromatic axis. All channels are positive here, so only the peak can be exceeded.
+            float maxC       = max(linear.r, max(linear.g, linear.b));
+            float clipFactor = clamp((targetPeak - mappedLuma) / max(maxC - mappedLuma, 0.0001), 0.0, 1.0);
+            linear           = mappedLuma + (linear - mappedLuma) * clipFactor;
         } else {
             // HDR_TM_FAST
-            float expanded = luma * targetWhite;
-            mappedLuma     = expanded - (expanded * expanded) / (4.0 * targetPeak);
-            mappedLuma     = min(mappedLuma, targetPeak);
-
-            float expansion = mappedLuma / max(luma, 0.0001);
-            linear *= expansion;
-            float satFactor = 1.0 - 0.10 * (luma * luma);
-            linear          = mix(vec3(mappedLuma), linear, satFactor);
-            linear          = maxRgbPeakClamp(linear, targetPeak);
+            float gain = targetWhite - luma * metrics.fastCompression;
+            mappedLuma = luma * gain;
+            linear     = mix(vec3(mappedLuma), linear * gain, 1.0 - 0.10 * (luma * luma));
+            linear     = min(linear, vec3(targetPeak));
         }
     } else {
         // Native HDR path (HDR -> HDR)

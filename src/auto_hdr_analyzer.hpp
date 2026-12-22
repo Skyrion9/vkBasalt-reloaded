@@ -30,6 +30,7 @@ namespace vkBasalt
             Config* pConfig,
             int32_t sourceColorSpace,
             bool hardwareDecoded, // the views passed to updateInputViews are _SRGB
+            int32_t sampleStride, // pixels between histogram samples per axis
             int32_t calibrationMode        = 0,
             const std::string& monitorName = "");
         ~AutoHdrAnalyzer();
@@ -55,14 +56,15 @@ namespace vkBasalt
         VkExtent2D m_extent;
         uint32_t m_imageCount;
 
-        // Screen area one accumulate workgroup covers per axis: 16 threads * 4 blocks * stride 2 (see the shader)
-        static constexpr uint32_t kAccumulateGroupPixels = 128;
+        // Samples one accumulate workgroup takes per axis: 16 threads * 4 blocks (see the shader)
+        static constexpr uint32_t kAccumulateGroupSamples = 64;
 
         struct AccumulateSpecData
         {
             uint32_t width;
             uint32_t height;
             int32_t hardwareDecoded;
+            int32_t stride;
             int32_t sourceColorSpace;
         };
         struct ReduceSpecData

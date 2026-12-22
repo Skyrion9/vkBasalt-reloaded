@@ -14,9 +14,10 @@ layout(set = 0, binding = 1) buffer HistogramBuffer
 layout(constant_id = 0) const uint width          = 1920;
 layout(constant_id = 1) const uint height         = 1080;
 layout(constant_id = 2) const int hardwareDecoded = 0; // 1 = the input view is _SRGB, texels arrive linear
+layout(constant_id = 3) const int stride          = 2; // pixels between samples, 4 for the fast tone mapper
 
-// Each thread takes BLOCKS x BLOCKS samples, so a workgroup covers BLOCKS * 32 pixels per axis. Fewer workgroups mean
-// fewer global atomics on the 256 shared bins. Keep in sync with AutoHdrAnalyzer::kAccumulateGroupPixels.
+// Each thread takes BLOCKS x BLOCKS samples, so a workgroup covers BLOCKS * 16 * stride pixels per axis. Fewer workgroups mean
+// fewer global atomics on the 256 shared bins. Keep in sync with AutoHdrAnalyzer::kAccumulateGroupSamples.
 const int BLOCKS = 4;
 
 shared uint sharedBins[256];
@@ -27,12 +28,11 @@ void main()
     sharedBins[gl_LocalInvocationIndex] = 0;
     barrier();
 
-    // Opt: stride 2 sampling, a 32x32 screen area only takes 16x16 samples.
-    // This reduces read bandwidth by 4x with negligible impact on luminance statistics.
-    // The threads of a group read one compact 32x32 block per iteration, which keeps the texture cache coherent.
-    ivec2 origin = (ivec2(gl_WorkGroupID.xy) * BLOCKS * 16 + ivec2(gl_LocalInvocationID.xy)) * 2;
+    // Opt: stride 2 sampling reduces read bandwidth by 4x with negligible impact on luminance statistics.
+    // The threads of a group read one compact block of 16x16 samples per iteration, which keeps the texture cache coherent.
+    ivec2 origin = (ivec2(gl_WorkGroupID.xy) * BLOCKS * 16 + ivec2(gl_LocalInvocationID.xy)) * stride;
     for (int i = 0; i < BLOCKS * BLOCKS; i++) {
-        ivec2 pixel = origin + ivec2(i % BLOCKS, i / BLOCKS) * 32;
+        ivec2 pixel = origin + ivec2(i % BLOCKS, i / BLOCKS) * 16 * stride;
         if (pixel.x >= int(width) || pixel.y >= int(height)) continue;
 
         vec3 raw    = texelFetch(inputImage, pixel, 0).rgb;

@@ -45,6 +45,7 @@ namespace vkBasalt
         Config* pConfig,
         int32_t sourceColorSpace,
         bool hardwareDecoded,
+        int32_t sampleStride,
         int32_t calibrationMode,
         const std::string& monitorName) : pLogicalDevice(pDevice), m_extent(extent), m_imageCount(imageCount)
     {
@@ -53,11 +54,13 @@ namespace vkBasalt
             .width            = extent.width,
             .height           = extent.height,
             .hardwareDecoded  = hardwareDecoded ? 1 : 0,
+            .stride           = sampleStride,
             .sourceColorSpace = sourceColorSpace};
         m_accSpecMapEntries = {
             {.constantID = 0, .offset = offsetof(AccumulateSpecData, width), .size = sizeof(uint32_t)},
             {.constantID = 1, .offset = offsetof(AccumulateSpecData, height), .size = sizeof(uint32_t)},
             {.constantID = 2, .offset = offsetof(AccumulateSpecData, hardwareDecoded), .size = sizeof(int32_t)},
+            {.constantID = 3, .offset = offsetof(AccumulateSpecData, stride), .size = sizeof(int32_t)},
             {.constantID = 65535, .offset = offsetof(AccumulateSpecData, sourceColorSpace), .size = sizeof(int32_t)}};
         m_accSpecInfo = {
             .mapEntryCount = static_cast<uint32_t>(m_accSpecMapEntries.size()),
@@ -504,8 +507,9 @@ namespace vkBasalt
             cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, m_accumulateLayout, 0, 1, &m_accumulateSets[imageIndex], 0,
             nullptr);
 
-        uint32_t groupCountX = (m_extent.width + kAccumulateGroupPixels - 1) / kAccumulateGroupPixels;
-        uint32_t groupCountY = (m_extent.height + kAccumulateGroupPixels - 1) / kAccumulateGroupPixels;
+        const uint32_t groupPixels = kAccumulateGroupSamples * static_cast<uint32_t>(m_accSpecData.stride);
+        uint32_t groupCountX       = (m_extent.width + groupPixels - 1) / groupPixels;
+        uint32_t groupCountY       = (m_extent.height + groupPixels - 1) / groupPixels;
         pLogicalDevice->vkd.CmdDispatch(cmdBuf, groupCountX, groupCountY, 1);
 
         VkBufferMemoryBarrier accToRedBarrier = {};
