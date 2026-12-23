@@ -67,11 +67,17 @@ float highlightExpansion(float luma)
     return metrics.highlightGain * t * t;
 }
 
-// Caps the gain where the brightest channel reaches the display peak. Lowering the brightness keeps hue and saturation;
-// fading to grey instead turned bright skies white as soon as the white point came close to the peak.
-float limitToPeak(float gain, vec3 linear)
+// Fits the gain to the display when the midtone lift puts SDR white above the peak. Cutting off there made every color
+// from the peak upwards equally bright, which erased the detail in bright areas. This curve keeps the full lift in dark
+// tones, eases off with the brightest channel and puts SDR white exactly on the peak. The gain never falls below
+// targetPeak, so nothing gets darker than with a white point at the peak. Up to the peak it changes nothing: the highlight
+// expansion then ends at the peak at most. Scaling the whole color keeps hue and saturation; fading to grey instead turned
+// bright skies white as soon as the white point came close to the peak.
+float shoulderToPeak(float gain, vec3 linear)
 {
-    return min(gain, metrics.targetPeak / max(max(linear.r, max(linear.g, linear.b)), 0.0001));
+    float excess = max(metrics.targetWhite - metrics.targetPeak, 0.0);
+    float maxC   = max(linear.r, max(linear.g, linear.b));
+    return gain * (metrics.targetPeak / (metrics.targetPeak + maxC * excess));
 }
 
 // linear: SDR color in the destination primaries, 1.0 = SDR white. luma: its luminance. The result is in units of
@@ -84,12 +90,14 @@ vec3 expandSdr(vec3 linear, float luma, float scale)
     // SDR input keeps luma within 0 to 1, so every curve is luma times a gain that needs no division, and scaling the
     // color by that gain keeps its hue and saturation.
     if (hdrToneMapperMode == HDR_TM_FAST) {
-        float gain = targetWhite - luma * metrics.fastCompression + highlightExpansion(luma);
-        gain       = limitToPeak(gain, linear) * scale;
-        linear     = mix(vec3(luma * gain), linear * gain, 1.0 - 0.10 * (luma * luma));
+        // Its own compression follows the luma, so saturated colors could still pass the peak. The shoulder catches those.
+        float lifted = targetWhite + highlightExpansion(luma);
+        float gain   = min(lifted - luma * metrics.fastCompression, shoulderToPeak(lifted, linear)) * scale;
+        linear       = mix(vec3(luma * gain), linear * gain, 1.0 - 0.10 * (luma * luma));
     } else {
-        // Midtones stay proportional to the game's image, so contrast and edges around bright objects are preserved.
-        linear *= limitToPeak(targetWhite + highlightExpansion(luma), linear) * scale;
+        // Midtones stay proportional to the game's image while SDR white fits below the display peak, so contrast and edges
+        // around bright objects are preserved.
+        linear *= shoulderToPeak(targetWhite + highlightExpansion(luma), linear) * scale;
     }
     return linear;
 }

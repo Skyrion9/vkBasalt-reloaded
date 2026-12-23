@@ -420,7 +420,8 @@ namespace vkBasalt
                     "Brightness lift of the whole image over your white point.\n"
                     "Normal and bright scenes get this much, dark scenes up to twice as much.\n"
                     "0.0 = off (fixed white point).\n"
-                    "0.2 = +20%%, up to +40%% in dark scenes (default).",
+                    "0.2 = +20%%, up to +40%% in dark scenes (default).\n"
+                    "If that goes over the peak brightness, bright tones are lifted less to keep their detail.",
                     perGameCalib);
                 ImGui::Unindent(kIndentWidth);
             }
