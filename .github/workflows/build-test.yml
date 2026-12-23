@@ -251,7 +251,7 @@ jobs:
           echo ""
           echo "=== Runtime Transition Fuzzing ==="
           chmod +x test_runtime_transitions.sh
-          VK_LAYER_VALIDATE_SYNC=0 ./test_runtime_transitions.sh
+          ./test_runtime_transitions.sh
 
           # ---------------------------------------------------------------
           # Generate build info (inside container to avoid host permission issues)
