@@ -42,6 +42,7 @@
 #include "config.hpp"
 #include "fake_swapchain.hpp"
 #include "screenshot.hpp"
+#include "shader_sources.hpp"
 #include "fp16_benchmark.hpp"
 #include "format.hpp"
 #include "logger.hpp"
@@ -1058,9 +1059,15 @@ namespace vkBasalt
             return nullptr;
         }
         std::ranges::sort(runs, {}, &Fp16Result::changePercent);
+        const bool preferredBefore = prefersFp16(pLogicalDevice, &config);
         pLogicalDevice->fp16Result = runs[runs.size() / 2];
         saveFp16Result(gpu, *pLogicalDevice->fp16Result);
         runs.clear();
+        // The variant is picked when an effect is created. Rebuild from the config in memory, it may hold unsaved changes.
+        if (const bool preferred = prefersFp16(pLogicalDevice, &config); preferred != preferredBefore) {
+            Logger::info(std::string("FP16 test: effects now use ") + (preferred ? "FP16" : "FP32"));
+            g_triggerPreviewReload = true;
+        }
         return nullptr;
     }
 

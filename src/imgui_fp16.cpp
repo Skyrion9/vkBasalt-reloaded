@@ -113,7 +113,7 @@ namespace vkBasalt
         const bool supported  = m_pDevice && m_pDevice->supportsFloat16;
         const std::string key = name + "Fp16";
         const std::string cur = m_pConfig->getOption<std::string>(key, "auto");
-        const bool globalPref = !isOff(m_pConfig->getOption<std::string>("shaderFp16", "on"));
+        const bool globalPref = m_pDevice && prefersFp16(m_pDevice, m_pConfig);
         int choice            = isOn(cur) ? 1 : (isOff(cur) ? 2 : 0);
 
         const std::string autoLabel = std::string("Auto (global: ") + (globalPref ? "FP16" : "FP32") + ")";
@@ -144,7 +144,7 @@ namespace vkBasalt
             ImGui::SetTooltip(
                 "Which shader variant this effect uses. FP16 runs part of the math in packed half precision:\n"
                 "faster on GPUs with fast FP16 (AMD RDNA and later, recent NVIDIA and Intel), the same image\n"
-                "within one code value. Auto follows 'Prefer FP16 where available' in the Settings tab;\n"
+                "within one code value. Auto follows 'Preferred precision' in the Settings tab;\n"
                 "FP16 or FP32 here always wins over it. Changing it rebuilds the chain and compares the\n"
                 "effect's GPU time before and after (keep the scene still for a fair comparison).");
         }
@@ -190,19 +190,28 @@ namespace vkBasalt
         ImGui::Spacing();
 
         const bool supported = m_pDevice && m_pDevice->supportsFloat16;
-        bool prefer          = !isOff(m_pConfig->getOption<std::string>("shaderFp16", "on"));
+        const std::string cur = m_pConfig->getOption<std::string>("shaderFp16", "auto");
+        int choice            = isOn(cur) ? 1 : (isOff(cur) ? 2 : 0);
+
+        const bool testSaysSlower =
+            supported && m_pDevice->fp16Result && m_pDevice->fp16Result->verdict() == Fp16Result::Verdict::Slower;
+        const char* labels[] = {testSaysSlower ? "Auto (FP32)" : "Auto (FP16)", "FP16", "FP32"};
 
         ImGui::BeginDisabled(!supported);
-        if (ImGui::Checkbox("Prefer FP16 where available", &prefer)) {
-            setConfigImmediate("shaderFp16", prefer ? "on" : "off", false);
+        ImGui::PushItemWidth(kSliderWidth);
+        if (ImGui::Combo("Preferred precision", &choice, labels, IM_ARRAYSIZE(labels))) {
+            static const char* values[] = {"auto", "on", "off"};
+            setConfigImmediate("shaderFp16", values[choice], false);
             g_triggerSoftReload = true;
             if (!m_pDevice->fp16Result) g_triggerFp16Bench = true;
         }
+        ImGui::PopItemWidth();
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip(
                 "Effects with an FP16 shader variant (cas, clarity, clarityrcas, crystalclear) use it when\n"
                 "their own 'Shader precision' in the Shaders tab is Auto.\n"
+                "Auto uses FP16 unless the test below found it slower on this GPU, then FP32.\n"
                 "A short test of CrystalClear with and without FP16 runs once by itself (about two seconds, one extra\n"
                 "pass per frame). The result is saved for all games and measured again after a GPU or driver change.");
         }
@@ -244,7 +253,7 @@ namespace vkBasalt
             switch (r.verdict()) {
                 case Fp16Result::Verdict::Faster: ImGui::TextDisabled("FP16 is faster on this GPU."); break;
                 case Fp16Result::Verdict::Slower:
-                    ImGui::TextDisabled("FP16 is slower on this GPU: consider turning the preference off.");
+                    ImGui::TextDisabled("FP16 is slower on this GPU, Auto uses FP32.");
                     break;
                 case Fp16Result::Verdict::Same: ImGui::TextDisabled("No meaningful difference on this GPU."); break;
             }

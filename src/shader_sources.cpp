@@ -232,6 +232,15 @@ namespace vkBasalt
                || effectName == "crystalclear";
     }
 
+    bool prefersFp16(const LogicalDevice* pLogicalDevice, Config* pConfig)
+    {
+        const auto preference = pConfig->getOption<std::string>("shaderFp16", "auto");
+        if (isOnValue(preference)) return true;
+        if (isOffValue(preference)) return false;
+        const auto& result = pLogicalDevice->fp16Result;
+        return !result || result->verdict() != Fp16Result::Verdict::Slower;
+    }
+
     bool wantsFp16(LogicalDevice* pLogicalDevice, Config* pConfig, const std::string& effectName)
     {
         if (!pLogicalDevice || !pLogicalDevice->supportsFloat16) return false;
@@ -243,7 +252,7 @@ namespace vkBasalt
         const auto perEffect = pConfig->getOption<std::string>(effectName + "Fp16", "auto");
         if (isOnValue(perEffect)) return true;
         if (isOffValue(perEffect)) return false;
-        return !isOffValue(pConfig->getOption<std::string>("shaderFp16", "on"));
+        return prefersFp16(pLogicalDevice, pConfig);
     }
 
     const CompressedShader& pickFp16Shader(
