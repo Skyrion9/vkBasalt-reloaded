@@ -728,10 +728,22 @@ FxaaFloat FxaaLuma(FxaaFloat4 rgba) {
     #if (FXAA_HDR_DECODE == 1)
     // When HDR decode is enabled, rgba is in spatial space (linear nits for HDR, gamma for SDR).
     // Use the centralized getEdgeLuma() from color_space.h which applies log compression for HDR 
-    return getEdgeLuma(vec3(rgba.y));
+    // vkBasalt: SDR green is gamma encoded already, which is what FXAA expects. HDR compresses linear light instead.
+    return isHDR ? getEdgeLuma(vec3(rgba.y)) : rgba.y;
     #else
     return rgba.y;
     #endif
+}
+// vkBasalt: FxaaLuma for four gathered green values. Gathers bypass FxaaDecodeFetch, so HDR is decoded here. Every luma has
+// to use the same scale, or flat areas look like edges and the edge search stops early.
+FxaaFloat4 FxaaLumaGather(FxaaFloat4 green) {
+    #if (FXAA_HDR_DECODE == 1)
+    if (isHDR) {
+        FxaaFloat4 linear = FxaaFloat4(decodeToSpatial(green.xyz), decodeToSpatial(green.www).x);
+        return log2(1.0 + linear * 15.0) * 0.25; // same curve as getEdgeLuma
+    }
+    #endif
+    return green;
 }
 #endif
 
@@ -913,15 +925,15 @@ FxaaFloat4 FxaaPixelShader(
             #if (FXAA_GREEN_AS_LUMA == 0)
                 #define lumaM rgbyM.w
             #else
-                #define lumaM rgbyM.y
+                FxaaFloat lumaM = FxaaLuma(rgbyM);
             #endif
         #endif
         #if (FXAA_GREEN_AS_LUMA == 0)
             FxaaFloat4 luma4A = FxaaTexAlpha4(tex, posM);
             FxaaFloat4 luma4B = FxaaTexOffAlpha4(tex, posM, FxaaInt2(-1, -1));
         #else
-            FxaaFloat4 luma4A = FxaaTexGreen4(tex, posM);
-            FxaaFloat4 luma4B = FxaaTexOffGreen4(tex, posM, FxaaInt2(-1, -1));
+            FxaaFloat4 luma4A = FxaaLumaGather(FxaaTexGreen4(tex, posM));
+            FxaaFloat4 luma4B = FxaaLumaGather(FxaaTexOffGreen4(tex, posM, FxaaInt2(-1, -1)));
         #endif
         #if (FXAA_DISCARD == 1)
             #define lumaM luma4A.w
@@ -937,7 +949,7 @@ FxaaFloat4 FxaaPixelShader(
         #if (FXAA_GREEN_AS_LUMA == 0)
             #define lumaM rgbyM.w
         #else
-            #define lumaM rgbyM.y
+            FxaaFloat lumaM = FxaaLuma(rgbyM);
         #endif
         FxaaFloat lumaS = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2(0, 1), fxaaQualityRcpFrame.xy));
         FxaaFloat lumaE = FxaaLuma(FxaaTexOff(tex, posM, FxaaInt2(1, 0), fxaaQualityRcpFrame.xy));

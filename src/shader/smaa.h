@@ -1171,9 +1171,7 @@ float4 SMAABlendingWeightCalculationPS(float2 texcoord,
         // We give priority to diagonals, so if we find a diagonal we skip 
         // horizontal/vertical processing.
         SMAA_BRANCH
-        if (disableDiagDetection == 0 && weights.r == -weights.g) { // weights.r + weights.g == 0.0
-            // Skip horizontal/vertical processing, diagonal was found
-        } else {
+        if (weights.r == -weights.g) { // weights.r + weights.g == 0.0, also when diagonal detection is off
             float2 d;
 
             // Find the distance to the left:
@@ -1209,7 +1207,8 @@ float4 SMAABlendingWeightCalculationPS(float2 texcoord,
             // Fix corners:
             coords.y = texcoord.y;
             SMAADetectHorizontalCornerPattern(SMAATexturePass2D(edgesTex), weights.rg, coords.xyzy, d);
-        }
+        } else
+            e.r = 0.0; // Skip vertical processing.
     }
 
     SMAA_BRANCH
