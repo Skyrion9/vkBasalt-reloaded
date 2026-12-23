@@ -1,7 +1,8 @@
 #version 450
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
-layout(set = 0, binding = 0, rgba16f) uniform image2D outImage;
+// No format: it is the game's own one, mostly 8 or 10 bit UNORM. A different declared format makes every write undefined.
+layout(set = 0, binding = 0) writeonly uniform image2D outImage;
 
 layout(set = 0, binding = 1) uniform UboData
 {
