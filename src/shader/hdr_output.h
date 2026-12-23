@@ -31,11 +31,12 @@ layout(constant_id = 65531) const int hdrHighlights     = 1; // 0 compiles the h
 
 const mat3 MAT_709_TO_2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956);
 
-// Only for sources without hardware decode (10 bit SDR). Fitted for the smallest error after the PQ encode, so dark tones
-// stay accurate: at most 2.8 of a 10 bit code value at 203 nits white.
+// For everything that is not decoded in hardware: 10 bit SDR sources and effects that convert to HDR themselves. Fitted for
+// the smallest error after the PQ encode, so dark tones stay accurate: at most 2.2 of a 10 bit code value for greys. The
+// coefficients add up to 1, because the highlight expansion amplifies any error at white.
 vec3 srgb_to_linear_fast(vec3 c)
 {
-    return c * (c * (c * (c * -0.686604302 + 1.38279065) + 0.209769925) + 0.0685435086);
+    return c * (c * (c * (c * (c * 0.998866489 - 2.35489833) + 2.18796758) + 0.0964869696) + 0.0715772918);
 }
 
 // Cheapest PQ encode, for the fast tone mapper: degree 5, off by up to 2.7 code values in dark tones. Black stays black.
