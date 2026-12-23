@@ -1,6 +1,7 @@
 #include "fp16_benchmark.hpp"
 
 #include "command_buffer.hpp"
+#include "config.hpp"
 #include "effect_crystalclear.hpp"
 #include "format.hpp"
 #include "image.hpp"
@@ -10,6 +11,7 @@
 #include "shader_sources.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -125,8 +127,9 @@ namespace vkBasalt
         }
     } // namespace
 
-    Fp16Benchmark::Fp16Benchmark(LogicalDevice* pDevice, LogicalSwapchain* pSwapchain, Config* pConfig) :
-        m_pDevice(pDevice), m_extent(pSwapchain->imageExtent)
+    Fp16Benchmark::Fp16Benchmark(LogicalDevice* pDevice, const LogicalSwapchain& swapchain, const Config& config) :
+        m_pDevice(pDevice), m_config(std::make_unique<Config>(config)), m_extent(swapchain.imageExtent),
+        m_colorSpace(swapchain.sourceColorSpace)
     {
         if (!pDevice->supportsFloat16) {
             fail("this device has no shaderFloat16, so there is no FP16 variant to compare");
@@ -138,13 +141,31 @@ namespace vkBasalt
         }
 
         // Same format choice as buildEffectChain for the fake images the effects run on.
-        VkFormat format = convertToUNORM(pSwapchain->sourceFormat);
-        if (isExtendedRangeFormat(pSwapchain->sourceFormat)) format = pSwapchain->sourceFormat;
+        m_format = convertToUNORM(swapchain.sourceFormat);
+        if (isExtendedRangeFormat(swapchain.sourceFormat)) m_format = swapchain.sourceFormat;
 
-        const std::vector<uint8_t> pixels = makeTestImage(format, m_extent.width, m_extent.height);
+        m_pixels = std::async(std::launch::async, makeTestImage, m_format, m_extent.width, m_extent.height);
+    }
+
+    bool Fp16Benchmark::readyForSetup() const
+    {
+        return m_state == State::Preparing && m_pixels.valid()
+               && m_pixels.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    }
+
+    void Fp16Benchmark::setup()
+    {
+        const std::vector<uint8_t> pixels = m_pixels.get();
+        if (createResources(pixels)) m_state = State::Running;
+    }
+
+    bool Fp16Benchmark::createResources(const std::vector<uint8_t>& pixels)
+    {
+        LogicalDevice* pDevice = m_pDevice;
+        const VkFormat format  = m_format;
         if (pixels.empty()) {
             fail("test image not implemented for swapchain format " + std::to_string(static_cast<int>(format)));
-            return;
+            return false;
         }
 
         const VkExtent3D extent3D = {.width = m_extent.width, .height = m_extent.height, .depth = 1};
@@ -154,7 +175,7 @@ namespace vkBasalt
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_memory);
         if (m_images.size() != 2 || m_memory == VK_NULL_HANDLE) {
             fail("could not create the benchmark images");
-            return;
+            return false;
         }
         // Both end in SHADER_READ_ONLY_OPTIMAL, the layout a mid chain SimpleEffect expects for its input and
         // restores after each pass; its render pass starts the output from UNDEFINED.
@@ -165,13 +186,13 @@ namespace vkBasalt
             ScopedFp16Variant force(v == 1);
             m_effects[v] = std::make_shared<CrystalClearEffect>(
                 pDevice, format, m_extent, std::vector<VkImage>{m_images[0]}, std::vector<VkImage>{m_images[1]},
-                pConfig, pSwapchain->sourceColorSpace);
+                m_config.get(), m_colorSpace);
             // Mid chain: input stays SHADER_READ_ONLY, output ends SHADER_READ_ONLY, so passes repeat cleanly.
             m_effects[v]->setChainPosition(false, false);
         }
         if (m_effects[0]->usesFp16() || !m_effects[1]->usesFp16()) {
             fail("could not create both shader variants");
-            return;
+            return false;
         }
 
         VkQueryPoolCreateInfo queryInfo = {
@@ -180,7 +201,7 @@ namespace vkBasalt
         if (pDevice->vkd.CreateQueryPool(pDevice->device, &queryInfo, nullptr, &m_queryPool) != VK_SUCCESS
             || pDevice->vkd.CreateFence(pDevice->device, &fenceInfo, nullptr, &m_fence) != VK_SUCCESS) {
             fail("could not create the query pool or fence");
-            return;
+            return false;
         }
 
         const std::vector<VkCommandBuffer> cmds = allocateCommandBuffer(pDevice, 2);
@@ -199,6 +220,7 @@ namespace vkBasalt
         Logger::info(
             "FP16 benchmark: CrystalClear " + std::to_string(m_extent.width) + "x" + std::to_string(m_extent.height)
             + ", FP32 vs FP16, " + std::to_string(kSamples) + " samples each");
+        return true;
     }
 
     Fp16Benchmark::~Fp16Benchmark()
@@ -208,13 +230,15 @@ namespace vkBasalt
 
     void Fp16Benchmark::fail(const std::string& why)
     {
-        m_state = State::Failed;
         m_error = why;
+        m_state = State::Failed;
         Logger::warn("FP16 benchmark: " + why);
     }
 
     void Fp16Benchmark::tick()
     {
+        const std::unique_lock<std::mutex> lock(m_mutex, std::try_to_lock);
+        if (!lock) return;
         if (m_state != State::Running || m_fence == VK_NULL_HANDLE) return;
 
         if (m_inFlight) {
@@ -267,13 +291,15 @@ namespace vkBasalt
     void Fp16Benchmark::releaseGpuResources()
     {
         if (!m_pDevice) return;
+        const std::scoped_lock lock(m_mutex);
+        if (m_pixels.valid()) m_pixels.wait();
         auto& vkd    = m_pDevice->vkd;
         VkDevice dev = m_pDevice->device;
         if (m_inFlight && m_fence != VK_NULL_HANDLE) {
             vkd.WaitForFences(dev, 1, &m_fence, VK_TRUE, 1000000000ull);
             m_inFlight = false;
         }
-        if (m_state == State::Running) fail("stopped before it finished");
+        if (unfinished()) fail("stopped before it finished");
         for (auto& cmd : m_commandBuffers) {
             if (cmd != VK_NULL_HANDLE) vkd.FreeCommandBuffers(dev, m_pDevice->commandPool, 1, &cmd);
             cmd = VK_NULL_HANDLE;

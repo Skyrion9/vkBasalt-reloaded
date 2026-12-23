@@ -12,7 +12,6 @@
 
 #include "hdr_detect.hpp"
 #include "effect.hpp"
-#include "fp16_benchmark.hpp"
 #include "vulkan_include.hpp"
 #include "logical_device.hpp"
 #include "compute_pass.hpp"
@@ -106,10 +105,6 @@ namespace vkBasalt
         // chain, so their query layouts differ.
         ChainTiming timingMain;
         ChainTiming timingBypass;
-
-        // Settings tab "prefer FP16" test (CrystalClear FP32 vs FP16). Kept after it finishes so the overlay can
-        // show the result; its GPU resources are released under globalLock once it is done.
-        std::unique_ptr<Fp16Benchmark> fp16Bench;
 
         void destroy();
     };

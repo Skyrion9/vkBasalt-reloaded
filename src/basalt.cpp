@@ -42,6 +42,7 @@
 #include "config.hpp"
 #include "fake_swapchain.hpp"
 #include "screenshot.hpp"
+#include "fp16_benchmark.hpp"
 #include "format.hpp"
 #include "logger.hpp"
 #include "fake_image_tracker.hpp"
@@ -482,6 +483,11 @@ namespace vkBasalt
         }
         pLogicalDevice->vkd.CreatePipelineCache(
             pLogicalDevice->device, &cacheInfo, nullptr, &pLogicalDevice->pipelineCache);
+        if (pLogicalDevice->supportsFloat16) {
+            pLogicalDevice->fp16Result          = loadFp16Result(pLogicalDevice->physicalDeviceProperties);
+            pLogicalDevice->fp16AutoTestPending = !pLogicalDevice->fp16Result;
+            if (pLogicalDevice->fp16Result) Logger::debug("FP16 test: using the saved result");
+        }
         deviceMap[GetKey(*pDevice)] = pLogicalDevice;
         return VK_SUCCESS;
     }
@@ -495,6 +501,7 @@ namespace vkBasalt
         Logger::trace("vkDestroyDevice");
 
         LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
+        if (pLogicalDevice->fp16Bench) pLogicalDevice->fp16Bench->releaseGpuResources(); // waits for its own fence
         // Save pipeline cache to disk before destroying
         savePipelineCacheData(
             device, pLogicalDevice->vkd, pLogicalDevice->pipelineCache, pLogicalDevice->pipelineCachePath);
@@ -991,11 +998,55 @@ namespace vkBasalt
         return *pCount < pLogicalSwapchain->imageCount ? VK_INCOMPLETE : VK_SUCCESS;
     }
 
+    // Starts the FP16 test when requested or when this GPU and driver have no result yet, and stores the result. Creating and
+    // releasing its resources uses the shared command pool, so it runs under globalLock. Returns the test while it runs.
+    static std::shared_ptr<Fp16Benchmark>
+    updateFp16Test(LogicalDevice* pLogicalDevice, const LogicalSwapchain& swapchain, Config& config)
+    {
+        std::shared_ptr<Fp16Benchmark>& bench = pLogicalDevice->fp16Bench;
+
+        bool start = g_triggerFp16Bench.exchange(false);
+        if (pLogicalDevice->fp16AutoTestPending && !start) {
+            // Not during loading screens or in a launcher window: the first frames are busy, and a tiny image measures little
+            // besides overhead. Without effects nobody needs the answer.
+            constexpr uint64_t kFirstFrame = 300;
+            constexpr uint32_t kMinPixels  = 1280 * 720;
+            start = swapchain.presentCount >= kFirstFrame && !swapchain.passthroughActive
+                    && swapchain.imageExtent.width * swapchain.imageExtent.height >= kMinPixels;
+            if (start && (!config.getOption<bool>("fp16AutoTest", true) || std::getenv("VKBASALT_FP16"))) {
+                pLogicalDevice->fp16AutoTestPending = false;
+                start                               = false;
+            }
+        }
+        if (start) {
+            pLogicalDevice->fp16AutoTestPending = false;
+            if (bench) bench->releaseGpuResources();
+            bench = std::make_shared<Fp16Benchmark>(pLogicalDevice, swapchain, config);
+        }
+        if (!bench) return nullptr;
+
+        if (bench->readyForSetup()) bench->setup();
+        if (bench->unfinished()) return bench;
+
+        if (bench->hasGpuResources()) bench->releaseGpuResources();
+        if (bench->state() == Fp16Benchmark::State::Done) {
+            pLogicalDevice->fp16Result = Fp16Result{
+                .width  = bench->extent().width,
+                .height = bench->extent().height,
+                .fp32Ms = bench->medianMs(false),
+                .fp16Ms = bench->medianMs(true)};
+            saveFp16Result(pLogicalDevice->physicalDeviceProperties, *pLogicalDevice->fp16Result);
+            bench.reset();
+        }
+        return nullptr;
+    }
+
     VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
     {
         std::shared_ptr<LogicalDevice> pLogicalDevice;
         // Only copy the swapchains we actually present (typically 1-3), not the entire map
         std::vector<std::pair<VkSwapchainKHR, std::shared_ptr<LogicalSwapchain>>> localSwapchains;
+        std::shared_ptr<Fp16Benchmark> fp16Bench; // only set while the FP16 test runs
         {
             std::unique_lock<std::mutex> l(globalLock);
 
@@ -1158,18 +1209,9 @@ namespace vkBasalt
                 }
             }
 
-            // FP16 benchmark lifetime (Settings tab). Creation and release use the shared command pool and the
-            // creation waits for the queue once, so both happen here under globalLock; tick() below only submits.
-            for (auto& [sc, lsc] : localSwapchains) {
-                if (lsc->fp16Bench && lsc->fp16Bench->state() != Fp16Benchmark::State::Running
-                    && lsc->fp16Bench->hasGpuResources()) {
-                    lsc->fp16Bench->releaseGpuResources();
-                }
-            }
-            if (!localSwapchains.empty() && g_triggerFp16Bench.exchange(false)) {
-                LogicalSwapchain* lsc = localSwapchains.front().second.get();
-                lsc->fp16Bench.reset();
-                lsc->fp16Bench = std::make_unique<Fp16Benchmark>(pLogicalDevice.get(), lsc, pConfig.get());
+            if (pLogicalDevice && !localSwapchains.empty()
+                && (pLogicalDevice->fp16AutoTestPending || pLogicalDevice->fp16Bench || g_triggerFp16Bench.load())) {
+                fp16Bench = updateFp16Test(pLogicalDevice.get(), *localSwapchains.front().second, *pConfig);
             }
         }
 
@@ -1405,10 +1447,6 @@ namespace vkBasalt
                 pLogicalSwapchain->timingBypass.markSubmitted(index);
             }
 
-            // Submitted after the chain on the same queue, so it never delays the game's frame start; it only
-            // adds one CrystalClear pass per frame while the Settings tab test runs.
-            if (pLogicalSwapchain->fp16Bench) pLogicalSwapchain->fp16Bench->tick();
-
             // ImGui use return value to decide semaphore swap not isOverlayOpen() as the overlay may close itself during rendering.
             const bool overlayDrawn =
                 g_overlayManager.renderOverlay(pLogicalDevice.get(), pLogicalSwapchain, swapchain, index);
@@ -1417,6 +1455,10 @@ namespace vkBasalt
             }
             if (g_triggerScreenshot.load()) takeScreenshot(pLogicalSwapchain, swapchain, index, overlayDrawn);
         }
+
+        // Submitted after everything else on the same queue, so it never delays this frame. It only adds one CrystalClear pass
+        // per frame while the FP16 test runs.
+        if (fp16Bench) fp16Bench->tick();
 
         // Process any pending screenshot from the previous frame
         processPendingScreenshot();

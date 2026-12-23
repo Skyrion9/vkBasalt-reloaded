@@ -1,13 +1,18 @@
 #ifndef LOGICAL_DEVICE_HPP_INCLUDED
 #define LOGICAL_DEVICE_HPP_INCLUDED
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "fp16_result.hpp"
 #include "vulkan_include.hpp"
 #include "vkdispatch.hpp"
 
 namespace vkBasalt
 {
+    class Fp16Benchmark;
+
     struct LogicalDevice
     {
         DeviceDispatch vkd;
@@ -37,6 +42,12 @@ namespace vkBasalt
         VkPhysicalDeviceProperties physicalDeviceProperties{};
         VkPipelineCache pipelineCache = VK_NULL_HANDLE;
         std::string pipelineCachePath;
+
+        // FP16 test: the running one (or the last one when it failed), the result for this GPU and driver, and whether the
+        // test still has to start by itself because there is no result yet.
+        std::shared_ptr<Fp16Benchmark> fp16Bench;
+        std::optional<Fp16Result> fp16Result;
+        bool fp16AutoTestPending = false;
     };
 } // namespace vkBasalt
 

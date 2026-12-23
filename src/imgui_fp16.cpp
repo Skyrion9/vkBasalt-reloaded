@@ -4,6 +4,7 @@
 
 #include "config.hpp"
 #include "format.hpp"
+#include "fp16_benchmark.hpp"
 #include "layer_globals.hpp"
 #include "logical_device.hpp"
 #include "logical_swapchain.hpp"
@@ -195,14 +196,16 @@ namespace vkBasalt
         if (ImGui::Checkbox("Prefer FP16 where available", &prefer)) {
             setConfigImmediate("shaderFp16", prefer ? "on" : "off", false);
             g_triggerSoftReload = true;
-            g_triggerFp16Bench  = true;
+            if (!m_pDevice->fp16Result) g_triggerFp16Bench = true;
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip(
                 "Effects with an FP16 shader variant (cas, clarity, clarityrcas, crystalclear) use it when\n"
-                "their own 'Shader precision' in the Shaders tab is Auto. Switching runs a short test of\n"
-                "CrystalClear with and without FP16 on this GPU (about two seconds, one extra pass per frame).");
+                "their own 'Shader precision' in the Shaders tab is Auto.\n"
+                "A short test of CrystalClear with and without FP16 runs once by itself (about two seconds, one extra\n"
+                "pass per frame). The result is saved for all games and measured again after a GPU, driver or kernel\n"
+                "change.");
         }
         if (supported) {
             ImGui::SameLine();
@@ -220,39 +223,32 @@ namespace vkBasalt
                 "VKBASALT_FP16 is set: it overrides these settings for every effect.");
         }
 
-        const Fp16Benchmark* bench = m_pSwapchain ? m_pSwapchain->fp16Bench.get() : nullptr;
+        const Fp16Benchmark* bench = m_pDevice->fp16Bench.get();
         if (g_triggerFp16Bench.load()) {
             ImGui::TextDisabled("Starting the CrystalClear test...");
-        } else if (bench) {
+        } else if (bench && bench->unfinished()) {
             const VkExtent2D ext = bench->extent();
-            switch (bench->state()) {
-                case Fp16Benchmark::State::Running: {
-                    const int total = Fp16Benchmark::kSamples * 2;
-                    const int done  = bench->samples(false) + bench->samples(true);
-                    ImGui::Text("Testing CrystalClear at %ux%u...", ext.width, ext.height);
-                    ImGui::ProgressBar(static_cast<float>(done) / static_cast<float>(total), ImVec2(kSliderWidth, 0));
-                    break;
-                }
-                case Fp16Benchmark::State::Done: {
-                    const float fp32 = bench->medianMs(false);
-                    const float fp16 = bench->medianMs(true);
-                    ImGui::Text("CrystalClear at %ux%u:", ext.width, ext.height);
-                    ImGui::SameLine();
-                    drawDelta(false, fp32, true, fp16);
-                    const float pct = fp32 > 0.0f ? (fp16 - fp32) / fp32 * 100.0f : 0.0f;
-                    if (pct <= -kSameWithinPercent) {
-                        ImGui::TextDisabled("FP16 is faster on this GPU.");
-                    } else if (pct >= kSameWithinPercent) {
-                        ImGui::TextDisabled("FP16 is slower on this GPU: consider turning the preference off.");
-                    } else {
-                        ImGui::TextDisabled("No meaningful difference on this GPU.");
-                    }
-                    break;
-                }
-                case Fp16Benchmark::State::Failed:
-                    ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.35f, 1.0f), "Test failed: %s", bench->error().c_str());
-                    break;
+            const int total      = Fp16Benchmark::kSamples * 2;
+            const int done       = bench->samples(false) + bench->samples(true);
+            ImGui::Text("Testing CrystalClear at %ux%u...", ext.width, ext.height);
+            ImGui::ProgressBar(static_cast<float>(done) / static_cast<float>(total), ImVec2(kSliderWidth, 0));
+        } else if (bench && bench->state() == Fp16Benchmark::State::Failed) {
+            ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.35f, 1.0f), "Test failed: %s", bench->error().c_str());
+        } else if (m_pDevice->fp16Result) {
+            const Fp16Result& r = *m_pDevice->fp16Result;
+            ImGui::Text("CrystalClear at %ux%u:", r.width, r.height);
+            ImGui::SameLine();
+            drawDelta(false, r.fp32Ms, true, r.fp16Ms);
+            const float pct = (r.fp16Ms - r.fp32Ms) / r.fp32Ms * 100.0f;
+            if (pct <= -kSameWithinPercent) {
+                ImGui::TextDisabled("FP16 is faster on this GPU.");
+            } else if (pct >= kSameWithinPercent) {
+                ImGui::TextDisabled("FP16 is slower on this GPU: consider turning the preference off.");
+            } else {
+                ImGui::TextDisabled("No meaningful difference on this GPU.");
             }
+        } else if (m_pDevice->fp16AutoTestPending) {
+            ImGui::TextDisabled("Not tested on this GPU and driver yet, the test starts by itself once effects run.");
         }
 
         // Per effect choices that override the preference.

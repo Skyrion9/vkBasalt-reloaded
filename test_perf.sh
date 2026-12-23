@@ -407,6 +407,7 @@ run_vkcube() {
         echo "enableOnLaunch=true"
         echo "effectTiming=true"
         echo "autoHdr=false"
+        echo "fp16AutoTest=off" # its extra passes would disturb the measurement
         echo "scopesEnabled=false"
         echo "hdrCalibrationMode=off"
         if [ -n "$capdir" ]; then

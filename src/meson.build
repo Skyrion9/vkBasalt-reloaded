@@ -28,6 +28,7 @@ vkBasalt_src = [
     'effect_chain.cpp',
     'effect_timing.cpp',
     'fp16_benchmark.cpp',
+    'fp16_result.cpp',
     'simple_compute_pass.cpp',
     'compute_test_pass.cpp',
     'frame_analyzer.cpp',
