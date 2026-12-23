@@ -1204,6 +1204,32 @@ namespace vkBasalt
         // Nothing was submitted, so the present keeps the game's own wait semaphores
         bool presentUntouched = false;
 
+        // Copies the finished image (async, the file is written once the GPU is done). Only called when one was requested, after
+        // the last submit for this swapchain, whose semaphore is the last entry of presentSemaphores.
+        auto takeScreenshot = [&](LogicalSwapchain* pSwapchain, VkSwapchainKHR swapchain, uint32_t index,
+                                  bool overlayDrawn) {
+            // The overlay's own button closes it, but it is still in this frame's image. The next one is clean.
+            if (overlayDrawn && !g_overlayManager.isOverlayOpen(swapchain)) return;
+            g_triggerScreenshot = false;
+
+            // Of the image's two semaphores one is waited on by the present, the other one is free: the overlay either did not
+            // run and never signaled its own, or it already waited on the effect chain's.
+            VkSemaphore& presentSemaphore = presentSemaphores[presentSemCount - 1];
+            VkSemaphore freeSemaphore =
+                overlayDrawn ? pSwapchain->semaphores[index] : g_overlayManager.getOverlaySemaphore(swapchain, index);
+            if (freeSemaphore != VK_NULL_HANDLE
+                && captureScreenshot(
+                    pLogicalDevice.get(), pSwapchain, index, presentSemaphore, freeSemaphore,
+                    pConfig->getOption<bool>("screenshotBeforeAfter", false),
+                    pConfig->getOption<std::string>("screenshotPath", ""),
+                    pConfig->getOption<std::string>("screenshotFormat", "png"),
+                    pConfig->getOption<int>("screenshotQuality", 95),
+                    pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits))) {
+                presentSemaphore = freeSemaphore;
+            }
+            g_overlayManager.reopenAfterScreenshot();
+        };
+
         for (unsigned int i = 0; i < (*pPresentInfo).swapchainCount; i++) {
             uint32_t index                      = (*pPresentInfo).pImageIndices[i];
             VkSwapchainKHR swapchain            = (*pPresentInfo).pSwapchains[i];
@@ -1236,8 +1262,9 @@ namespace vkBasalt
                     continue;
                 }
 
-                // Nothing to draw. With several swapchains another one may need the wait semaphores, so keep forwarding.
-                if (pPresentInfo->swapchainCount == 1 && !g_overlayManager.isOverlayOpen(swapchain)) {
+                // Nothing to draw or capture. With several swapchains another one may need the wait semaphores, so keep forwarding.
+                if (pPresentInfo->swapchainCount == 1 && !g_overlayManager.isOverlayOpen(swapchain)
+                    && !g_triggerScreenshot.load()) {
                     presentUntouched = true;
                     continue;
                 }
@@ -1254,9 +1281,12 @@ namespace vkBasalt
                 presentSemaphores[presentSemCount++] = pLogicalSwapchain->semaphores[index];
 
                 // Overlay still renders on top of the game's direct render
-                if (g_overlayManager.renderOverlay(pLogicalDevice.get(), pLogicalSwapchain, swapchain, index)) {
+                const bool overlayDrawn =
+                    g_overlayManager.renderOverlay(pLogicalDevice.get(), pLogicalSwapchain, swapchain, index);
+                if (overlayDrawn) {
                     presentSemaphores[presentSemCount - 1] = g_overlayManager.getOverlaySemaphore(swapchain, index);
                 }
+                if (g_triggerScreenshot.load()) takeScreenshot(pLogicalSwapchain, swapchain, index, overlayDrawn);
                 continue;
             }
 
@@ -1380,21 +1410,12 @@ namespace vkBasalt
             if (pLogicalSwapchain->fp16Bench) pLogicalSwapchain->fp16Bench->tick();
 
             // ImGui use return value to decide semaphore swap not isOverlayOpen() as the overlay may close itself during rendering.
-            if (g_overlayManager.renderOverlay(pLogicalDevice.get(), pLogicalSwapchain, swapchain, index)) {
+            const bool overlayDrawn =
+                g_overlayManager.renderOverlay(pLogicalDevice.get(), pLogicalSwapchain, swapchain, index);
+            if (overlayDrawn) {
                 presentSemaphores[presentSemCount - 1] = g_overlayManager.getOverlaySemaphore(swapchain, index);
             }
-
-            // Screenshot capture (async submits GPU copy, writes file next frame)
-            if (g_triggerScreenshot.load()) {
-                g_triggerScreenshot = false;
-                bool beforeAfter    = pConfig->getOption<bool>("screenshotBeforeAfter", false);
-                auto path           = pConfig->getOption<std::string>("screenshotPath", "");
-                auto fmt            = pConfig->getOption<std::string>("screenshotFormat", "png");
-                int quality         = pConfig->getOption<int>("screenshotQuality", 95);
-                float whitePoint    = pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits);
-                captureScreenshot(
-                    pLogicalDevice.get(), pLogicalSwapchain, index, beforeAfter, path, fmt, quality, whitePoint);
-            }
+            if (g_triggerScreenshot.load()) takeScreenshot(pLogicalSwapchain, swapchain, index, overlayDrawn);
         }
 
         // Process any pending screenshot from the previous frame

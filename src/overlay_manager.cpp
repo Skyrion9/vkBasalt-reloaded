@@ -168,6 +168,13 @@ namespace vkBasalt
         return it != m_overlayMap.end() && it->second && it->second->isOverlayOpen();
     }
 
+    void OverlayManager::reopenAfterScreenshot()
+    {
+        for (auto& pair : m_overlayMap) {
+            if (pair.second) pair.second->reopenAfterScreenshot();
+        }
+    }
+
     void OverlayManager::closeAllOverlays()
     {
         for (auto& pair : m_overlayMap) {

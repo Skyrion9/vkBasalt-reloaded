@@ -40,6 +40,9 @@ namespace vkBasalt
 
         bool isOverlayOpen(VkSwapchainKHR swapchain) const;
 
+        // Opens the overlay again that its Take Screenshot button closed.
+        void reopenAfterScreenshot();
+
         // Close all open overlays.
         void closeAllOverlays();
 

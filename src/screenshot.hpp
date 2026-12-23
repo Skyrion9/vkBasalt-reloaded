@@ -11,10 +11,14 @@ namespace vkBasalt
     // write happens on the next frame via processPendingScreenshot().
     // format: "png", "jpg", "bmp", "tga", "hdr", "exr"
     // quality: JPEG quality 1-100 (ignored for other formats)
-    void captureScreenshot(
+    // The copy waits on waitSemaphore and signals signalSemaphore, which the present has to wait on instead: the copy changes
+    // the image's layout, so it must be done before the image is shown. Returns false when nothing was submitted.
+    bool captureScreenshot(
         LogicalDevice* pDevice,
         LogicalSwapchain* pSwapchain,
         uint32_t imageIndex,
+        VkSemaphore waitSemaphore,
+        VkSemaphore signalSemaphore,
         bool saveBeforeAfter,
         const std::string& outputPath,
         const std::string& format,

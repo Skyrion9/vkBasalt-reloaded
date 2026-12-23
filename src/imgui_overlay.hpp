@@ -45,6 +45,11 @@ namespace vkBasalt
         }
 
         bool isOverlayOpen() const { return m_isOpen; }
+        void reopenAfterScreenshot()
+        {
+            if (m_reopenAfterScreenshot) m_isOpen = true;
+            m_reopenAfterScreenshot = false;
+        }
         bool isBindingKeys() const { return m_bindingField >= 0; }
 
     private:
@@ -172,7 +177,7 @@ namespace vkBasalt
         float m_lastChangeTime        = 0.0f;
         bool m_chainCacheDirty        = true;
         bool m_showCloseWarning       = false;
-        int m_screenshotReopenCounter = 0;
+        bool m_reopenAfterScreenshot  = false;
         bool m_snapPending            = false;
         bool m_wasWindowMoving        = false;
         bool m_wasMouseDown           = false;

@@ -337,20 +337,22 @@ namespace vkBasalt
         return g_pending.active;
     }
 
-    void captureScreenshot(
+    bool captureScreenshot(
         LogicalDevice* pDevice,
         LogicalSwapchain* pSwapchain,
         uint32_t imageIndex,
+        VkSemaphore waitSemaphore,
+        VkSemaphore signalSemaphore,
         bool saveBeforeAfter,
         const std::string& outputPath,
         const std::string& format,
         int quality,
         float sdrWhitePointNits)
     {
-        if (!pDevice || !pSwapchain) return;
+        if (!pDevice || !pSwapchain) return false;
         if (g_pending.active) {
             Logger::warn("Screenshot already in progress, skipping.");
-            return;
+            return false;
         }
 
         VkExtent2D extent       = pSwapchain->imageExtent;
@@ -397,7 +399,7 @@ namespace vkBasalt
 
         if (pDevice->vkd.CreateBuffer(pDevice->device, &bufferInfo, nullptr, &g_pending.stagingBuffer) != VK_SUCCESS) {
             Logger::err("Screenshot: Failed to create staging buffer");
-            return;
+            return false;
         }
 
         VkMemoryRequirements memReqs;
@@ -411,12 +413,12 @@ namespace vkBasalt
         if (allocInfo.memoryTypeIndex == kNoMemoryType) {
             Logger::err("Screenshot: no host visible memory type for staging buffer");
             cleanupPending();
-            return;
+            return false;
         }
         if (pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &g_pending.bufferMemory) != VK_SUCCESS) {
             Logger::err("Screenshot: Failed to allocate staging buffer memory");
             cleanupPending();
-            return;
+            return false;
         }
         pDevice->vkd.BindBufferMemory(pDevice->device, g_pending.stagingBuffer, g_pending.bufferMemory, 0);
 
@@ -468,7 +470,7 @@ namespace vkBasalt
             || cmdBuf == VK_NULL_HANDLE) {
             Logger::err("Screenshot: Failed to allocate command buffer");
             cleanupPending();
-            return;
+            return false;
         }
         // Command buffers are dispatchable: layers below this one (validation, capture tools) look them up by
         // the loader dispatch pointer, which a layer allocated handle only gets when the layer copies it in.
@@ -540,14 +542,28 @@ namespace vkBasalt
             Logger::err("Screenshot: Failed to create fence");
             pDevice->vkd.FreeCommandBuffers(pDevice->device, pDevice->commandPool, 1, &cmdBuf);
             cleanupPending();
-            return;
+            return false;
         }
 
         VkSubmitInfo submitInfo       = {};
         submitInfo.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.commandBufferCount = 1;
         submitInfo.pCommandBuffers    = &cmdBuf;
-        pDevice->vkd.QueueSubmit(pDevice->queue, 1, &submitInfo, g_pending.fence);
+
+        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        submitInfo.waitSemaphoreCount        = 1;
+        submitInfo.pWaitSemaphores           = &waitSemaphore;
+        submitInfo.pWaitDstStageMask         = &waitStage;
+        submitInfo.signalSemaphoreCount      = 1;
+        submitInfo.pSignalSemaphores         = &signalSemaphore;
+        if (pDevice->vkd.QueueSubmit(pDevice->queue, 1, &submitInfo, g_pending.fence) != VK_SUCCESS) {
+            Logger::err("Screenshot: Failed to submit the copy");
+            pDevice->vkd.DestroyFence(pDevice->device, g_pending.fence, nullptr);
+            g_pending.fence = VK_NULL_HANDLE;
+            pDevice->vkd.FreeCommandBuffers(pDevice->device, pDevice->commandPool, 1, &cmdBuf);
+            cleanupPending();
+            return false;
+        }
 
         g_pending.cmdBuf = cmdBuf;
 
@@ -569,6 +585,7 @@ namespace vkBasalt
         g_pending.active            = true;
 
         Logger::debug("Screenshot capture submitted (async).");
+        return true;
     }
 
     bool processPendingScreenshot()

@@ -317,9 +317,9 @@ namespace vkBasalt
         ImGui::Spacing();
 
         if (ImGui::Button("Take Screenshot")) {
-            m_isOpen                  = false;
-            g_triggerScreenshot       = true;
-            m_screenshotReopenCounter = 3;
+            m_isOpen                = false; // keeps the overlay out of the picture
+            m_reopenAfterScreenshot = true;
+            g_triggerScreenshot     = true;
         }
         ImGui::SameLine();
         ImGui::TextDisabled("(saved as %s)", ssFmt.c_str());
