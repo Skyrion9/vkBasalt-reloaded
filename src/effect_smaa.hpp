@@ -31,6 +31,8 @@ namespace vkBasalt
             std::shared_ptr<HdrOutput> hdr = nullptr);
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
         ~SmaaEffect() override;
+        // The input release barrier returns it to PRESENT_SRC when first in the chain
+        bool restoresInputLayout() const override { return true; }
 
         std::string getName() const override { return "smaa"; }
         const std::vector<EffectParamDesc>& getParamDescs() const override;

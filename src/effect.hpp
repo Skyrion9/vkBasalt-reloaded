@@ -56,6 +56,9 @@ namespace vkBasalt
         // True when the effect was created with its FP16 shader variant (see pickFp16Shader).
         bool usesFp16() const { return m_usesFp16; }
 
+        // True when applyEffect, as the first effect, leaves its input image in PRESENT_SRC again like the game handed it over.
+        virtual bool restoresInputLayout() const { return false; }
+
         virtual ~Effect() = default;
 
         // Functions for UI related Read/Updating of params.

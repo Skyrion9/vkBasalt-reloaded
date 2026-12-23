@@ -247,7 +247,10 @@ namespace vkBasalt
 
             // Restore Slice 0 (the game's render target) to PRESENT_SRC_KHR so the game's next vkAcquireNextImageKHR doesn't fail
             // validation due to a layout mismatch, use UNDEFINED as oldLayout to safely discard contents and avoid validation errors.
-            if (pLogicalSwapchain && !pLogicalSwapchain->fakeImages.empty()) {
+            // Not needed when the first effect did that already: a second transition stalls the queue and, coming from UNDEFINED,
+            // makes the driver reset the image's compression data. With three or more effects slice 0 can be written again later.
+            const bool slice0Restored = !effects.empty() && effects.size() <= 2 && effects[0]->restoresInputLayout();
+            if (pLogicalSwapchain && !pLogicalSwapchain->fakeImages.empty() && !slice0Restored) {
                 VkImageMemoryBarrier restoreBarrier = {};
                 restoreBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
                 restoreBarrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT

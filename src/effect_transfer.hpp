@@ -25,6 +25,8 @@ namespace vkBasalt
             Config* pConfig);
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
         ~TransferEffect() override;
+        // The input release barrier returns it to PRESENT_SRC when first in the chain
+        bool restoresInputLayout() const override { return true; }
 
     private:
         LogicalDevice* pLogicalDevice;
