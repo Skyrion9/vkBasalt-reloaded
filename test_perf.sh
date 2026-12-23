@@ -109,7 +109,7 @@ usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 # Native effect names straight from the factory table, so the list never drifts from the code.
 native_effects() {
     local list
-    list="$(sed -n '/builtinEffects = {/,/^    };/p' src/effect_chain.cpp 2>/dev/null | grep -oE '^\s*\{"[a-z0-9]+",' | grep -oE '[a-z0-9]+' || true)"
+    list="$(sed -n '/builtinEffects = {/,/^    };/p' src/effect_registry.cpp 2>/dev/null | grep -oE '^\s*\{"[a-z0-9]+",' | grep -oE '[a-z0-9]+' || true)"
     [ -n "$list" ] && echo "$list" || printf '%s\n' fxaa cas deband smaa lut dls clarity clarityrcas crystalclear cmaa2
 }
 
