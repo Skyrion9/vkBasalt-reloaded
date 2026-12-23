@@ -429,6 +429,7 @@ namespace vkBasalt
         pLogicalDevice->physicalDeviceProperties      = deviceProps;
 
         fillDispatchTableDevice(*pDevice, gdpa, &pLogicalDevice->vkd);
+        countSubmitsForTest(pLogicalDevice->vkd);
 
         uint32_t count = 0;
 

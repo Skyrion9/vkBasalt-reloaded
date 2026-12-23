@@ -1,5 +1,6 @@
 #include "test_hooks.hpp"
 
+#include <atomic>
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -11,6 +12,28 @@
 
 namespace vkBasalt
 {
+    namespace
+    {
+        constexpr uint64_t kSubmitWindow    = 30; // frames
+        PFN_vkQueueSubmit s_realQueueSubmit = nullptr;
+        std::atomic<uint32_t> s_submits{0};
+
+        VKAPI_ATTR VkResult VKAPI_CALL
+        countingQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo* pSubmits, VkFence fence)
+        {
+            s_submits.fetch_add(1, std::memory_order_relaxed);
+            return s_realQueueSubmit(queue, submitCount, pSubmits, fence);
+        }
+    } // namespace
+
+    void countSubmitsForTest(DeviceDispatch& vkd)
+    {
+        // Only the first device is counted, the tests don't create more.
+        if (s_realQueueSubmit || !std::getenv("VKBASALT_TEST_COUNT_SUBMITS")) return;
+        s_realQueueSubmit = vkd.QueueSubmit;
+        vkd.QueueSubmit   = countingQueueSubmit;
+    }
+
     void processTestHooks(uint64_t frameNumber, OverlayManager& overlayManager)
     {
         // Test only: VKBASALT_SCREENSHOT_AT_FRAME=N captures frame N. The frame number pins both the content
@@ -39,6 +62,23 @@ namespace vkBasalt
             return v ? std::strtoull(v, nullptr, 10) : 0;
         }();
         if (s_openOverlayFrame != 0 && frameNumber == s_openOverlayFrame) overlayManager.toggleAllOverlays();
+
+        // Test only: VKBASALT_TEST_HDR_DEBUG_EVERY=N turns the HDR debug pattern on at frame N, off at 2N and so on, like the
+        // checkbox in the Auto HDR tab, which can't be reached on headless Wayland.
+        static const uint64_t s_hdrDebugFrames = []() -> uint64_t {
+            const char* v = std::getenv("VKBASALT_TEST_HDR_DEBUG_EVERY");
+            return v ? std::strtoull(v, nullptr, 10) : 0;
+        }();
+        if (s_hdrDebugFrames != 0 && frameNumber % s_hdrDebugFrames == 0) {
+            g_hdrDebugToolActive.store(!g_hdrDebugToolActive.load());
+            g_triggerSoftReload = true;
+        }
+
+        if (s_realQueueSubmit && frameNumber % kSubmitWindow == 0) {
+            Logger::debug(
+                "Test: " + std::to_string(s_submits.exchange(0)) + " submits in " + std::to_string(kSubmitWindow)
+                + " frames");
+        }
     }
 
     float testFp16Scale(size_t run)

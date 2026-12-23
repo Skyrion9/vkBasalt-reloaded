@@ -75,6 +75,8 @@ export VK_LOADER_DEBUG=all
 export VK_LAYER_VALIDATE_SYNC="${VK_LAYER_VALIDATE_SYNC:-1}"
 # trace also logs when a swapchain goes straight to passthrough, the only sign of an empty chain. Nothing logs per frame.
 export VKBASALT_LOG_LEVEL=trace
+# Logs how often the layer submits on its own, see check_submits
+export VKBASALT_TEST_COUNT_SUBMITS=1
 # Private reload trigger. Every process running the layer (a game or launcher on the desktop) polls and consumes
 # the default /tmp/vkbasalt_reload_trigger, which steals stage reloads at random and reloads those apps as well.
 export VKBASALT_RELOAD_TRIGGER="/tmp/vkbasalt_reload_trigger.test.$$"
@@ -274,6 +276,13 @@ press_keys() {
     echo "" >> "$STAGE_LOG"
 }
 
+# Every submit costs CPU time in each frame. Waits for 30 frames in which the layer submitted exactly $2 times.
+check_submits() {
+    local from
+    from=$(get_stderr_log_lines)
+    check "$1: $2 submits in 30 frames" wait_for_log "$from" "Test: $2 submits in 30 frames"
+}
+
 # True when directory $1 holds $2 screenshots, none of them (nearly) empty.
 has_screenshots() {
     [ "$(find "$1" -type f -size +1k | wc -l)" -eq "$2" ]
@@ -403,6 +412,8 @@ for i in {1..5}; do
     run_stage "Spam CMAA2 On ($i)" "effects=cmaa2\nautoHdr=false\nenableOnLaunch=true" "cmaa2"
     run_stage "Spam Empty ($i)" "effects=\nautoHdr=false\nenableOnLaunch=true" ""
 done
+# CMAA2's image pool can't be kept, so this is passthrough at once. With a pool that fits, the layer waits 15 s first.
+check_submits "Passthrough" 0
 
 echo "=== Scenario 6: Individual Factory Effects Boot Test ==="
 for effect in fxaa cas deband smaa lut dls clarity clarityrcas crystalclear cmaa2; do
@@ -471,6 +482,8 @@ from=$(get_stderr_log_lines)
 run_stage "CMAA2 Removed" "effects=cas\nautoHdr=false\nenableOnLaunch=true" "cas"
 check "CMAA2 off: pool recreated without storage images" wait_for_log "$from" "or storage usage. Forcing swapchain rebuild"
 
+check_submits "One effect" 30
+
 echo "=== Scenario 14: Hotkeys, Overlay, Screenshots ==="
 SHOTS="$OUT/screenshots"
 rm -rf "$SHOTS"
@@ -478,14 +491,18 @@ mkdir -p "$SHOTS"
 # Keys may only ever go to our own Xvfb, never to the desktop. Wayland offers no way to press keys.
 if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && command -v xdotool xset > /dev/null; then
     xset r off # a repeating key would switch several tabs
-    run_stage "Interactive CAS" "effects=cas\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" "cas"
+    # Two effects, so that the empty chain below recreates the smaller pool and gets into passthrough without waiting
+    run_stage "Interactive FXAA + CAS" "effects=fxaa:cas\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" "fxaa cas"
     press_keys "Effects off" "effects disabled" Insert
     press_keys "Effects on" "effects enabled" Insert
     press_keys "Screenshot with effects" "Screenshot saved" Delete
     check "Screenshot with effects was written" has_screenshots "$SHOTS" 1
+    check_submits "Overlay closed" 30
     press_keys "Overlay open" "Overlay state is now: OPEN" Home
+    check_submits "Overlay open" 60
     press_keys "Auto HDR tab starts the scopes" "created compute passes" shift Right
     press_keys "Overlay closed" "Overlay state is now: CLOSED" Home
+    check_submits "Overlay closed again" 30
     press_keys "Reload" "config reloaded successfully" End
     press_keys "Auto HDR key" "AutoHDR (toggled|hotkey ignored)" Pause
     rm -f "$PER_GAME_CONF" # the overlay and the Auto HDR key may have saved one
@@ -494,6 +511,7 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     check "Screenshot without effects was written" has_screenshots "$SHOTS" 2
     press_keys "Overlay open without effects" "Overlay state is now: OPEN" Home
     press_keys "Overlay closed without effects" "Overlay state is now: CLOSED" Home
+    check_submits "Passthrough after the overlay closed" 0
 else
     echo "  [SKIP] needs xdotool, xset and the private Xvfb"
 fi
@@ -516,7 +534,24 @@ else
     echo "  [SKIP] needs the private Wayland server"
 fi
 
-echo "=== Scenario 16: FP16 Test ==="
+echo "=== Scenario 16: HDR Debug Pattern ==="
+if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
+    echo "=== Stage: HDR debug pattern ===" >> "$STAGE_LOG"
+    printf 'effects=cas\nautoHdr=true\nenableOnLaunch=true\nfp16AutoTest=off\n' > "$CONFIG_PATH"
+    # It needs the SDR image and storage usage, so a merged effect is split up and the swapchain recreated, and back again.
+    start_extra_vkcube hdr_debug VKBASALT_TEST_HDR_DEBUG_EVERY=120
+    check "Debug pattern: starts merged" wait_for_log 0 "created cas effect \(converts to HDR\)"
+    check "Debug pattern: added to the chain" wait_for_log 0 "Injected HDR Metadata Debug Pattern Effect"
+    from=$(get_stderr_log_lines)
+    check "Debug pattern: merged again when turned off" wait_for_log "$from" "created cas effect \(converts to HDR\)"
+    sleep "$SETTLE"
+    check "Debug pattern: vkcube still runs" kill -0 "$VK_PID"
+    check_validation 0
+else
+    echo "  [SKIP] needs the private Wayland server"
+fi
+
+echo "=== Scenario 17: FP16 Test ==="
 # Software drivers would need minutes for it, and vkcube has to run at a known speed to rebuild the swapchain in the middle.
 if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ] && [ -z "${VK_ICD_FILENAMES:-}" ]; then
     FP16_RESULTS="$CONFIG_DIR/fp16_test_results"
