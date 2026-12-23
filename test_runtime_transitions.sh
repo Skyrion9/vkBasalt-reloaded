@@ -30,6 +30,11 @@ fi
 WSI="$VKBASALT_TEST_WSI_RUN"
 
 # --- Setup ---
+# Every stage rewrites the global config, so run against a throwaway HOME. Otherwise the last stage's effects stay
+# behind as the user's default for every game. The loader still has to find layers installed for the user.
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+TEST_HOME=$(mktemp -d /tmp/vkbasalt_test_home.XXXXXX)
+export HOME="$TEST_HOME"
 CONFIG_DIR="${HOME}/.config/vkBasalt-reloaded"
 CONFIG_PATH="${CONFIG_DIR}/vkBasalt-reloaded.conf"
 mkdir -p "$CONFIG_DIR"
@@ -89,6 +94,7 @@ cleanup() {
         wait "$VK_PID" 2>/dev/null || true
     fi
     headless_display_stop
+    rm -rf "$TEST_HOME"
 }
 trap cleanup EXIT INT TERM
 
