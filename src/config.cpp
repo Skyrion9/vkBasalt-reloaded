@@ -246,7 +246,10 @@ namespace vkBasalt
         key   = trim(key);
         value = trim(value);
 
-        if (!key.empty() && !value.empty()) {
+        // An empty "effects" is a real choice (no effects). Dropping it would bring the global chain back in a game
+        // whose user unchecked everything. Other keys without a value count as not set.
+        const bool emptyChain = foundEquals && key == "effects";
+        if (!key.empty() && (!value.empty() || emptyChain)) {
             Logger::info(key + " = " + value);
             outMap[key] = value;
         }

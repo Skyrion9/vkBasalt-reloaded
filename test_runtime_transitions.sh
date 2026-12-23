@@ -324,7 +324,11 @@ if [ -n "$PER_GAME_CONF" ]; then
     echo -e "effects=smaa\nautoHdr=false\nenableOnLaunch=true" > "$PER_GAME_CONF"
     run_stage "Per-Game Override (SMAA)" "effects=fxaa\nautoHdr=false\nenableOnLaunch=true" "smaa"
     
-    # Test 2: Remove per-game, fallback to global (Global=fxaa, Per-Game=deleted -> expect fxaa)
+    # Test 2: An empty per-game chain means no effects, not a fallback to the global chain
+    echo -e "effects=\nautoHdr=false\nenableOnLaunch=true" > "$PER_GAME_CONF"
+    run_stage "Per-Game Empty Chain" "effects=fxaa\nautoHdr=false\nenableOnLaunch=true" ""
+
+    # Test 3: Remove per-game, fallback to global (Global=fxaa, Per-Game=deleted -> expect fxaa)
     rm -f "$PER_GAME_CONF"
     run_stage "Fallback to Global (FXAA)" "effects=fxaa\nautoHdr=false\nenableOnLaunch=true" "fxaa"
     
