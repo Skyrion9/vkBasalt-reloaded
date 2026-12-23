@@ -170,7 +170,7 @@ jobs:
           autoHdr=true
           hdrCalibrationMode=manual
           sdrWhitePointNits=203
-          hdrPeakNits=1000
+          hdrPeakOverride=1000
           casSharpness=0.5
           clarityStrength=0.6
           crystalclearPreset=devfav
@@ -218,7 +218,7 @@ jobs:
           autoHdr=false
           hdrCalibrationMode=off
           sdrWhitePointNits=203
-          hdrPeakNits=1000
+          hdrPeakOverride=1000
           casSharpness=0.5
           clarityStrength=0.6
           crystalclearPreset=devfav
