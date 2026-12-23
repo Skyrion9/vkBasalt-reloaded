@@ -165,7 +165,7 @@ namespace vkBasalt
                     float targetWhite = m_pConfig
                                             ? m_pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits)
                                             : kDefaultSdrWhiteNits;
-                    float targetPeak  = m_pConfig ? m_pConfig->getOption<float>("hdrPeakNits", 1000.0f) : 1000.0f;
+                    float targetPeak  = m_pSwapchain->hdrPeak.nits;
                     char hdrBuf[64];
                     snprintf(hdrBuf, sizeof(hdrBuf), "White: %.0f nits | Peak: %.0f nits", targetWhite, targetPeak);
                     statRow("HDR Targets", hdrBuf);

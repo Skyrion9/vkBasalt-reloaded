@@ -24,6 +24,7 @@
 
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
 #include "keyboard_input_wayland.hpp"
+#include "wayland_color_feedback.hpp"
 #endif
 
 #include "util.hpp"
@@ -707,6 +708,9 @@ namespace vkBasalt
         pLogicalSwapchain->destFormat          = pCreateInfo->imageFormat;
         pLogicalSwapchain->destColorSpace      = pCreateInfo->imageColorSpace;
 
+        pLogicalSwapchain->surface = pCreateInfo->surface;
+        pollSurfaceLuminance(); // early, so the first chain may already know the display
+
         // Platform monitor detection: Map surface to physical connector name
         auto surfIt = g_surfaceMap.find(pCreateInfo->surface);
         if (surfIt != g_surfaceMap.end()) {
@@ -1121,6 +1125,29 @@ namespace vkBasalt
                     }
                 }
                 prevScopesViewed = currScopesViewed;
+
+                // The window moved to another monitor, or its brightness settings changed. The config in memory may hold
+                // unsaved changes, so it is not reread. A rebuild presents the current image without rendering to it, so it
+                // has to wait until every image of a new swapchain was shown once.
+                static bool peakChanged = false;
+                peakChanged |= pollSurfaceLuminance();
+                if (peakChanged) {
+                    bool outdated = false;
+                    bool allShown = true;
+                    for (auto& [sc, lsc] : swapchainMap)
+                        outdated |= hdrPeakOutdated(pConfig.get(), lsc.get());
+                    for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
+                        auto it = swapchainMap.find(pPresentInfo->pSwapchains[i]);
+                        if (it != swapchainMap.end())
+                            allShown &= it->second->presentCount >= std::max(8u, it->second->imageCount * 2);
+                    }
+                    if (outdated && allShown) g_triggerPreviewReload = true;
+                    peakChanged = outdated && !allShown;
+                }
+                for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
+                    auto it = swapchainMap.find(pPresentInfo->pSwapchains[i]);
+                    if (it != swapchainMap.end()) it->second->presentCount++;
+                }
             }
 
             pLogicalDevice = deviceMap[GetKey(queue)];

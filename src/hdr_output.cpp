@@ -31,8 +31,8 @@ namespace vkBasalt
     }
 
     HdrOutput::HdrOutput(const Info& info) :
-        pLogicalDevice(info.pLogicalDevice), m_pConfig(info.pConfig), m_monitorName(info.monitorName),
-        m_destFormat(info.destFormat), m_toneMapperMode(0)
+        pLogicalDevice(info.pLogicalDevice), m_pConfig(info.pConfig), m_peakNits(info.peakNits),
+        m_passthrough(!info.autoHdrActive && info.passthrough), m_destFormat(info.destFormat), m_toneMapperMode(0)
     {
         for (const auto& p : NitCalibrationEffect::getCalibrationParams()) {
             if (p.key == "hdrToneMapper") {
@@ -54,11 +54,11 @@ namespace vkBasalt
         const bool hardwareDecoded = info.autoHdrActive && srcCsm == ColorSpaceMode::SDR_SRGB && isSRGB(viewFormat);
         // The fast tone mapper takes a quarter of the samples, enough for an average and P99 on small GPUs.
         const int32_t sampleStride    = (m_toneMapperMode == kToneMapperFast) ? 4 : 2;
-        const int32_t calibrationMode = (!info.autoHdrActive && info.passthrough) ? 1 : 0;
+        const int32_t calibrationMode = m_passthrough ? 1 : 0;
 
         m_analyzer = std::make_unique<AutoHdrAnalyzer>(
             pLogicalDevice, info.imageExtent, imageCount, m_pConfig, static_cast<int32_t>(srcCsm), hardwareDecoded,
-            sampleStride, calibrationMode, m_monitorName);
+            sampleStride, m_peakNits, calibrationMode);
         // SAMPLED only: the fake images carry STORAGE, which _SRGB views don't support
         // (VUID-VkImageViewCreateInfo-usage-02275).
         for (VkImage image : info.inputImages) {
@@ -172,18 +172,13 @@ namespace vkBasalt
 
     void HdrOutput::recordFixedMetrics(VkCommandBuffer commandBuffer)
     {
-        DisplayHdrInfo detected = detectDisplayHdrCalibration(m_pConfig, m_monitorName);
-        float fallbackWhite     = (detected.detected && detected.sdrWhitePointNits > 0.0f) ? detected.sdrWhitePointNits
-                                                                                           : kDefaultSdrWhiteNits;
-        float fallbackPeak =
-            (detected.detected && detected.peakBrightnessNits > 0.0f) ? detected.peakBrightnessNits : 1000.0f;
-
-        const float white = m_pConfig->getOption<float>("sdrWhitePointNits", fallbackWhite) * 0.01f;
-        const float peak  = m_pConfig->getOption<float>("hdrPeakNits", fallbackPeak) * 0.01f;
+        const float white     = m_pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits) * 0.01f;
+        const float peak      = m_peakNits * 0.01f;
         const float highlight = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) * std::max(peak - white, 0.0f);
         // Without the analyzer the game's peak is unknown, 1000 nits is the most common mastering peak. It only matters when
-        // the display is dimmer than that. 203 nits is the reference white the calibration gain is relative to.
-        const float contentPeak = std::max(10.0f, peak) * white / 2.03f;
+        // the display is dimmer than that. 203 nits is the reference white the calibration gain is relative to. In
+        // passthrough the game is expected to be set up for the display, so only what exceeds it is cut.
+        const float contentPeak = m_passthrough ? peak : std::max(10.0f, peak) * white / 2.03f;
         // Same layout as the metrics the reduce shader writes; [5] contentPeakPq, [6] fastCompression, [7] highlightGain.
         const float values[8] = {
             white, peak, 1.0f, 0.0f, 0.0f, linearToPq(contentPeak), white * white / (4.0f * peak), highlight};

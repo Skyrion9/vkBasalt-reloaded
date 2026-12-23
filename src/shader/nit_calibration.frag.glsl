@@ -105,15 +105,11 @@ void main()
         linear = expandSdr(linear, dot(linear, getLumaCoeffs(destColorSpace)), 1.0);
     } else {
         // Native HDR path (HDR -> HDR)
-        if (applyGain == 1) {
-            // Manual Calibration: apply the gain, then fit highlights to the display
-            linear *= metrics.targetWhite / SDR_WHITE_LINEAR;
-            float displayPeak = hdrPeakNits * 0.01;
-            linear = (highlightClip == 0) ? bt2390RollOff(linear, displayPeak) : maxRgbPeakClamp(linear, displayPeak);
-        } else {
-            // Passthrough (Scene Analysis Only): the game is already calibrated, only a safety clamp to the display's peak.
-            linear = maxRgbPeakClamp(linear, hdrPeakNits * 0.01);
-        }
+        // Manual Calibration applies its gain. Passthrough (Scene Analysis Only) shows the game as it is. Highlights are then
+        // fitted to the display, which changes nothing in a game that stays within the display's peak.
+        if (applyGain == 1) linear *= metrics.targetWhite / SDR_WHITE_LINEAR;
+        float displayPeak = hdrPeakNits * 0.01;
+        linear = (highlightClip == 0) ? bt2390RollOff(linear, displayPeak) : maxRgbPeakClamp(linear, displayPeak);
     }
 
     vec3 encoded = encodeDest(linear);

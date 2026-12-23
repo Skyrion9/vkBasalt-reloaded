@@ -71,8 +71,12 @@ float measuredPeak(uint totalPixels)
     uint running   = 0;
     for (uint bin = 255; bin > 0; bin--) {
         running += bins[bin];
-        // Upper edge of the bin. The last one is open ended, 10000 nits is all PQ can hold.
-        if (running >= threshold) return (bin == 255) ? 100.0 : min(float(bin + 1) / float(255 - bin), 100.0);
+        if (running < threshold) continue;
+        // Passthrough takes the lower edge of the bin: a game that is set up for exactly the display's peak must not count as
+        // brighter, or it would lose its bit exact image.
+        if (calibrationMode == 1) return min(float(bin) / float(256 - bin), 100.0);
+        // Upper edge otherwise. The last bin is open ended, 10000 nits is all PQ can hold.
+        return (bin == 255) ? 100.0 : min(float(bin + 1) / float(255 - bin), 100.0);
     }
     return 0.0;
 }
@@ -188,7 +192,9 @@ void main()
             temporal.contentPeak += (1.0 - exp(-frame.deltaTime * rate)) * (peak - temporal.contentPeak);
 
             const float HDR_REFERENCE_WHITE = 2.03; // SDR_WHITE_LINEAR in nit_calibration.frag.glsl
-            metrics.contentPeakPq           = linearToPq(temporal.contentPeak * metrics.targetWhite / HDR_REFERENCE_WHITE);
+            // Passthrough has no gain, and its targetWhite is the measured average
+            float gain            = (calibrationMode == 1) ? 1.0 : metrics.targetWhite / HDR_REFERENCE_WHITE;
+            metrics.contentPeakPq = linearToPq(temporal.contentPeak * gain);
         }
         // Same for every pixel of the frame, so the tone mapper reads them instead of deriving them per pixel.
         metrics.fastCompression  = metrics.targetWhite * metrics.targetWhite / (4.0 * metrics.targetPeak);

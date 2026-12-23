@@ -30,7 +30,7 @@ namespace vkBasalt
             const std::vector<VkImage>& inputImages; // measured by the analyzer, one per swapchain image
             bool autoHdrActive;
             bool passthrough; // native HDR shown as is, only measured
-            const std::string& monitorName;
+            float peakNits;   // brightest level the display shows, see HdrPeak
         };
 
         // Tone mapper index as in the hdrToneMapper option
@@ -64,7 +64,8 @@ namespace vkBasalt
 
         LogicalDevice* pLogicalDevice;
         Config* m_pConfig;
-        std::string m_monitorName;
+        float m_peakNits;
+        bool m_passthrough;
         VkFormat m_destFormat;
         int32_t m_toneMapperMode;
         bool m_expandsHighlights = true;

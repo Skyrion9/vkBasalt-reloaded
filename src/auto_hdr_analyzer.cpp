@@ -47,8 +47,8 @@ namespace vkBasalt
         int32_t sourceColorSpace,
         bool hardwareDecoded,
         int32_t sampleStride,
-        int32_t calibrationMode,
-        const std::string& monitorName) : pLogicalDevice(pDevice), m_imageCount(imageCount)
+        float peakNits,
+        int32_t calibrationMode) : pLogicalDevice(pDevice), m_imageCount(imageCount)
     {
         // 1. Populate Specialization Data
         m_accSpecData = {
@@ -69,20 +69,13 @@ namespace vkBasalt
             .dataSize      = sizeof(AccumulateSpecData),
             .pData         = &m_accSpecData};
 
-        // Fetch system detected display values to use as intelligent fallbacks
-        DisplayHdrInfo detected = detectDisplayHdrCalibration(pConfig, monitorName);
-        float fallbackWhite     = (detected.detected && detected.sdrWhitePointNits > 0.0f) ? detected.sdrWhitePointNits
-                                                                                           : kDefaultSdrWhiteNits;
-        float fallbackPeak =
-            (detected.detected && detected.peakBrightnessNits > 0.0f) ? detected.peakBrightnessNits : 1000.0f;
-
         m_redSpecData = {
             // adaptationSpeed acts as the rate (1/tau) per second.
             .adaptationSpeed = std::clamp(
                 pConfig->getOption<float>("hdrAdaptiveSpeed", kAdaptiveSpeed.defaultVal), kAdaptiveSpeed.minVal,
                 kAdaptiveSpeed.maxVal),
-            .targetWhite = pConfig->getOption<float>("sdrWhitePointNits", fallbackWhite) * 0.01f,
-            .targetPeak  = pConfig->getOption<float>("hdrPeakNits", fallbackPeak) * 0.01f,
+            .targetWhite = pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits) * 0.01f,
+            .targetPeak  = peakNits * 0.01f,
             .peakScale   = std::clamp(
                 pConfig->getOption<float>("hdrAdaptivePeakScale", kAdaptivePeakScale.defaultVal),
                 kAdaptivePeakScale.minVal, kAdaptivePeakScale.maxVal),
@@ -92,10 +85,10 @@ namespace vkBasalt
             .calibrationMode   = calibrationMode,
             .sdrSource         = (sourceColorSpace == static_cast<int32_t>(ColorSpaceMode::SDR_SRGB)) ? 1 : 0,
             .highlightStrength = readHighlightStrength(pConfig),
-            .trackContentPeak  = (sourceColorSpace != static_cast<int32_t>(ColorSpaceMode::SDR_SRGB)
-                                  && calibrationMode == 0 && !readHighlightClip(pConfig))
-                                     ? 1
-                                     : 0};
+            .trackContentPeak =
+                (sourceColorSpace != static_cast<int32_t>(ColorSpaceMode::SDR_SRGB) && !readHighlightClip(pConfig))
+                    ? 1
+                    : 0};
         m_redSpecMapEntries = {
             {.constantID = 10, .offset = offsetof(ReduceSpecData, adaptationSpeed), .size = sizeof(float)},
             {.constantID = 11, .offset = offsetof(ReduceSpecData, targetWhite), .size = sizeof(float)},

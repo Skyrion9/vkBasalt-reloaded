@@ -81,17 +81,10 @@ namespace vkBasalt
         migrateMap(m_global);
         migrateMap(m_game);
 
-        // Populate missing HDR calibration defaults from system detection for existing users
-        if (m_global.find("sdrWhitePointNits") == m_global.end() || m_global.find("hdrPeakNits") == m_global.end()) {
-            DisplayHdrInfo detected = detectDisplayHdrCalibration(this);
-            if (m_global.find("sdrWhitePointNits") == m_global.end()) {
-                m_global["sdrWhitePointNits"] = std::to_string(static_cast<int>(detected.sdrWhitePointNits));
-            }
-            if (m_global.find("hdrPeakNits") == m_global.end()) {
-                m_global["hdrPeakNits"] = std::to_string(static_cast<int>(detected.peakBrightnessNits));
-            }
-            saveGlobal();
-            Logger::info("Populated missing HDR calibration defaults from system detection (" + detected.source + ").");
+        // Older versions wrote a guessed peak (1000 nits) into the configs, where it hid the real one. The peak is detected at
+        // runtime now, and a manual value has its own key.
+        if (m_global.erase("hdrPeakNits") + m_game.erase("hdrPeakNits") > 0) {
+            Logger::info("Ignoring hdrPeakNits from an older version, set hdrPeakOverride to use a fixed peak");
         }
 
         Logger::debug("Config global:  " + m_globalPath);
@@ -151,7 +144,6 @@ namespace vkBasalt
     {
         std::ofstream out(m_globalPath);
         if (!out.good()) return;
-        DisplayHdrInfo defaultDetected = detectDisplayHdrCalibration(this);
 
         out << "# vkBasalt-reloaded global config (baseline)\n";
         out << "# Per-game configs override these values.\n\n";
@@ -168,9 +160,9 @@ namespace vkBasalt
         out << "screenshotKey = Delete\n";
         out << "autoHdrToggleKey = Pause\n";
         out << "# HDR Calibration\n";
-        out << "# Default: KDE plasma calibrated value, in absence of it, fallback to sensible numbers.\n";
-        out << "sdrWhitePointNits = " << std::to_string(static_cast<int>(defaultDetected.sdrWhitePointNits)) << "\n";
-        out << "hdrPeakNits = " << std::to_string(static_cast<int>(defaultDetected.peakBrightnessNits)) << "\n";
+        out << "# sdrWhitePointNits = " << std::to_string(static_cast<int>(kDefaultSdrWhiteNits)) << "\n";
+        out << "# Peak brightness is detected from the display. Set a value in nits to override it, 0 = automatic.\n";
+        out << "# hdrPeakOverride = 0\n";
         out << "# Adaptive HDR analysis. Unset = AutoHdrAnalyzer max-adaptation defaults.\n";
         out << "# hdrAdaptiveSpeed = 15.0\n";
         out << "# hdrAdaptivePeakScale = 0.0\n";

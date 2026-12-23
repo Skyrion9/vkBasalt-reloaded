@@ -10,6 +10,7 @@
 #include <mutex>
 #include <atomic>
 
+#include "hdr_detect.hpp"
 #include "effect.hpp"
 #include "fp16_benchmark.hpp"
 #include "vulkan_include.hpp"
@@ -91,6 +92,9 @@ namespace vkBasalt
         bool lastEffectWroteToReal   = false; // True if the last effect wrote directly to real swapchain images
         Effect* nitCalibrationEffect = nullptr;
         std::string monitorName; // Platform detected physical connector (e.g., "DP-1")
+        VkSurfaceKHR surface  = VK_NULL_HANDLE;
+        uint32_t presentCount = 0;
+        HdrPeak hdrPeak; // what the current chain was built with
 
         // X11 input target for the surface this swapchain renders into. CEF games create several
         // surfaces on different windows, so the last created global window is not necessarily ours.

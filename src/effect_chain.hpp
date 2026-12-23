@@ -50,6 +50,9 @@ namespace vkBasalt
         bool hdrOutputNeeded,
         bool effectsBypassed);
 
+    // True when the display's peak differs visibly from the one the chain was built with, so it needs a rebuild.
+    bool hdrPeakOutdated(Config* pConfig, LogicalSwapchain* pLogicalSwapchain);
+
     // True when the chain still runs the separate HDR pass although its last effect could convert to HDR itself, which is the
     // case after the scopes were closed. A rebuild then switches over.
     bool hdrMergePending(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain);

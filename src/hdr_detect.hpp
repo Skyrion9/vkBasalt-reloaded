@@ -1,29 +1,46 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace vkBasalt
 {
 
-    // SDR white when neither the config nor the display says otherwise. Brighter than the 203 nits of ITU-R BT.2408, which
-    // looks dim next to HDR highlights in games.
+    // SDR white when the config doesn't say otherwise. Brighter than the 203 nits of ITU-R BT.2408, which looks dim next to HDR
+    // highlights in games.
     inline constexpr float kDefaultSdrWhiteNits = 220.0f;
+    // Peak when nothing reports one. Too low only costs some highlight brightness, too high clips.
+    inline constexpr float kFallbackPeakNits = 400.0f;
+    // Config key of the manual peak. Missing or 0 = automatic.
+    inline constexpr const char* kPeakOverrideKey = "hdrPeakOverride";
+    inline constexpr float kMinPeakNits           = 200.0f;
+    inline constexpr float kMaxPeakNits           = 10000.0f;
 
+    // An HDR display from KWin's settings file
     struct DisplayHdrInfo
     {
-        std::string name;
-        std::string monitorName;
-        float peakBrightnessNits = 1000.0f;
-        float sdrWhitePointNits  = kDefaultSdrWhiteNits;
-        bool detected            = false;
-        std::string source       = "default";
+        std::string name;                // connector, e.g. "DP-1"
+        float peakOverrideNits = 0.0f;   // set by the user in KDE, 0 = the display's own value
+        float sdrWhiteNits     = 200.0f; // brightness KWin shows SDR white at
+    };
+
+    // The brightest PQ level that is still visible on the display. Compositors scale HDR content so that its reference white
+    // (203 nits) lands on the SDR brightness of the display, so this differs from the peak in the monitor's data sheet.
+    struct HdrPeak
+    {
+        enum class Source : uint8_t { Override, Compositor, Kde, Edid, Fallback };
+        float nits    = kFallbackPeakNits;
+        Source source = Source::Fallback;
     };
 
     class Config; // Forward declaration
 
-    DisplayHdrInfo detectDisplayHdrCalibration(Config* pConfig, const std::string& monitorName = "");
+    // surfaceKey: the VkSurfaceKHR of the swapchain. allowOverride = false ignores the user's value.
+    HdrPeak
+    resolveHdrPeak(Config* pConfig, uint64_t surfaceKey, const std::string& monitorName, bool allowOverride = true);
+    const char* hdrPeakSourceName(HdrPeak::Source source);
 
     // Returns a list of all detected HDR displays for the UI dropdown
-    std::vector<DisplayHdrInfo> getAllDetectedHdrDisplays();
+    const std::vector<DisplayHdrInfo>& getAllDetectedHdrDisplays();
 
 } // namespace vkBasalt

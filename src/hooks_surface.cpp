@@ -31,6 +31,7 @@
 #include "keyboard_input_x11.hpp"
 #include "layer_globals.hpp"
 #include "logger.hpp"
+#include "wayland_color_feedback.hpp"
 
 namespace vkBasalt
 {
@@ -118,7 +119,12 @@ namespace vkBasalt
             dispatchTable.GetInstanceProcAddr(instance, "vkCreateWaylandSurfaceKHR"));
 
         if (fpCreateWaylandSurfaceKHR) {
-            return fpCreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+            const VkResult result = fpCreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+            if (result == VK_SUCCESS && pCreateInfo) {
+                watchSurfaceLuminance(
+                    reinterpret_cast<uint64_t>(*pSurface), pCreateInfo->display, pCreateInfo->surface);
+            }
+            return result;
         }
 
         return VK_ERROR_EXTENSION_NOT_PRESENT;
@@ -201,6 +207,7 @@ namespace vkBasalt
 
         // Clean up platform surface tracking to prevent memory leaks and stale handle reuse
         g_surfaceMap.erase(surface);
+        unwatchSurfaceLuminance(reinterpret_cast<uint64_t>(surface));
 
         InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
         if (dispatchTable.DestroySurfaceKHR) {

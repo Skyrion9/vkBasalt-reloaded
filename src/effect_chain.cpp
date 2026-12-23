@@ -1,5 +1,6 @@
 #include "effect_chain.hpp"
 
+#include <cmath>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -58,6 +59,30 @@ namespace vkBasalt
             effectStrings.end());
     }
 
+    static HdrPeak currentHdrPeak(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
+    {
+        return resolveHdrPeak(
+            pConfig, reinterpret_cast<uint64_t>(pLogicalSwapchain->surface), pLogicalSwapchain->monitorName);
+    }
+
+    static void updateHdrPeak(Config* pConfig, LogicalSwapchain* pLogicalSwapchain)
+    {
+        const HdrPeak peak = currentHdrPeak(pConfig, pLogicalSwapchain);
+        if (peak.nits != pLogicalSwapchain->hdrPeak.nits || peak.source != pLogicalSwapchain->hdrPeak.source) {
+            Logger::info(
+                "HDR peak: " + std::to_string(static_cast<int>(peak.nits)) + " nits, "
+                + hdrPeakSourceName(peak.source));
+        }
+        pLogicalSwapchain->hdrPeak = peak;
+    }
+
+    bool hdrPeakOutdated(Config* pConfig, LogicalSwapchain* pLogicalSwapchain)
+    {
+        if (!isHdrOutputNeeded(pConfig, pLogicalSwapchain)) return false;
+        const float used = pLogicalSwapchain->hdrPeak.nits;
+        return std::abs(currentHdrPeak(pConfig, pLogicalSwapchain).nits - used) > used * 0.02f;
+    }
+
     // Backstop cap for retired compute passes. QueueWaitIdle makes eviction GPU safe. The cap bounds how many dead FrameAnalyzers
     // we keep alive for CPU side ImGui scope descriptor lifetime. Derive it from swapchain depth so it scales with FIFO-2 vs mailbox-3+ setups.
     // The floor of 4 keeps rapid toggle sequences safe when imageCount is unusually small.
@@ -94,6 +119,7 @@ namespace vkBasalt
             return;
         }
 
+        updateHdrPeak(pConfig, pLogicalSwapchain);
         if (isHdrOutputNeeded(pConfig, pLogicalSwapchain)) {
             // Create dedicated HDR effects for the bypassed chain that read from slice 0. The main chain's NitCalibrationEffect reads from
             // the last processed slice, but in bypass mode the game renders directly to slice 0 with no intermediate effects.
@@ -114,7 +140,7 @@ namespace vkBasalt
                 pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->destFormat,
                 pLogicalSwapchain->imageExtent, slice0Images, pLogicalSwapchain->images, pConfig,
                 pLogicalSwapchain->sourceColorSpace, pLogicalSwapchain->destColorSpace,
-                pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->monitorName);
+                pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak.nits);
             noEffectChain.push_back(pLogicalSwapchain->defaultHdrEffect);
             Logger::debug("buildDefaultNoEffectChain: HDR output effect included in no-effect chain");
         } else {
@@ -283,6 +309,7 @@ namespace vkBasalt
 
         auto effectStrings = pConfig->getOption<std::vector<std::string>>("effects", {});
         pruneEmptyEffectNames(effectStrings);
+        updateHdrPeak(pConfig, pLogicalSwapchain);
 
         // Append HDR Output Effect (Auto HDR or Nit Calibration)
         auto autoHdrOpt       = pConfig->getOption<std::string>("autoHdr", "on");
@@ -382,7 +409,7 @@ namespace vkBasalt
                         .inputImages      = firstImages,
                         .autoHdrActive    = true,
                         .passthrough      = false,
-                        .monitorName      = pLogicalSwapchain->monitorName});
+                        .peakNits         = pLogicalSwapchain->hdrPeak.nits});
                 }
 
                 // Dispatch via factory map
@@ -464,7 +491,7 @@ namespace vkBasalt
                 pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->destFormat,
                 pLogicalSwapchain->imageExtent, hdrInputImages, pLogicalSwapchain->images, pConfig,
                 pLogicalSwapchain->sourceColorSpace, pLogicalSwapchain->destColorSpace,
-                pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->monitorName);
+                pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak.nits);
 
             pLogicalSwapchain->effects.push_back(hdrEffect);
             pLogicalSwapchain->nitCalibrationEffect = hdrEffect.get();
@@ -495,7 +522,7 @@ namespace vkBasalt
                         pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->destFormat,
                         pLogicalSwapchain->imageExtent, slice0Images, pLogicalSwapchain->images, pConfig,
                         pLogicalSwapchain->sourceColorSpace, pLogicalSwapchain->destColorSpace,
-                        pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->monitorName));
+                        pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak.nits));
                 pLogicalSwapchain->nitCalibrationEffect = pLogicalSwapchain->effects.back().get();
                 Logger::warn("Fallback: using NitCalibrationEffect for SDR->HDR conversion.");
             } else {

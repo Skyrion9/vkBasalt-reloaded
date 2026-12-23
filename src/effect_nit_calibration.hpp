@@ -26,7 +26,7 @@ namespace vkBasalt
             VkColorSpaceKHR sourceColorSpace,
             VkColorSpaceKHR destColorSpace,
             bool autoHdrActive,
-            const std::string& monitorName = "");
+            float peakNits);
 
         const std::vector<EffectParamDesc>& getParamDescs() const override { return getCalibrationParams(); }
 

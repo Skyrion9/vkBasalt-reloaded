@@ -34,6 +34,7 @@ vkBasalt_src = [
     'effect_nit_calibration.cpp',
     'auto_hdr_analyzer.cpp',
     'hdr_detect.cpp',
+    'wayland_color_feedback.cpp',
     'fragment_specialization.cpp',
     'hdr_output.cpp',
     'display_info.cpp',
@@ -131,6 +132,25 @@ xdg_output_code = custom_target('xdg-output-private-code',
 
 vkBasalt_src += [xdg_output_header, xdg_output_code]
 
+# color-management: peak and SDR white of the display the game is on. Needs wayland-protocols 1.41, older ones build without it.
+color_management_xml = wl_protocol_dir / 'staging/color-management/color-management-v1.xml'
+color_management_args = []
+
+if import('fs').exists(color_management_xml)
+  color_management_header = custom_target('color-management-client-header',
+    input: color_management_xml,
+    output: 'color-management-v1-client-protocol.h',
+    command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+
+  color_management_code = custom_target('color-management-private-code',
+    input: color_management_xml,
+    output: 'color-management-private-code.c',
+    command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+
+  vkBasalt_src += [color_management_header, color_management_code]
+  color_management_args += '-DVKB_HAS_COLOR_MANAGEMENT'
+endif
+
 conf_paths = configuration_data()
 conf_paths.set_quoted('SYSCONFDIR', join_paths(get_option('prefix'), get_option('sysconfdir')))
 conf_paths.set_quoted('DATADIR', join_paths(get_option('prefix'), get_option('datadir')))
@@ -151,6 +171,7 @@ shared_library(meson.project_name(),
     vkBasalt_src, shader_include, texture_data_cpp,
     link_with: [keyboard_input_x11_lib],
     include_directories : vkBasalt_include_path,
+    cpp_args : color_management_args,
     dependencies : [x11_dep, xrandr_dep, reshade_dep, wayland_client_dep, xkbcommon_dep,
                     imgui_dep, vulkan_dep, tinyexr_dep, zstd_dep],
     gnu_symbol_visibility: 'hidden',

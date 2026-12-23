@@ -586,7 +586,7 @@ namespace vkBasalt
             }
         } else if (m_activeTab == 1) { // Auto HDR tab
             if (ImGui::Button("Apply HDR Changes")) {
-                bool perGameCalib = false;
+                bool perGameCalib = m_pConfig->hasPerGameOption(kPeakOverrideKey);
                 for (const auto& p : NitCalibrationEffect::getCalibrationParams()) {
                     if (m_pConfig->hasPerGameOption(p.key)) {
                         perGameCalib = true;

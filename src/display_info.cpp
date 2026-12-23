@@ -93,18 +93,23 @@ namespace vkBasalt
                 uint8_t tag    = (edid[pos] >> 5) & 0x07;
                 uint8_t length = edid[pos] & 0x1F;
 
-                if (tag == 6 && length >= 3) {
-                    uint8_t eotf = edid[pos + 1];
+                if (pos + length >= end) break;
+                // HDR static metadata: extended block (tag 7) with code 6, then EOTFs, descriptors and up to three
+                // luminances. A luminance of 0 means the monitor doesn't tell.
+                if (tag == 7 && length >= 3 && edid[pos + 1] == 0x06) {
+                    uint8_t eotf = edid[pos + 2];
                     bool pq      = (eotf & 0x04) != 0;
                     bool hlg     = (eotf & 0x08) != 0;
                     if (pq || hlg) {
                         outCaps.hdrSupported = true;
                         outCaps.pqSupported  = pq;
                         outCaps.hlgSupported = hlg;
-                        if (length >= 3) outCaps.maxLuminance = 50.0f * std::pow(2.0f, edid[pos + 3] / 32.0f);
-                        if (length >= 4) outCaps.maxFrameAvgLuminance = 50.0f * std::pow(2.0f, edid[pos + 4] / 32.0f);
-                        if (length >= 5) {
-                            float ratio          = edid[pos + 5] / 255.0f;
+                        if (length >= 4 && edid[pos + 4] > 0)
+                            outCaps.maxLuminance = 50.0f * std::pow(2.0f, edid[pos + 4] / 32.0f);
+                        if (length >= 5 && edid[pos + 5] > 0)
+                            outCaps.maxFrameAvgLuminance = 50.0f * std::pow(2.0f, edid[pos + 5] / 32.0f);
+                        if (length >= 6) {
+                            float ratio          = edid[pos + 6] / 255.0f;
                             outCaps.minLuminance = outCaps.maxLuminance * (ratio * ratio) / 100.0f;
                         }
                     }
@@ -266,7 +271,7 @@ namespace vkBasalt
         // 1. Match by requested monitor name (e.g. "DP-1" matches "card0-DP-1")
         if (!monitorName.empty()) {
             for (const auto& c : candidates) {
-                if (c.name.find(monitorName) != std::string::npos) {
+                if (c.name.ends_with("-" + monitorName)) { // not eDP-1 or DP-10 for DP-1
                     best = &c;
                     break;
                 }
@@ -297,6 +302,13 @@ namespace vkBasalt
             + "maxFALL=" + std::to_string(static_cast<int>(caps.maxFrameAvgLuminance)) + " nits, "
             + "min=" + std::to_string(caps.minLuminance) + " nits, " + "HDR=" + (caps.hdrSupported ? "yes" : "no"));
         return true;
+    }
+
+    DisplayHdrCapabilities readEdidHdrCapabilities(const std::string& connector)
+    {
+        DisplayHdrCapabilities caps;
+        if (!tryReadSysfsEdid(caps, connector)) caps.source = "fallback";
+        return caps;
     }
 
     DisplayHdrCapabilities readDisplayHdrCapabilities(const std::string& monitorName)

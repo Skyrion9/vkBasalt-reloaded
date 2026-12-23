@@ -60,25 +60,11 @@ namespace vkBasalt
              .maxVal     = 400.0,
              .step       = 1.0,
              .category   = "Display Calibration",
-             .tooltip    = "Reference white luminance for SDR content.\n"
-                           "100 = ITU-R BT.709 reference\n"
-                           "203 = HDR10 standard SDR white\n"
-                           "220 = default\n"
-                           "80-120 = dim room viewing",
+             .tooltip    = "Brightness of plain white in SDR games.\n"
+                           "On most desktops 203 looks as bright as white in your other windows, whatever the\n"
+                           "SDR brightness of the display is set to.\n"
+                           "220 = default",
              SPEC(0, sdrWhitePoint)},
-
-            {.key        = "hdrPeakNits",
-             .label      = "Peak Brightness (nits)",
-             .type       = ParamType::Float,
-             .defaultVal = 1000.0,
-             .minVal     = 200.0,
-             .maxVal     = 10000.0,
-             .step       = 10.0,
-             .category   = "Display Calibration",
-             .tooltip    = "Maximum display luminance.\n"
-                           "Clamps HDR highlights to your display's measured peak.\n"
-                           "Common values: 400 (entry HDR), 600-1000 (mid-range), 2000+ (high-end OLED/MiniLED).",
-             SPEC(1, hdrPeakNits)},
         };
         return params;
     }
@@ -94,7 +80,7 @@ namespace vkBasalt
         VkColorSpaceKHR sourceColorSpace,
         VkColorSpaceKHR destColorSpace,
         bool autoHdrActive,
-        const std::string& monitorName)
+        float peakNits)
     {
         Logger::debug("Creating HDR Output Effect");
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
@@ -109,20 +95,16 @@ namespace vkBasalt
         // Read config, apply defaults, clamp, write to specData by offset, and build mapEntries
         NitCalibrationSpecData specData = {};
         std::vector<VkSpecializationMapEntry> mapEntries;
-        mapEntries.reserve(getParamDescs().size() + 5); // +5 for the constants added below
+        mapEntries.reserve(getParamDescs().size() + 6); // +6 for the constants added below
         const auto& params = getParamDescs();
 
-        // Fetch system-detected display values to use as intelligent fallbacks
-        DisplayHdrInfo detected = detectDisplayHdrCalibration(pConfig, monitorName);
-
-        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, [&](const EffectParamDesc& p) {
-            // System detected display values replace the hardcoded defaults when available and not 0.
-            if (p.key == "sdrWhitePointNits" && detected.detected && detected.sdrWhitePointNits > 0.0f)
-                return static_cast<double>(detected.sdrWhitePointNits);
-            if (p.key == "hdrPeakNits" && detected.detected && detected.peakBrightnessNits > 0.0f)
-                return static_cast<double>(detected.peakBrightnessNits);
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, [](const EffectParamDesc& p) {
             return p.defaultVal;
         });
+
+        specData.hdrPeakNits = peakNits;
+        mapEntries.push_back(
+            {.constantID = 1, .offset = offsetof(NitCalibrationSpecData, hdrPeakNits), .size = sizeof(float)});
 
         // Add non-user-configurable specialization constants
         specData.autoHdrEnabled = autoHdrActive ? 1 : 0;
@@ -171,7 +153,7 @@ namespace vkBasalt
             .inputImages      = inputImages,
             .autoHdrActive    = autoHdrActive,
             .passthrough      = isPassthrough,
-            .monitorName      = monitorName});
+            .peakNits         = peakNits});
 
         // Init with destFormat so renderpass/framebuffers match the real HDR swapchain
         init(pLogicalDevice, destFormat, imageExtent, inputImages, std::move(outputImages), pConfig);

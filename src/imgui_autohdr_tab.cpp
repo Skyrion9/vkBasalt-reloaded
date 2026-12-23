@@ -151,9 +151,10 @@ namespace vkBasalt
                 ImGui::TextDisabled("Metadata Sent -> Display Reported:");
 
                 // MaxCLL comparison (Use sentPeak, which is the expanded target value)
-                bool peakOk = displayCaps.maxLuminance <= 0 || sentPeak <= displayCaps.maxLuminance * 1.1f;
+                const float usablePeak = m_pSwapchain->hdrPeak.nits;
+                bool peakOk            = sentPeak <= usablePeak * 1.1f;
                 ImGui::Text(
-                    "  MaxCLL:  %.0f nits  ->  Display max: %.0f nits %s", sentPeak, displayCaps.maxLuminance,
+                    "  MaxCLL:  %.0f nits  ->  Display max: %.0f nits %s", sentPeak, usablePeak,
                     peakOk ? "" : "(EXCEEDS)");
                 if (!peakOk) ImGui::SameLine();
                 if (!peakOk) ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.2f, 1.0f), "!");
@@ -259,9 +260,10 @@ namespace vkBasalt
                 ImGui::PopItemWidth();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
                     ImGui::SetTooltip(
-                        "Scene Analysis Only: Image passes through untouched, but scene luminance is measured\n"
-                        "to send accurate dynamic MaxCLL/MaxFALL metadata to your display.\n\n"
-                        "Manual Calibration: Apply custom SDR white point and peak brightness gain.\n"
+                        "Scene Analysis Only: The game's image is kept, only highlights brighter than your display "
+                        "are\n"
+                        "rolled off. Scene luminance is measured to send accurate metadata to your display.\n\n"
+                        "Manual Calibration: Apply a custom brightness with the SDR white point.\n"
                         "Use this if the game lacks its own HDR calibration slider.\n\n"
                         "Off: No processing or metadata updates.\n\n"
                         "The AutoHDR key switches between Manual Calibration and the game's own HDR.\n"
@@ -300,9 +302,7 @@ namespace vkBasalt
                     }
                     for (const auto& d : allDisplays) {
                         bool is_sel = (d.name == currentTarget);
-                        std::string label =
-                            d.name + " (" + std::to_string(static_cast<int>(d.peakBrightnessNits)) + " nits)";
-                        if (ImGui::Selectable(label.c_str(), is_sel)) {
+                        if (ImGui::Selectable(d.name.c_str(), is_sel)) {
                             m_pConfig->setOption("targetHdrDisplay", d.name);
                             m_pConfig->savePerGame();
                             g_triggerSoftReload = true;
@@ -316,16 +316,21 @@ namespace vkBasalt
             }
 
             // System detection + per-game toggle on one line
-            std::string uiMonitorName = m_pSwapchain ? m_pSwapchain->monitorName : "";
-            DisplayHdrInfo detected   = detectDisplayHdrCalibration(m_pConfig, uiMonitorName);
-            std::string sourceStr     = (detected.source == "kde") ? "KDE Plasma" : "Defaults";
-            ImGui::TextDisabled(
-                "System: %s (Peak %.0f | White %.0f nits)", sourceStr.c_str(), detected.peakBrightnessNits,
-                detected.sdrWhitePointNits);
+            const HdrPeak autoPeak = m_pSwapchain ? resolveHdrPeak(
+                                                        m_pConfig, reinterpret_cast<uint64_t>(m_pSwapchain->surface),
+                                                        m_pSwapchain->monitorName, false)
+                                                  : HdrPeak{};
+            ImGui::TextDisabled("Display peak: %.0f nits (%s)", autoPeak.nits, hdrPeakSourceName(autoPeak.source));
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "The brightest level a game can use before it clips. It can differ from your display's data "
+                    "sheet,\n"
+                    "because the desktop scales HDR games with its SDR brightness setting.");
+            }
 
             // Per-game calibration toggle
             const auto& calibParams = NitCalibrationEffect::getCalibrationParams();
-            bool perGameCalib       = false;
+            bool perGameCalib       = m_pConfig->hasPerGameOption(kPeakOverrideKey);
             for (const auto& p : calibParams) {
                 if (m_pConfig->hasPerGameOption(p.key)) {
                     perGameCalib = true;
@@ -350,10 +355,13 @@ namespace vkBasalt
                         }
                         m_pConfig->setOption(p.key, val);
                     }
+                    m_pConfig->setOption(
+                        kPeakOverrideKey, doubleToConfigString(m_pConfig->getOption<float>(kPeakOverrideKey, 0.0f)));
                 } else {
                     for (const auto& p : calibParams) {
                         m_pConfig->removePerGameOption(p.key);
                     }
+                    m_pConfig->removePerGameOption(kPeakOverrideKey);
                 }
                 m_pConfig->savePerGame();
                 invalidateScopeTextures();
@@ -429,16 +437,47 @@ namespace vkBasalt
             ImGui::EndDisabled(); // Close general settings block
             ImGui::Spacing();
 
-            // Manual only settings (Tone Mapper, SDR White Point, Peak Brightness), disabled in "Scene Analysis Only" mode.
-            ImGui::BeginDisabled(!isCalibrationActive || !showManualSliders);
+            // Peak brightness: detected, with a manual value for displays that report a wrong one
+            ImGui::BeginDisabled(!isCalibrationActive);
+            const float manualPeak = m_pConfig->getOption<float>(kPeakOverrideKey, 0.0f);
+            bool automaticPeak     = manualPeak <= 0.0f;
+            if (ImGui::Checkbox("Automatic peak brightness", &automaticPeak)) {
+                // Manual starts at the detected value, so switching over changes nothing by itself
+                setConfigImmediate(
+                    kPeakOverrideKey,
+                    automaticPeak ? "0" : doubleToConfigString(std::max(std::round(autoPeak.nits), kMinPeakNits)),
+                    perGameCalib);
+                g_triggerSoftReload = true;
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
+                ImGui::SetTooltip(
+                    "Uses the brightest level your display can show, and follows the window to other displays.\n"
+                    "Turn it off only if your display reports a wrong value.");
+            }
+            if (!automaticPeak) {
+                float val = manualPeak;
+                ImGui::PushItemWidth(kSliderWidth);
+                if (dragFloatWithArrowKeys(
+                        "Peak Brightness (nits)", val, (2000.0f - kMinPeakNits) / kDragSpeedDivisor, kMinPeakNits,
+                        kMaxPeakNits, 10.0f, "%.0f")) {
+                    setConfigDebounced(kPeakOverrideKey, doubleToConfigString(val), perGameCalib);
+                }
+                ImGui::PopItemWidth();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
+                    ImGui::SetTooltip("Bright parts lose their detail if this is higher than your display can show.");
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::Spacing();
+
+            // The roll off also works in "Scene Analysis Only" mode, the other settings are disabled there
+            ImGui::BeginDisabled(!isCalibrationActive);
 
             // Render calibration params from the declarative params
-            std::string uiMonitorNameParams = m_pSwapchain ? m_pSwapchain->monitorName : "";
-            DisplayHdrInfo paramFallback    = detectDisplayHdrCalibration(m_pConfig, uiMonitorNameParams);
-
             for (const auto& p : calibParams) {
                 if (p.key == "hdrToneMapper" && gameIsHDR) continue;        // converts SDR games only
                 if (p.key == "hdrHighlightRollOff" && !gameIsHDR) continue; // native HDR games only
+                ImGui::BeginDisabled(!showManualSliders && p.key != "hdrHighlightRollOff");
                 ImGui::PushID(p.key.c_str());
                 bool changed = false;
                 switch (p.type) {
@@ -476,14 +515,7 @@ namespace vkBasalt
                         break;
                     }
                     case ParamType::Float: {
-                        auto fallback = static_cast<float>(p.defaultVal);
-                        if (p.key == "sdrWhitePointNits" && paramFallback.detected
-                            && paramFallback.sdrWhitePointNits > 0.0f)
-                            fallback = paramFallback.sdrWhitePointNits;
-                        if (p.key == "hdrPeakNits" && paramFallback.detected && paramFallback.peakBrightnessNits > 0.0f)
-                            fallback = paramFallback.peakBrightnessNits;
-
-                        auto val        = m_pConfig->getOption<float>(p.key, fallback);
+                        auto val        = m_pConfig->getOption<float>(p.key, static_cast<float>(p.defaultVal));
                         float step      = (p.step > 0) ? static_cast<float>(p.step) : 1.0f;
                         auto range      = static_cast<float>(p.maxVal - p.minVal);
                         float dragSpeed = range / kDragSpeedDivisor;
@@ -519,9 +551,10 @@ namespace vkBasalt
 
                 ImGui::Spacing();
                 ImGui::PopID();
+                ImGui::EndDisabled();
             }
 
-            ImGui::EndDisabled(); // Close isCalibrationActive || showManualSliders
+            ImGui::EndDisabled(); // Close isCalibrationActive
         }
 
         ImGui::Spacing();

@@ -35,8 +35,8 @@ namespace vkBasalt
             int32_t sourceColorSpace,
             bool hardwareDecoded, // the views passed to updateInputViews are _SRGB
             int32_t sampleStride, // pixels between histogram samples per axis
-            int32_t calibrationMode        = 0,
-            const std::string& monitorName = "");
+            float peakNits,       // brightest level the display shows
+            int32_t calibrationMode = 0);
         ~AutoHdrAnalyzer();
 
         void recordCommands(VkCommandBuffer cmdBuf, VkImageView inputImageView, uint32_t imageIndex);

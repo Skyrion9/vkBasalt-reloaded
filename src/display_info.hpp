@@ -23,6 +23,8 @@ namespace vkBasalt
     std::string parseEdidMonitorName(const std::vector<uint8_t>& edid);
 
     // Reads capabilities from the OS specific display API (kscreen-doctor, sysfs).
+    // The monitor's own data only. connector: e.g. "DP-1", empty = the first HDR monitor.
+    DisplayHdrCapabilities readEdidHdrCapabilities(const std::string& connector);
     DisplayHdrCapabilities readDisplayHdrCapabilities(const std::string& monitorName = "");
 
 } // namespace vkBasalt
