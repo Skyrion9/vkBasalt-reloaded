@@ -67,9 +67,10 @@ vec3 bt2390RollOff(vec3 c, float displayPeak)
     float maxC     = max(c.r, max(c.g, c.b));
     float sourcePq = metrics.contentPeakPq;
     float maxLum   = linear_to_pq(vec3(displayPeak)).r / sourcePq;
-    float knee     = 1.5 * maxLum - 0.5;
-    float e        = linear_to_pq(vec3(maxC)).r / sourcePq;
-    if (maxLum >= 1.0 || e <= knee) return maxRgbPeakClamp(c, displayPeak);
+    if (maxLum >= 1.0) return maxRgbPeakClamp(c, displayPeak); // the game stays within the display's peak
+    float knee = 1.5 * maxLum - 0.5;
+    float e    = linear_to_pq(vec3(maxC)).r / sourcePq;
+    if (e <= knee) return maxRgbPeakClamp(c, displayPeak);
 
     float t      = min((e - knee) / (1.0 - knee), 1.0);
     float t2     = t * t;
@@ -78,9 +79,28 @@ vec3 bt2390RollOff(vec3 c, float displayPeak)
     return max(c * (pq_to_linear(vec3(mapped * sourcePq)).r / maxC), vec3(0.0));
 }
 
+// PQ code of the brightest channel up to which a native HDR10 game is shown as it is: the knee of the roll off, or the
+// display's peak when the game stays within it or highlights are clipped.
+float unchangedUpToPq()
+{
+    float peakPq = linear_to_pq(vec3(hdrPeakNits * 0.01)).r;
+    if (highlightClip != 0 || metrics.contentPeakPq <= peakPq) return peakPq;
+    return 1.5 * peakPq - 0.5 * metrics.contentPeakPq;
+}
+
 void main()
 {
-    vec4 raw    = textureLod(img, textureCoord, 0.0);
+    vec4 raw = textureLod(img, textureCoord, 0.0);
+
+    // Scene Analysis Only on a HDR10 game: most pixels need no change, which the PQ code already tells. They skip the decode
+    // and the encode, and stay bit exact.
+    if (autoHdrEnabled == 0 && applyGain == 0 && sourceColorSpace == CSP_HDR10_PQ && destColorSpace == CSP_HDR10_PQ) {
+        if (max(raw.r, max(raw.g, raw.b)) <= unchangedUpToPq()) {
+            fragColor = vec4(max(raw.rgb, vec3(0.0)), raw.a);
+            return;
+        }
+    }
+
     vec3 linear = decodeSource(raw.rgb);
 
     // Gamut Mapping (Source Primaries -> Dest Primaries)
