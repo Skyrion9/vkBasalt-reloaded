@@ -50,6 +50,10 @@ namespace vkBasalt
         bool hdrOutputNeeded,
         bool effectsBypassed);
 
+    // Whether something in the chain writes the fake images from a compute shader. Storage usage can cost color compression, so
+    // the pool only gets it on demand. A change needs a swapchain rebuild, since the game holds the images.
+    bool chainNeedsStorageImages(const std::vector<std::string>& effectStrings);
+
     // True when the display's peak differs visibly from the one the chain was built with, so it needs a rebuild.
     bool hdrPeakOutdated(Config* pConfig, LogicalSwapchain* pLogicalSwapchain);
 

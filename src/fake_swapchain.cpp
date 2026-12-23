@@ -20,7 +20,8 @@ namespace vkBasalt
         const VkSwapchainCreateInfoKHR& swapchainCreateInfo,
         uint32_t count,
         VkDeviceMemory& deviceMemory,
-        const std::vector<VkFormat>& viewFormats)
+        const std::vector<VkFormat>& viewFormats,
+        bool needsStorage)
     {
         std::vector<VkImage> fakeImages(count);
 
@@ -49,7 +50,7 @@ namespace vkBasalt
         imageCreateInfo.tiling                = VK_IMAGE_TILING_OPTIMAL;
         imageCreateInfo.usage                 = swapchainCreateInfo.imageUsage | VK_IMAGE_USAGE_SAMPLED_BIT
                                                 | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                                                | VK_IMAGE_USAGE_STORAGE_BIT; // for compute effects (CMAA2 etc.)
+                                                | (needsStorage ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
         imageCreateInfo.sharingMode           = swapchainCreateInfo.imageSharingMode;
         imageCreateInfo.queueFamilyIndexCount = swapchainCreateInfo.queueFamilyIndexCount;
         imageCreateInfo.pQueueFamilyIndices   = swapchainCreateInfo.pQueueFamilyIndices;

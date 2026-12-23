@@ -635,13 +635,11 @@ namespace vkBasalt
         modifiedCreateInfo.imageUsage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
                                          | VK_IMAGE_USAGE_TRANSFER_SRC_BIT; // Required for screenshot readback
 
-        // Storage usage is needed when compute effects write directly to real swapchain images.
-        if (pLogicalDevice->supportsMutableFormat
-            && supportsStorageImage(pLogicalDevice, modifiedCreateInfo.imageFormat)) {
-            modifiedCreateInfo.imageUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
-        } else {
-            // If the format doesn't support storage, strip STORAGE_BIT even if the game requested it.
-            // This prevents validation errors when the game later creates image views that inherit the image usage.
+        // No effect writes the real images from a compute shader, so storage is never added: it can cost color compression.
+        // If the format doesn't support storage, strip STORAGE_BIT even if the game requested it.
+        // This prevents validation errors when the game later creates image views that inherit the image usage.
+        if (!pLogicalDevice->supportsMutableFormat
+            || !supportsStorageImage(pLogicalDevice, modifiedCreateInfo.imageFormat)) {
             modifiedCreateInfo.imageUsage &= ~VK_IMAGE_USAGE_STORAGE_BIT;
         }
 
@@ -893,7 +891,7 @@ namespace vkBasalt
             device, swapchain, &pLogicalSwapchain->imageCount, pLogicalSwapchain->images.data());
 
         // Track real swapchain images so SRGB views created by the game get STORAGE_BIT stripped. Must use actualImageUsage
-        // (which includes STORAGE_BIT if we added it) rather than the game's original request, otherwise the tracker won't know to strip it.
+        // (which lost STORAGE_BIT if the format does not support it) rather than the game's original request.
         for (uint32_t i = 0; i < pLogicalSwapchain->imageCount; i++) {
             registerFakeImageUsage(pLogicalSwapchain->images[i], pLogicalSwapchain->actualImageUsage);
         }
@@ -974,15 +972,16 @@ namespace vkBasalt
 
         uint32_t fakeImageCount = pLogicalSwapchain->imageCount * requiredSlices;
 
-        pLogicalSwapchain->fakeImages = createFakeSwapchainImages(
+        pLogicalSwapchain->fakeImagesHaveStorage = chainNeedsStorageImages(effectStrings);
+        pLogicalSwapchain->fakeImages            = createFakeSwapchainImages(
             pLogicalDevice, pLogicalSwapchain->swapchainCreateInfo, fakeImageCount, pLogicalSwapchain->fakeImageMemory,
-            pLogicalSwapchain->mergedViewFormats);
+            pLogicalSwapchain->mergedViewFormats, pLogicalSwapchain->fakeImagesHaveStorage);
 
         Logger::debug("created fake swapchain images");
 
-        // Fake images are already registered with their actual usage (including STORAGE_BIT) inside createFakeSwapchainImages.
+        // Fake images are already registered with their actual usage inside createFakeSwapchainImages.
         // Don't register again with actualImageUsage here as that overwrites the correct usage with the real swapchain's usage,
-        // Which has STORAGE_BIT stripped for SRGB. This would break the SRGB view restriction in vkBasalt_CreateImageView.
+        // which can lack STORAGE_BIT. This would break the SRGB view restriction in vkBasalt_CreateImageView.
 
         buildEffectChain(pLogicalDevice, pLogicalSwapchain, swapchain, pConfig.get(), g_overlayManager);
         Logger::trace("vkGetSwapchainImagesKHR");

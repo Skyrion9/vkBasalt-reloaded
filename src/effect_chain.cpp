@@ -269,6 +269,11 @@ namespace vkBasalt
         return canMergeHdrOutput(pConfig, pLogicalSwapchain, effectStrings);
     }
 
+    bool chainNeedsStorageImages(const std::vector<std::string>& effectStrings)
+    {
+        return g_hdrDebugToolActive.load() || std::ranges::any_of(effectStrings, effectRequiresStorageBit);
+    }
+
     // Ping pong buffering: fake slices 0 and 1 strictly alternate, slice 0 being the game's initial render target.
     // One slice suffices when nothing has to be ping-ponged into a second buffer:
     // - no normal effects at all (chain is a transfer, or HDR output reads slice 0 and writes the real images)
@@ -726,9 +731,12 @@ namespace vkBasalt
             return;
         }
 
-        // Chain GREW beyond allocated pool, game holds old VkImage handles, so we must force the game to recreate its swapchain.
-        if (requiredFakeImageCount > pLogicalSwapchain->fakeImages.size()) {
-            Logger::debug("Effect chain grew beyond allocated pool. Forcing swapchain rebuild...");
+        // Chain GREW beyond allocated pool or now needs storage images, game holds old VkImage handles, so we must force the game to recreate its swapchain.
+        const bool needsStorage = chainNeedsStorageImages(effectStrings);
+        if (requiredFakeImageCount > pLogicalSwapchain->fakeImages.size()
+            || (needsStorage && !pLogicalSwapchain->fakeImagesHaveStorage)) {
+            Logger::debug(
+                "Effect chain grew beyond allocated pool or needs storage images. Forcing swapchain rebuild...");
             pLogicalSwapchain->forceSwapchainRebuild = true;
             pLogicalSwapchain->passthroughEligible   = false;
 
@@ -752,22 +760,19 @@ namespace vkBasalt
             return; // Wait for the game to handle VK_ERROR_OUT_OF_DATE_KHR
         }
 
-        // Chain SHRUNK significantly (wasting at least 1 full slice of VRAM). Force rebuild to reclaim.
-        if (requiredFakeImageCount < pLogicalSwapchain->fakeImages.size()) {
-            uint32_t currentSlices = pLogicalSwapchain->fakeImages.size() / pLogicalSwapchain->imageCount;
-            if (currentSlices > requiredSlices) {
-                Logger::debug(
-                    "Effect chain shrunk, wasting " + std::to_string(currentSlices - requiredSlices)
-                    + " slices. Forcing swapchain rebuild to reclaim VRAM...");
-                pLogicalSwapchain->forceSwapchainRebuild = true;
-                // Passthrough is safe only when nothing at all needs doing: one slice, no normal effects and no HDR output.
-                // The old totalEffectCount == 0 test folded HDR in through calculateTotalEffectCount; keep that meaning explicit.
-                pLogicalSwapchain->passthroughEligible =
-                    (requiredSlices == 1 && effectStrings.empty() && !hdrOutputNeeded);
+        // Chain SHRUNK (wasting at least 1 full slice of VRAM) or no longer needs storage images. Force rebuild to reclaim.
+        const uint32_t currentSlices = pLogicalSwapchain->fakeImages.size() / pLogicalSwapchain->imageCount;
+        if (currentSlices > requiredSlices || (!needsStorage && pLogicalSwapchain->fakeImagesHaveStorage)) {
+            Logger::debug(
+                "Effect chain shrunk, wasting " + std::to_string(currentSlices - requiredSlices)
+                + " slices or storage usage. Forcing swapchain rebuild to reclaim...");
+            pLogicalSwapchain->forceSwapchainRebuild = true;
+            // Passthrough is safe only when nothing at all needs doing: one slice, no normal effects and no HDR output.
+            // The old totalEffectCount == 0 test folded HDR in through calculateTotalEffectCount; keep that meaning explicit.
+            pLogicalSwapchain->passthroughEligible = (requiredSlices == 1 && effectStrings.empty() && !hdrOutputNeeded);
 
-                rebuildFallbackChain(pLogicalDevice, pLogicalSwapchain, pConfig);
-                return; // Wait for the game to handle VK_ERROR_OUT_OF_DATE_KHR
-            }
+            rebuildFallbackChain(pLogicalDevice, pLogicalSwapchain, pConfig);
+            return; // Wait for the game to handle VK_ERROR_OUT_OF_DATE_KHR
         }
 
         // Chain same size, rebuild in-place using existing pool. The game's cached VkImage handles remain valid.

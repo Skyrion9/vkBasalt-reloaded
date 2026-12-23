@@ -70,6 +70,7 @@ namespace vkBasalt
         std::shared_ptr<Effect> defaultHdrEffect; // HDR conversion for empty/disabled chain when Auto HDR is active
         std::shared_ptr<Effect> defaultHdrDebugEffect; // HDR debug pattern for bypassed chain
         VkDeviceMemory fakeImageMemory{};
+        bool fakeImagesHaveStorage = false; // whether the pool can be written by compute effects
 
         // flag to force the game to recreate the swapchain if the effect chain grows dynamically.
         // prevents device loss by letting the game engine cleanly release its cached VkImage handles.

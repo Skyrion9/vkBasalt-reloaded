@@ -12,7 +12,8 @@ namespace vkBasalt
         const VkSwapchainCreateInfoKHR& swapchainCreateInfo,
         uint32_t count,
         VkDeviceMemory& deviceMemory,
-        const std::vector<VkFormat>& viewFormats);
+        const std::vector<VkFormat>& viewFormats,
+        bool needsStorage);
 }
 
 #endif // FAKE_SWAPCHAIN_HPP_INCLUDED
