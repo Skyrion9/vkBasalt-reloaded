@@ -789,8 +789,8 @@ namespace vkBasalt
             case 0xFFE2: return ImGuiKey_RightShift;
             case 0xFFE3: return ImGuiKey_LeftCtrl;
             case 0xFFE4: return ImGuiKey_RightCtrl;
-            case 0xFFE9: return ImGuiKey_LeftAlt;
-            case 0xFFEA: return ImGuiKey_RightAlt;
+            // Alt is not mapped on purpose: its release would close the text field being edited, see
+            // ImGuiOverlay::updateInput.
             case 0xFFE5: return ImGuiKey_CapsLock;
             case 0xFF7F: return ImGuiKey_NumLock;
             case 0xFF14: return ImGuiKey_ScrollLock;

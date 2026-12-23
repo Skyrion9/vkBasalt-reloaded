@@ -168,8 +168,9 @@ namespace vkBasalt
                 io.AddKeyEvent(ImGuiKey_RightShift, checkKey(0xFFE2));
                 io.AddKeyEvent(ImGuiKey_LeftCtrl, checkKey(0xFFE3));
                 io.AddKeyEvent(ImGuiKey_RightCtrl, checkKey(0xFFE4));
-                io.AddKeyEvent(ImGuiKey_LeftAlt, checkKey(0xFFE9));
-                io.AddKeyEvent(ImGuiKey_RightAlt, checkKey(0xFFEA));
+                // Alt is left out on purpose: ImGui takes its press and release as "toggle the menu layer" and closes
+                // the text field being edited. Many games need Alt held to free the cursor, so it is released right
+                // after clicking into a field. The overlay has no menu bar and no Alt shortcuts.
                 for (int i = 0; i < 26; i++) {
                     bool down = checkKey(0x0061 + i);
                     io.AddKeyEvent(static_cast<ImGuiKey>(static_cast<int>(ImGuiKey_A) + i), down);
