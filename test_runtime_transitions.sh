@@ -4,9 +4,21 @@ set -euo pipefail
 # vkcube runs on a private headless display (tools/headless_display.sh). VKBASALT_TEST_WSI selects x11, wayland,
 # both, or auto (default: both when kwin_wayland is installed, else x11). X11 and Wayland exercise different
 # surface and input paths, and only Wayland offers HDR swapchains. Each WSI gets a full, independent pass;
-# a single WSI (always the case in CI, which has no KWin) runs in this process exactly as before.
+# a single WSI (always the case in CI, which has no KWin) runs in this process.
+#
+# VKBASALT_TEST_OUT      directory for all logs, kept afterwards. With several WSIs each gets a subdirectory.
+#                        Default: a private one in /tmp that is only kept when the run fails.
+# VKBASALT_TEST_SETTLE   seconds each finished chain keeps presenting before the next stage (default 0.4, or 2 with
+#                        a pinned software driver, which needs that long for a few frames).
 # shellcheck source=tools/headless_display.sh
 source "$(dirname "${BASH_SOURCE[0]}")/tools/headless_display.sh"
+OUT_IS_TEMP=false
+if [ -z "${VKBASALT_TEST_OUT:-}" ]; then
+    OUT_IS_TEMP=true
+    VKBASALT_TEST_OUT="$(mktemp -d /tmp/vkbasalt_test.XXXXXX)"
+fi
+mkdir -p "$VKBASALT_TEST_OUT"
+OUT="$(cd "$VKBASALT_TEST_OUT" && pwd)"
 if [ -z "${VKBASALT_TEST_WSI_RUN:-}" ]; then
     WSI_LIST="$(headless_wsi_list)"
     if [ "$WSI_LIST" = x11 ] || [ "$WSI_LIST" = wayland ]; then
@@ -16,14 +28,15 @@ if [ -z "${VKBASALT_TEST_WSI_RUN:-}" ]; then
         for wsi in $WSI_LIST; do
             echo ""
             echo "################ WSI: $wsi ################"
-            VKBASALT_TEST_WSI_RUN="$wsi" "$0" "$@" || overall=1
-            # Keep each pass's logs; the next pass reuses the /tmp paths.
-            for f in /tmp/validation_stages.log /tmp/validation_errors.log /tmp/vkcube_stderr.log /tmp/vkcube_stdout.log; do
-                [ -f "$f" ] && cp "$f" "${f%.log}_$wsi.log"
-            done
+            VKBASALT_TEST_WSI_RUN="$wsi" VKBASALT_TEST_OUT="$OUT/$wsi" "$0" "$@" || overall=1
         done
         echo ""
-        [ "$overall" = 0 ] && echo "✅ All WSIs passed: $WSI_LIST" || echo "❌ At least one WSI failed: $WSI_LIST (logs: /tmp/*_<wsi>.log)"
+        if [ "$overall" = 0 ]; then
+            echo "✅ All WSIs passed: $WSI_LIST"
+            [ "$OUT_IS_TEMP" = false ] || rm -rf "$OUT"
+        else
+            echo "❌ At least one WSI failed: $WSI_LIST (logs: $OUT)"
+        fi
         exit "$overall"
     fi
 fi
@@ -42,10 +55,13 @@ mkdir -p "$CONFIG_DIR"
 # This ensures the global config is the first priority instead of per-game config for the test harness,
 rm -f "${CONFIG_DIR}/games/vkcube_"*.conf
 
-# Fix CI environment issues: XDG_RUNTIME_DIR must exist for X11/Wayland/Vulkan to work properly
-export XDG_RUNTIME_DIR=/tmp/runtime-root
-mkdir -p "$XDG_RUNTIME_DIR"
-chmod 700 "$XDG_RUNTIME_DIR"
+# X11, Wayland and Vulkan need an XDG_RUNTIME_DIR, which CI containers lack. A private one also keeps runs apart. It is not
+# inside $OUT because socket paths are limited to about 100 characters.
+TEST_RUNTIME=""
+if [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
+    TEST_RUNTIME=$(mktemp -d /tmp/vkbasalt_test_run.XXXXXX)
+    export XDG_RUNTIME_DIR="$TEST_RUNTIME"
+fi
 
 export ENABLE_VKBASALT_RELOADED=1
 export VKBASALT_FORCE_HDR_PGO=1
@@ -55,27 +71,29 @@ export VKBASALT_FORCE_HDR_PGO=1
 [ "$WSI" = wayland ] && unset VKBASALT_FORCE_HDR_PGO
 export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LOADER_DEBUG=all
-export VKBASALT_LOG_LEVEL=debug
+# trace also logs when a swapchain goes straight to passthrough, the only sign of an empty chain. Nothing logs per frame.
+export VKBASALT_LOG_LEVEL=trace
 # Private reload trigger. Every process running the layer (a game or launcher on the desktop) polls and consumes
 # the default /tmp/vkbasalt_reload_trigger, which steals stage reloads at random and reloads those apps as well.
 export VKBASALT_RELOAD_TRIGGER="/tmp/vkbasalt_reload_trigger.test.$$"
-export VK_LAYER_SETTINGS_PATH=/tmp/vk_layer_settings.txt
+export VK_LAYER_SETTINGS_PATH="$OUT/vk_layer_settings.txt"
 
 # Simplified validation settings: 'verbose' causes OOM/segfaults on llvmpipe in CI.
 # message_id_filter must stay unquoted: the settings file parser keeps a quote as part of the
 # adjacent ID, so a quoted list silently stops filtering its first entry.
-cat > /tmp/vk_layer_settings.txt << 'EOF'
+cat > "$VK_LAYER_SETTINGS_PATH" << EOF
 khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG
 khronos_validation.report_flags = error,warn
-khronos_validation.log_filename = /tmp/validation_errors.log
+khronos_validation.log_filename = $OUT/validation_errors.log
 khronos_validation.message_id_filter = 0x1e7883ea,0x84029a9f,0x2e2f4d65
 EOF
 
-VAL_LOG="/tmp/validation_errors.log"
-STDERR_LOG="/tmp/vkcube_stderr.log"
-STAGE_LOG="/tmp/validation_stages.log"
+VAL_LOG="$OUT/validation_errors.log"
+STDERR_LOG="$OUT/vkcube_stderr.log"
+STDOUT_LOG="$OUT/vkcube_stdout.log"
+STAGE_LOG="$OUT/validation_stages.log"
 
-rm -f "$VAL_LOG" "$STDERR_LOG" "$STAGE_LOG"
+rm -f "$VAL_LOG" "$STDERR_LOG" "$STDOUT_LOG" "$STAGE_LOG"
 touch "$VAL_LOG" "$STDERR_LOG" "$STAGE_LOG"
 
 VK_PID=""
@@ -94,7 +112,7 @@ cleanup() {
         wait "$VK_PID" 2>/dev/null || true
     fi
     headless_display_stop
-    rm -rf "$TEST_HOME"
+    rm -rf "$TEST_HOME" ${TEST_RUNTIME:+"$TEST_RUNTIME"}
 }
 trap cleanup EXIT INT TERM
 
@@ -120,15 +138,8 @@ if [ "$WSI" = wayland ] || [ -z "${VK_ICD_FILENAMES:-}" ]; then
     VKCUBE_PRESENT_ARGS="--present_mode 1"
 fi
 # shellcheck disable=SC2086 # both are empty or plain option lists
-timeout --signal=TERM --kill-after=5 600 vkcube $VKCUBE_WSI_ARGS $VKCUBE_PRESENT_ARGS > /tmp/vkcube_stdout.log 2> "$STDERR_LOG" &
+timeout --signal=TERM --kill-after=5 600 vkcube $VKCUBE_WSI_ARGS $VKCUBE_PRESENT_ARGS > "$STDOUT_LOG" 2> "$STDERR_LOG" &
 VK_PID=$!
-sleep 3
-
-if ! kill -0 "$VK_PID" 2>/dev/null; then
-    echo "ERROR: vkcube failed to start or crashed immediately."
-    cat "$STDERR_LOG" 2>/dev/null || true
-    exit 1
-fi
 
 # xdotool is no longer needed. The magic file trigger handles reloads without window focus.
 
@@ -140,8 +151,42 @@ get_stderr_log_lines() {
     if [ -f "$STDERR_LOG" ]; then wc -l < "$STDERR_LOG" | tr -d ' '; else echo 0; fi
 }
 
+# Prints what the layer runs, from its log lines after line $1: "none" until a chain was finished, "passthrough", or
+# "chain:" followed by the created effects in order. "+hdr" at the end means the output is converted to HDR.
+chain_state() {
+    tail -n +"$(($1 + 1))" "$STDERR_LOG" 2>/dev/null | awk '
+        BEGIN { state = "none" }
+        /current effectString |Rebuilding effects for swapchain/ && fresh { list = ""; hdr = ""; fresh = 0 }
+        /created [^ ]+ effect/ && !/ReshadeEffect/ { sub(/.*created /, ""); if (/converts to HDR/) hdr = " +hdr"; list = list " " $1 }
+        /created ReshadeEffect for / { list = list " " $NF }
+        /Appended HDR Output Effect|using NitCalibrationEffect/ { hdr = " +hdr" }
+        /wrote CommandBuffers/ { state = "chain:" list hdr; list = ""; hdr = ""; fresh = 1 }
+        /passthroughActive=1 returning real/ { state = "passthrough"; list = ""; hdr = "" }
+        END { print state }
+    '
+}
+
+die_with_log() {
+    echo "ERROR: $1"
+    headless_display_report
+    echo "--- Last 20 lines of vkcube stderr ($STDERR_LOG) ---"
+    tail -n 20 "$STDERR_LOG" 2>/dev/null || true
+    exit 1
+}
+
+if [ -n "${VK_ICD_FILENAMES:-}" ]; then SETTLE_DEFAULT=2; else SETTLE_DEFAULT=0.4; fi
+SETTLE="${VKBASALT_TEST_SETTLE:-$SETTLE_DEFAULT}"
+
 # Capture initial startup logs
-sleep 2
+for _ in $(seq 300); do
+    kill -0 "$VK_PID" 2>/dev/null || die_with_log "vkcube failed to start or crashed immediately."
+    [ "$(chain_state 0)" = none ] || break
+    sleep 0.1
+done
+[ "$(chain_state 0)" != none ] || die_with_log "the layer never set up a swapchain. Is it installed or VK_IMPLICIT_LAYER_PATH set?"
+# The installed system layer and a local build look the same in every other output, so say which one runs.
+echo "Layer under test: $(grep -hoE '/[^"()]*libVkLayer_Basalt_reloaded\.so' "$STDERR_LOG" "$STDOUT_LOG" | sort -u | tr '\n' ' ')"
+sleep "$SETTLE"
 startup_val_lines=$(get_val_log_lines)
 startup_stderr_lines=$(get_stderr_log_lines)
 
@@ -157,34 +202,33 @@ echo "" >> "$STAGE_LOG"
 
 STAGE_FAILURES=0
 
-# Returns once the reload trigger is consumed and every expected effect (or the empty chain fallback) appears in
-# the stderr lines after $1, or after 15 s. Uses the same patterns as the stage verification.
-wait_for_stage_settled() {
-    local from_line="$1" expected="$2" _ eff settled
-    for _ in $(seq 150); do
-        if [ ! -e "$VKBASALT_RELOAD_TRIGGER" ]; then
-            local new_log
-            new_log="$(tail -n +"$((from_line + 1))" "$STDERR_LOG" 2>/dev/null || true)"
-            settled=true
-            if [ -n "$expected" ]; then
-                for eff in $expected; do
-                    grep -qiE "created $eff effect|current effectString $eff|falling back to plain transfer|Appended HDR Output Effect|using NitCalibrationEffect|created ReshadeEffect for $eff" <<< "$new_log" || settled=false
-                done
-            else
-                grep -qiE "falling back to plain transfer|buildDefaultNoEffectChain|TransferEffect|effect string count: 0" <<< "$new_log" || settled=false
-            fi
-            [ "$settled" = true ] && return 0
+# Returns once the reload trigger is consumed and the layer runs the chain $2, or after 30 s.
+wait_for_chain() {
+    local from_line="$1" expected="$2" _
+    for _ in $(seq 300); do
+        if [ ! -e "$VKBASALT_RELOAD_TRIGGER" ] && chain_matches "$(chain_state "$from_line")" "$expected"; then
+            return 0
         fi
         kill -0 "$VK_PID" 2>/dev/null || return 0
         sleep 0.1
     done
 }
 
+# Without effects and HDR the layer either copies the image or, once its swapchain was rebuilt, does nothing.
+chain_matches() { # $1 = state, $2 = expected state
+    [ "$1" = "$2" ] || { [ "$2" = "chain:" ] && [ "$1" = passthrough ]; }
+}
+
 run_stage() {
     local stage_name="$1"
     local config_content="$2"
-    local expected_effects="$3" # space-separated list of effect names to verify
-    
+    local expected_effects="$3" # effects in chain order, separated by spaces
+
+    # The exact chain has to run: a stage that only checks for some success message also passes when an effect is missing.
+    # Only Wayland offers HDR swapchains, there Auto HDR has to convert the output, and only when it is on.
+    local expected_chain="chain:${expected_effects:+ $expected_effects}"
+    if [ "$WSI" = wayland ] && [[ "$config_content" == *autoHdr=true* ]]; then expected_chain+=" +hdr"; fi
+
     # CRASH GUARD: If vkcube died during the previous reload, abort immediately.
     if ! kill -0 "$VK_PID" 2>/dev/null; then
         echo "  [FATAL] vkcube is no longer running! Aborting test suite." >> "$STAGE_LOG"
@@ -195,8 +239,10 @@ run_stage() {
         exit 1
     fi
     
-    local start_val_lines=$(get_val_log_lines)
-    local start_stderr_lines=$(get_stderr_log_lines)
+    local start_val_lines
+    start_val_lines=$(get_val_log_lines)
+    local start_stderr_lines
+    start_stderr_lines=$(get_stderr_log_lines)
     
     echo -e "$config_content" > "$CONFIG_PATH"
     touch "$CONFIG_PATH"
@@ -205,13 +251,14 @@ run_stage() {
     # The layer checks for $VKBASALT_RELOAD_TRIGGER every frame in vkBasalt_QueuePresentKHR.
     # This is 100% reliable, works on Wayland/X11/Proton, and doesn't interfere with signal handlers.
     touch "$VKBASALT_RELOAD_TRIGGER"
-    sleep 2 # Wait for swapchain rebuild / effect chain realloc to finish
-    # Slow hosts (CI containers, a headless compositor rebuilding HDR swapchains under load) can need longer:
-    # keep waiting up to 15 s more until the trigger was consumed and the log shows what the checks below expect.
-    wait_for_stage_settled "$start_stderr_lines" "$expected_effects"
-    
-    local end_val_lines=$(get_val_log_lines)
-    local end_stderr_lines=$(get_stderr_log_lines)
+    wait_for_chain "$start_stderr_lines" "$expected_chain"
+    # Present some frames with the new chain, so messages about them still land in this stage.
+    sleep "$SETTLE"
+
+    local end_val_lines
+    end_val_lines=$(get_val_log_lines)
+    local end_stderr_lines
+    end_stderr_lines=$(get_stderr_log_lines)
     
     echo "=== Stage: $stage_name ===" >> "$STAGE_LOG"
     echo "Config Applied:" >> "$STAGE_LOG"
@@ -237,38 +284,22 @@ run_stage() {
         local new_stderr
         new_stderr=$(sed -n "$((start_stderr_lines + 1)),$((end_stderr_lines))p" "$STDERR_LOG")
         
-        if grep -qE "Rebuilding effects|CreateSwapchainKHR|config file" <<< "$new_stderr"; then
-            echo "  [OK] Config reload/swapchain rebuild detected in logs." >> "$STAGE_LOG"
+        local state
+        state="$(chain_state "$start_stderr_lines")"
+        if chain_matches "$state" "$expected_chain"; then
+            echo "  [OK] Running '$state'." >> "$STAGE_LOG"
         else
-            echo "  [WARN] No explicit reload/rebuild log detected (layer might have cached it or hotkey missed)." >> "$STAGE_LOG"
-        fi
-        
-        local effects_ok=true
-        if [ -n "$expected_effects" ]; then
-            for eff in $expected_effects; do
-                if grep -qiE "created $eff effect|current effectString $eff|falling back to plain transfer|Appended HDR Output Effect|using NitCalibrationEffect|created ReshadeEffect for $eff" <<< "$new_stderr"; then
-                    echo "  [OK] Effect '$eff' verified in logs." >> "$STAGE_LOG"
-                else
-                    echo "  [FAIL] Effect '$eff' NOT found in layer logs!" >> "$STAGE_LOG"
-                    effects_ok=false
-                fi
-            done
-        else
-            if grep -qiE "falling back to plain transfer|buildDefaultNoEffectChain|TransferEffect|effect string count: 0" <<< "$new_stderr"; then
-                echo "  [OK] Empty chain / transfer fallback verified." >> "$STAGE_LOG"
-            else
-                echo "  [WARN] Empty chain fallback not explicitly logged." >> "$STAGE_LOG"
-            fi
-        fi
-        
-        if [ "$effects_ok" = false ]; then
+            echo "  [FAIL] Expected '$expected_chain', got '$state'." >> "$STAGE_LOG"
+            echo "  ❌ $stage_name: expected '$expected_chain', got '$state'"
             STAGE_FAILURES=$((STAGE_FAILURES + 1))
         fi
         
         echo "  Relevant vkBasalt Logs:" >> "$STAGE_LOG"
         { echo "$new_stderr" | grep -E "vkBasalt (info|debug|warn|err):" | grep -vE "cursorScale|uiScale|fontScale|initImGui|ImGui DrawData|processFrame|INSERT KEY|Pure X11|before applying effect" | sed 's/^/    /' >> "$STAGE_LOG"; } || true
     else
-        echo "  [WARN] No new vkBasalt stderr logs generated." >> "$STAGE_LOG"
+        echo "  [FAIL] The layer logged nothing, the reload never happened." >> "$STAGE_LOG"
+        echo "  ❌ $stage_name: no reload"
+        STAGE_FAILURES=$((STAGE_FAILURES + 1))
     fi
     echo "" >> "$STAGE_LOG"
 }
@@ -337,7 +368,8 @@ if [ -n "$PER_GAME_CONF" ]; then
         mv "${PER_GAME_CONF}.bak" "$PER_GAME_CONF"
     fi
 else
-    echo "  [SKIP] Could not determine per-game config path from startup logs." >> "$STAGE_LOG"
+    echo "  ❌ Could not determine the per-game config path from the startup logs."
+    STAGE_FAILURES=$((STAGE_FAILURES + 1))
 fi
 
 echo "=== Scenario 10: Chain Order & Slice Routing ==="
@@ -371,7 +403,8 @@ fi
 
 if [ "${VALIDATION_AVAILABLE}" = false ]; then
     echo "⚠️  Khronos validation layer not installed; skipping validation checks."
-    exit 0
+    [ "$STAGE_FAILURES" -eq 0 ] || echo "❌ TEST FAILED: $STAGE_FAILURES stage(s), see $STAGE_LOG"
+    exit $((STAGE_FAILURES > 0))
 fi
 
 COMBINED_LOG=$(mktemp)
@@ -379,11 +412,11 @@ COMBINED_LOG=$(mktemp)
 [ -f "$STDERR_LOG" ] && cat "$STDERR_LOG" >> "$COMBINED_LOG" || true
 # VK_LOADER_DEBUG output is the only place the loader prints the layer name, and it goes to
 # vkcube's stdout, not stderr. Without this the guard below fails on a perfectly clean run.
-[ -f /tmp/vkcube_stdout.log ] && cat /tmp/vkcube_stdout.log >> "$COMBINED_LOG" || true
+[ -f "$STDOUT_LOG" ] && cat "$STDOUT_LOG" >> "$COMBINED_LOG" || true
 
 if ! grep -qi "khronos_validation" "$COMBINED_LOG"; then
   echo "WARNING: No evidence the Khronos validation layer loaded."
-  echo "Checked: $VAL_LOG, $STDERR_LOG, /tmp/vkcube_stdout.log"
+  echo "Checked: $VAL_LOG, $STDERR_LOG, $STDOUT_LOG"
   rm -f "$COMBINED_LOG"
   exit 1
 fi
@@ -401,7 +434,9 @@ if [ "$STAGE_FAILURES" -gt 0 ]; then
     echo "--------------------------------------------------------------------------------"
     cat "$STAGE_LOG"
     echo "--------------------------------------------------------------------------------"
+    echo "Logs: $OUT"
     exit 1
 fi
 
 echo "✅ All runtime transitions survived cleanly. Zero validation errors and all effects verified in logs."
+[ "$OUT_IS_TEMP" = false ] || rm -rf "$OUT"
