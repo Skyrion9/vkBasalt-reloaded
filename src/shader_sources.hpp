@@ -63,13 +63,10 @@ namespace vkBasalt
     extern const CompressedShader lut_frag;
     extern const CompressedShader lut_hdr_frag;
     extern const CompressedShader smaa_blend_frag;
-    extern const CompressedShader smaa_blend_vert;
     extern const CompressedShader smaa_edge_color_frag;
     extern const CompressedShader smaa_edge_luma_frag;
-    extern const CompressedShader smaa_edge_vert;
     extern const CompressedShader smaa_neighbor_frag;
     extern const CompressedShader smaa_neighbor_hdr_frag;
-    extern const CompressedShader smaa_neighbor_vert;
     extern const CompressedShader cmaa2_edges_comp;
     extern const CompressedShader cmaa2_dispatch_args_comp;
     extern const CompressedShader cmaa2_process_candidates_comp;

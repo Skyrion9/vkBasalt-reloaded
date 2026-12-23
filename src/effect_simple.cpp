@@ -16,6 +16,7 @@
 #include "framebuffer.hpp"
 #include "shader.hpp"
 #include "sampler.hpp"
+#include "fragment_specialization.hpp"
 #include "util.hpp"
 
 namespace vkBasalt
@@ -147,12 +148,13 @@ namespace vkBasalt
         renderPass = createRenderPass(pLogicalDevice, outputFormat, needsClear, finalLayout);
 
         descriptorSetLayouts.insert(descriptorSetLayouts.begin(), imageSamplerDescriptorSetLayout);
-        HdrSpecialization hdrSpecialization;
         if (hdrOutput) {
             hdrMetricsSetIndex = static_cast<uint32_t>(descriptorSetLayouts.size());
             descriptorSetLayouts.push_back(hdrOutput->metricsSetLayout());
-            pFragmentSpecInfo = hdrSpecialization.extend(pFragmentSpecInfo, *hdrOutput);
         }
+        FragmentSpecialization fragmentSpecialization;
+        pFragmentSpecInfo =
+            fragmentSpecialization.extend(pFragmentSpecInfo, imageExtent, hdrOutput.get());
 
         // Pass the dynamic pushConstantSize to the layout creator
         pipelineLayout = createGraphicsPipelineLayout(pLogicalDevice, descriptorSetLayouts, this->pushConstantSize);

@@ -38,27 +38,10 @@ vec3 srgb_to_linear_fast(vec3 c)
     return c * (c * (c * (c * -0.686604302 + 1.38279065) + 0.209769925) + 0.0685435086);
 }
 
-// PQ encode as a degree 7 minimax polynomial in log2 of the luminance, instead of the two pow and the division per
-// channel in linear_to_pq. Max error over 0 to 10000 nits is 0.19 of a 10 bit code value. Below 2^-32 PQ is under
-// 0.01 code values, so the clamp maps black to 0.
-vec3 linear_to_pq_fast(vec3 c)
-{
-    vec3 t = clamp(log2(max(c, vec3(0.0)) * 0.01), -32.0, 0.0);
-    vec3 r = vec3(3.2424205e-10);
-    r      = r * t + 3.82980261e-08;
-    r      = r * t + 1.65706638e-06;
-    r      = r * t + 2.88941537e-05;
-    r      = r * t + 9.00025916e-05;
-    r      = r * t - 3.72052193e-04;
-    r      = r * t + 7.33458772e-02;
-    r      = r * t + 1.00014424;
-    return r;
-}
-
 // Cheapest PQ encode, for the fast tone mapper: degree 5, off by up to 2.7 code values in dark tones. Black stays black.
-vec3 linear_to_pq_fastest(vec3 c)
+vec3 pq_encode_fastest(vec3 c)
 {
-    vec3 t = clamp(log2(max(c, vec3(0.0)) * 0.01), -28.0, 0.0);
+    vec3 t = clamp(log2(c), -28.0, 0.0);
     vec3 r = vec3(-1.3349397e-07);
     r      = r * t - 1.31389324e-05;
     r      = r * t - 4.26004117e-04;
@@ -68,9 +51,10 @@ vec3 linear_to_pq_fastest(vec3 c)
     return r;
 }
 
+// c = nits / 10000, not negative
 vec3 encodeAutoHdrPq(vec3 c)
 {
-    return (hdrToneMapperMode == HDR_TM_FAST) ? linear_to_pq_fastest(c) : linear_to_pq_fast(c);
+    return (hdrToneMapperMode == HDR_TM_FAST) ? pq_encode_fastest(c) : pq_encode_fast(c);
 }
 
 // Highlight expansion: extra gain that starts at HIGHLIGHT_START (sRGB code 124, so midtones and faces keep their
@@ -90,8 +74,9 @@ float limitToPeak(float gain, vec3 linear)
     return min(gain, metrics.targetPeak / max(max(linear.r, max(linear.g, linear.b)), 0.0001));
 }
 
-// linear: SDR color in the destination primaries, 1.0 = SDR white. luma: its luminance.
-vec3 expandSdr(vec3 linear, float luma)
+// linear: SDR color in the destination primaries, 1.0 = SDR white. luma: its luminance. The result is in units of
+// 100 nits times scale, which folds a constant factor of the encode into the gain.
+vec3 expandSdr(vec3 linear, float luma, float scale)
 {
     // AutoHDR path (SDR -> HDR). Source is SDR. 1.0 in linear space = SDR white.
     float targetWhite = metrics.targetWhite;
@@ -100,11 +85,11 @@ vec3 expandSdr(vec3 linear, float luma)
     // color by that gain keeps its hue and saturation.
     if (hdrToneMapperMode == HDR_TM_FAST) {
         float gain = targetWhite - luma * metrics.fastCompression + highlightExpansion(luma);
-        gain       = limitToPeak(gain, linear);
+        gain       = limitToPeak(gain, linear) * scale;
         linear     = mix(vec3(luma * gain), linear * gain, 1.0 - 0.10 * (luma * luma));
     } else {
         // Midtones stay proportional to the game's image, so contrast and edges around bright objects are preserved.
-        linear *= limitToPeak(targetWhite + highlightExpansion(luma), linear);
+        linear *= limitToPeak(targetWhite + highlightExpansion(luma), linear) * scale;
     }
     return linear;
 }
@@ -115,7 +100,7 @@ vec3 sdrToHdr10(vec3 c)
     c           = clamp(c, 0.0, 1.0);
     vec3 linear = (hdrToneMapperMode == HDR_TM_FAST) ? srgb_to_linear_fast(c) : srgb_to_linear(c);
     linear      = MAT_709_TO_2020 * linear;
-    return encodeAutoHdrPq(expandSdr(linear, dot(linear, LUMA_REC2020)));
+    return encodeAutoHdrPq(expandSdr(linear, dot(linear, LUMA_REC2020), 0.01));
 }
 
 #endif

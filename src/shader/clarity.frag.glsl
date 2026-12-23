@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
 #include "precision16.h"
+#include "filter_math.h"
 
 // clarity inspired optimized single-pass cross-convolution contrast
 // pure 9-tap architecture with gaussian bilateral weights and  smooth transitions
@@ -27,18 +28,14 @@ layout(location = 0) out vec4 fragColor;
 
 #include "hdr_output_begin.h"
 
-#define BILATERAL_WEIGHT(diff)           (1.0 - smoothstep(edgeThreshLow, edgeThreshHigh, abs(diff)))
-#define BILATERAL_DIFF(neighbor, weight) ((lE - neighbor) * BILATERAL_WEIGHT(lE - neighbor) * weight)
-
-#ifdef VKB_FP16
-// Packed form of BILATERAL_DIFF for four neighbors: d is the float difference lE - neighbor converted once (no
-// cancellation in half), the smoothstep weight is expanded by hand with a precomputed 1 / (high - low).
+// Bilateral difference of four neighbors: d = lE - neighbor, faded out by a smoothstep over the edge thresholds. The
+// ramp is one clamped multiply add with a precomputed 1 / (high - low). Half safe, because d is subtracted in float and
+// converted once.
 hvec4 bilateralDiff4(hvec4 d, hfloat threshLow, hfloat invThreshRange)
 {
-    hvec4 t = clamp((abs(d) - threshLow) * invThreshRange, H(0.0), H(1.0));
+    hvec4 t = clamp(abs(d) * invThreshRange - threshLow * invThreshRange, H(0.0), H(1.0));
     return d * (H(1.0) - t * t * (H(3.0) - H(2.0) * t));
 }
-#endif
 
 float getLuma(vec3 rgb)
 {
@@ -78,7 +75,8 @@ void main()
         return;
     }
 
-    float hdrNorm = isHDR ? clamp(lE, 0.18, 16.0) : 1.0;
+    float hdrNorm    = isHDR ? clamp(lE, 0.18, 16.0) : 1.0;
+    float invHdrNorm = isHDR ? 1.0 / hdrNorm : 1.0; // thresholds compare x / hdrNorm with constants
 
     // phase 1: clarity wide fetches (8 taps)
     float h1_raw = getLuma(decodeToSpatial(textureLod(img, textureCoord + vec2(step1_x, 0.0), 0.0).rgb));
@@ -92,27 +90,21 @@ void main()
     float v4_raw = getLuma(decodeToSpatial(textureLod(img, textureCoord - vec2(0.0, step2_y), 0.0).rgb));
 
     // phase 2: bilateral delta accumulation
-#ifdef VKB_FP16
     // Thresholds are spec constants, so 1 / (high - low) folds at pipeline creation.
-    hfloat hThreshLow      = hfloat(edgeThreshLow);
-    hfloat hInvThreshRange = hfloat(1.0 / max(edgeThreshHigh - edgeThreshLow, 0.0001));
-    hvec4 dStep1           = hvec4(lE - vec4(h1_raw, h2_raw, v1_raw, v2_raw));
-    hvec4 dStep2           = hvec4(lE - vec4(h3_raw, h4_raw, v3_raw, v4_raw));
-    float diff = float(dot(bilateralDiff4(dStep1, hThreshLow, hInvThreshRange), hvec4(H(0.16)))
-                       + dot(bilateralDiff4(dStep2, hThreshLow, hInvThreshRange), hvec4(H(0.04))));
-#else
-    float diff =
-        (BILATERAL_DIFF(h1_raw, 0.16) + BILATERAL_DIFF(h2_raw, 0.16) + BILATERAL_DIFF(v1_raw, 0.16)
-         + BILATERAL_DIFF(v2_raw, 0.16) + BILATERAL_DIFF(h3_raw, 0.04) + BILATERAL_DIFF(h4_raw, 0.04)
-         + BILATERAL_DIFF(v3_raw, 0.04) + BILATERAL_DIFF(v4_raw, 0.04));
-#endif
+    hfloat threshLow      = hfloat(edgeThreshLow);
+    hfloat invThreshRange = hfloat(1.0 / max(edgeThreshHigh - edgeThreshLow, 0.0001));
+    hvec4 dStep1          = hvec4(lE - vec4(h1_raw, h2_raw, v1_raw, v2_raw));
+    hvec4 dStep2          = hvec4(lE - vec4(h3_raw, h4_raw, v3_raw, v4_raw));
+    float diff            = float(
+        dot(bilateralDiff4(dStep1, threshLow, invThreshRange), hvec4(H(0.16)))
+        + dot(bilateralDiff4(dStep2, threshLow, invThreshRange), hvec4(H(0.04))));
 
     // phase 3: clarity gates and s-curve
-    diff *= smoothstep(0.006 * hdrNorm, 0.018 * hdrNorm, abs(diff));
+    diff *= smoothRamp(0.006, 0.018, abs(diff) * invHdrNorm);
 
     float distFromMidSq;
     if (isHDR) {
-        float shadowProtect = smoothstep(0.0, 0.18, lE);
+        float shadowProtect = smoothRamp(0.0, 0.18, lE);
         diff *= shadowProtect;
         distFromMidSq = 0.0;
     } else {
@@ -123,17 +115,17 @@ void main()
 
     diff = clamp(diff, -0.02 * hdrNorm, 0.15 * hdrNorm);
 
-    float blendMask = clamp(0.5 + diff / hdrNorm, 0.0, 1.0);
+    float blendMask = clamp(0.5 + diff * invHdrNorm, 0.0, 1.0);
     float sharpLuma = applyBlendMode(lE, blendMask, hdrNorm);
 
     if (blendIfDark > 0 || blendIfLight < 255) {
-        float blendIfD = ((float(blendIfDark) / 255.0) + 0.0001) * hdrNorm;
-        float blendIfL = ((float(blendIfLight) / 255.0) - 0.0001) * hdrNorm;
+        float blendIfD = (float(blendIfDark) / 255.0) + 0.0001;
+        float blendIfL = (float(blendIfLight) / 255.0) - 0.0001;
 
-        float mixVal = lE;
+        float mixVal = lE * invHdrNorm;
         float mask   = 1.0;
-        if (blendIfDark > 0) mask = smoothstep(blendIfD * 0.8, blendIfD * 1.2, mixVal);
-        if (blendIfLight < 255) mask *= 1.0 - smoothstep(blendIfL * 0.8, blendIfL * 1.2, mixVal);
+        if (blendIfDark > 0) mask = smoothRamp(blendIfD * 0.8, blendIfD * 1.2, mixVal);
+        if (blendIfLight < 255) mask *= 1.0 - smoothRamp(blendIfL * 0.8, blendIfL * 1.2, mixVal);
         sharpLuma = mix(lE, sharpLuma, mask);
     }
 

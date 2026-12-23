@@ -31,6 +31,7 @@
 #include "util.hpp"
 #include "shader_sources.hpp"
 #include "format.hpp"
+#include "fragment_specialization.hpp"
 
 namespace vkBasalt
 {
@@ -205,15 +206,14 @@ namespace vkBasalt
         mapEntries.push_back(
             {.constantID = 65535, .offset = offsetof(SmaaOptions, colorSpaceMode), .size = sizeof(int32_t)});
 
-        createShaderModule(pLogicalDevice, smaa_edge_vert, &edgeVertexModule);
+        // The passes compute their sampling offsets per pixel, so all three share the plain full screen triangle.
+        createShaderModule(pLogicalDevice, full_screen_triangle_vert, &vertexModule);
         bool useColorEdgeDetection = (edgeDetection == "color");
         const auto& shaderCode =
             decompressShaderCached(useColorEdgeDetection ? smaa_edge_color_frag : smaa_edge_luma_frag);
         createShaderModule(pLogicalDevice, shaderCode, &edgeFragmentModule);
 
-        createShaderModule(pLogicalDevice, smaa_blend_vert, &blendVertexModule);
         createShaderModule(pLogicalDevice, smaa_blend_frag, &blendFragmentModule);
-        createShaderModule(pLogicalDevice, smaa_neighbor_vert, &neighborVertexModule);
         createShaderModule(
             pLogicalDevice, hdrOutput ? smaa_neighbor_hdr_frag : smaa_neighbor_frag, &neighborFragmentModule);
 
@@ -232,21 +232,21 @@ namespace vkBasalt
         specializationInfo.dataSize      = sizeof(smaaOptions);
         specializationInfo.pData         = &smaaOptions;
 
+        FragmentSpecialization fragmentSpecialization;
+        VkSpecializationInfo* pFragmentSpecInfo =
+            fragmentSpecialization.extend(&specializationInfo, imageExtent, hdrOutput.get());
+
         edgePipeline = createGraphicsPipeline(
-            pLogicalDevice, edgeVertexModule, &specializationInfo, "main", edgeFragmentModule, &specializationInfo,
-            "main", imageExtent, unormRenderPass, pipelineLayout);
+            pLogicalDevice, vertexModule, nullptr, "main", edgeFragmentModule, pFragmentSpecInfo, "main", imageExtent,
+            unormRenderPass, pipelineLayout);
 
         blendPipeline = createGraphicsPipeline(
-            pLogicalDevice, blendVertexModule, &specializationInfo, "main", blendFragmentModule, &specializationInfo,
-            "main", imageExtent, unormRenderPass, pipelineLayout);
-
-        HdrSpecialization hdrSpecialization;
-        VkSpecializationInfo* pNeighborSpecInfo =
-            hdrOutput ? hdrSpecialization.extend(&specializationInfo, *hdrOutput) : &specializationInfo;
+            pLogicalDevice, vertexModule, nullptr, "main", blendFragmentModule, pFragmentSpecInfo, "main", imageExtent,
+            unormRenderPass, pipelineLayout);
 
         neighborPipeline = createGraphicsPipeline(
-            pLogicalDevice, neighborVertexModule, &specializationInfo, "main", neighborFragmentModule,
-            pNeighborSpecInfo, "main", imageExtent, renderPass, pipelineLayout);
+            pLogicalDevice, vertexModule, nullptr, "main", neighborFragmentModule, pFragmentSpecInfo, "main",
+            imageExtent, renderPass, pipelineLayout);
 
         std::vector<std::vector<VkImageView>> imageViewsVector = {
             inputImageViews, edgeImageViews, std::vector<VkImageView>(inputImageViews.size(), areaImageView),
@@ -520,11 +520,9 @@ namespace vkBasalt
         pLogicalDevice->vkd.DestroyDescriptorSetLayout(
             pLogicalDevice->device, imageSamplerDescriptorSetLayout, nullptr);
 
-        pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, edgeVertexModule, nullptr);
+        pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, vertexModule, nullptr);
         pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, edgeFragmentModule, nullptr);
-        pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, blendVertexModule, nullptr);
         pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, blendFragmentModule, nullptr);
-        pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, neighborVertexModule, nullptr);
         pLogicalDevice->vkd.DestroyShaderModule(pLogicalDevice->device, neighborFragmentModule, nullptr);
 
         pLogicalDevice->vkd.DestroyDescriptorPool(pLogicalDevice->device, descriptorPool, nullptr);

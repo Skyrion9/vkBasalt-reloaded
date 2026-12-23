@@ -32,13 +32,10 @@
 #include "lut.frag.h"
 #include "lut_hdr.frag.h"
 #include "smaa_blend.frag.h"
-#include "smaa_blend.vert.h"
 #include "smaa_edge_color.frag.h"
 #include "smaa_edge_luma.frag.h"
-#include "smaa_edge.vert.h"
 #include "smaa_neighbor.frag.h"
 #include "smaa_neighbor_hdr.frag.h"
-#include "smaa_neighbor.vert.h"
 #include "cmaa2_edges.comp.h"
 #include "cmaa2_dispatch_args.comp.h"
 #include "cmaa2_process_candidates.comp.h"
@@ -140,10 +137,6 @@ namespace vkBasalt
         .data           = smaa_blend_frag_zst,
         .compressedSize = sizeof(smaa_blend_frag_zst),
         .originalSize   = smaa_blend_frag_spirv_size};
-    const CompressedShader smaa_blend_vert = {
-        .data           = smaa_blend_vert_zst,
-        .compressedSize = sizeof(smaa_blend_vert_zst),
-        .originalSize   = smaa_blend_vert_spirv_size};
     const CompressedShader smaa_edge_color_frag = {
         .data           = smaa_edge_color_frag_zst,
         .compressedSize = sizeof(smaa_edge_color_frag_zst),
@@ -152,10 +145,6 @@ namespace vkBasalt
         .data           = smaa_edge_luma_frag_zst,
         .compressedSize = sizeof(smaa_edge_luma_frag_zst),
         .originalSize   = smaa_edge_luma_frag_spirv_size};
-    const CompressedShader smaa_edge_vert = {
-        .data           = smaa_edge_vert_zst,
-        .compressedSize = sizeof(smaa_edge_vert_zst),
-        .originalSize   = smaa_edge_vert_spirv_size};
     const CompressedShader smaa_neighbor_hdr_frag = {
         .data           = smaa_neighbor_hdr_frag_zst,
         .compressedSize = sizeof(smaa_neighbor_hdr_frag_zst),
@@ -164,10 +153,6 @@ namespace vkBasalt
         .data           = smaa_neighbor_frag_zst,
         .compressedSize = sizeof(smaa_neighbor_frag_zst),
         .originalSize   = smaa_neighbor_frag_spirv_size};
-    const CompressedShader smaa_neighbor_vert = {
-        .data           = smaa_neighbor_vert_zst,
-        .compressedSize = sizeof(smaa_neighbor_vert_zst),
-        .originalSize   = smaa_neighbor_vert_spirv_size};
     const CompressedShader cmaa2_edges_comp = {
         .data           = cmaa2_edges_comp_zst,
         .compressedSize = sizeof(cmaa2_edges_comp_zst),

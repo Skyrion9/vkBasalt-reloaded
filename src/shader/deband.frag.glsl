@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
+#include "filter_math.h"
 
 /**
 Deband shader by haasn
@@ -117,9 +118,11 @@ void main()
     float maxRGB  = max(ori.r, max(ori.g, ori.b));
     float hdrNorm = isHDR ? clamp(maxRGB, 0.18, 16.0) : 1.0;
 
-    avgdiff *= hdrNorm;
-    maxdiff *= hdrNorm;
-    middiff *= hdrNorm;
+    // 3 / threshold, so each selection factor below is one clamped multiply add.
+    float invHdrNorm = isHDR ? 1.0 / hdrNorm : 1.0;
+    float avgScale   = 3.0 / avgdiff * invHdrNorm;
+    float maxScale   = 3.0 / maxdiff * invHdrNorm;
+    float midScale   = 3.0 / middiff * invHdrNorm;
 
     const int drandom = 436;
 
@@ -146,17 +149,14 @@ void main()
 
         analyze_pixels(res, img, texcoord, pt, o, ref_avg, ref_avg_diff, ref_max_diff, ref_mid_diff1, ref_mid_diff2);
 
-        vec3 ref_avg_diff_threshold = vec3(avgdiff * i);
-        vec3 ref_max_diff_threshold = vec3(maxdiff * i);
-        vec3 ref_mid_diff_threshold = vec3(middiff * i);
+        float inv_i = 1.0 / float(i); // thresholds grow with the ring
 
         // Fuzzy logic based pixel selection
-        vec3 factor =
-            pow(clamp(3.0 * (1.0 - ref_avg_diff / ref_avg_diff_threshold), 0, 1)
-                    * clamp(3.0 * (1.0 - ref_max_diff / ref_max_diff_threshold), 0, 1)
-                    * clamp(3.0 * (1.0 - ref_mid_diff1 / ref_mid_diff_threshold), 0, 1)
-                    * clamp(3.0 * (1.0 - ref_mid_diff2 / ref_mid_diff_threshold), 0, 1),
-                vec3(0.1));
+        vec3 factor = pow(
+            clamp(3.0 - ref_avg_diff * (avgScale * inv_i), 0, 1) * clamp(3.0 - ref_max_diff * (maxScale * inv_i), 0, 1)
+                * clamp(3.0 - ref_mid_diff1 * (midScale * inv_i), 0, 1)
+                * clamp(3.0 - ref_mid_diff2 * (midScale * inv_i), 0, 1),
+            vec3(0.1));
 
         res = mix(res, ref_avg, factor);
         h   = permute(h);

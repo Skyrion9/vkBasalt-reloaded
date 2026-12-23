@@ -34,6 +34,7 @@ vkBasalt_src = [
     'effect_nit_calibration.cpp',
     'auto_hdr_analyzer.cpp',
     'hdr_detect.cpp',
+    'fragment_specialization.cpp',
     'hdr_output.cpp',
     'display_info.cpp',
     'fake_image_tracker.cpp',

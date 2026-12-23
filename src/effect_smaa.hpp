@@ -79,11 +79,9 @@ namespace vkBasalt
         VkImageView searchImageView;
         VkDescriptorSetLayout imageSamplerDescriptorSetLayout;
         VkDescriptorPool descriptorPool;
-        VkShaderModule edgeVertexModule{};
+        VkShaderModule vertexModule{}; // shared by all three passes
         VkShaderModule edgeFragmentModule{};
-        VkShaderModule blendVertexModule{};
         VkShaderModule blendFragmentModule{};
-        VkShaderModule neighborVertexModule{};
         VkShaderModule neighborFragmentModule{};
         VkRenderPass renderPass;
         VkRenderPass unormRenderPass;

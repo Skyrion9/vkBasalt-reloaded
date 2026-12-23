@@ -26,6 +26,7 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
 #include "precision16.h"
+#include "filter_math.h"
 
 // clarity rcas: hybrid macro-contrast and robust micro-sharpening
 // comes with various artifacting protections, film grain.
@@ -66,18 +67,14 @@ layout(location = 0) out vec4 fragColor;
 
 #include "hdr_output_begin.h"
 
-#define BILATERAL_WEIGHT(diff) (1.0 - smoothstep(edgeThreshLow * hdrNorm, edgeThreshHigh * hdrNorm, abs(diff)))
-#define BILATERAL_DIFF(neighbor, weight) ((lE - neighbor) * BILATERAL_WEIGHT(lE - neighbor) * weight)
-
-#ifdef VKB_FP16
-// Packed form of BILATERAL_DIFF for four neighbors: d is the float difference lE - neighbor converted once (no
-// cancellation in half), the smoothstep weight is expanded by hand with a precomputed 1 / (high - low).
+// Bilateral difference of four neighbors: d = lE - neighbor, faded out by a smoothstep over the edge thresholds. The
+// ramp is one clamped multiply add with a precomputed 1 / (high - low). Half safe, because d is subtracted in float and
+// converted once.
 hvec4 bilateralDiff4(hvec4 d, hfloat threshLow, hfloat invThreshRange)
 {
-    hvec4 t = clamp((abs(d) - threshLow) * invThreshRange, H(0.0), H(1.0));
+    hvec4 t = clamp(abs(d) * invThreshRange - threshLow * invThreshRange, H(0.0), H(1.0));
     return d * (H(1.0) - t * t * (H(3.0) - H(2.0) * t));
 }
-#endif
 
 float getLuma(vec3 rgb)
 {
@@ -117,20 +114,42 @@ void main()
         return;
     }
 
-    float hdrNorm = isHDR ? clamp(lE, 0.18, 16.0) : 1.0;
+    float hdrNorm    = isHDR ? clamp(lE, 0.18, 16.0) : 1.0;
+    float invHdrNorm = isHDR ? 1.0 / hdrNorm : 1.0;
 
     // phase 1: rcas 5-tap cross fetches
-    vec3 b = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(0, -1)).rgb);
-    vec3 d = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(-1, 0)).rgb);
-    vec3 f = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(1, 0)).rgb);
-    vec3 h = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(0, 1)).rgb);
+    Taps3x3 taps = getTaps3x3(textureCoord);
+    vec3 b       = decodeToSpatial(textureLod(img, vec2(taps.x.y, taps.y.x), 0.0).rgb);
+    vec3 d       = decodeToSpatial(textureLod(img, vec2(taps.x.x, taps.y.y), 0.0).rgb);
+    vec3 f       = decodeToSpatial(textureLod(img, vec2(taps.x.z, taps.y.y), 0.0).rgb);
+    vec3 h       = decodeToSpatial(textureLod(img, vec2(taps.x.y, taps.y.z), 0.0).rgb);
 
     float lB = getLuma(b);
     float lD = getLuma(d);
     float lF = getLuma(f);
     float lH = getLuma(h);
 
-    // phase 2: clarity wide fetches (early to hide latency)
+    // phase 3: native rgb rcas math and local contrast
+    vec3 mnRGB = min5(b, d, f, h, e);
+
+    vec3 mxRGB = max5(b, d, f, h, e);
+
+    float localContrast = getLuma(mxRGB) - getLuma(mnRGB);
+
+    // All masks below compare localContrast / hdrNorm with constants.
+    float lcN          = localContrast * invHdrNorm;
+    float lowFreqFade  = smoothRamp(0.01, 0.05, lcN);
+    float highFreqFade = 1.0 - smoothRamp(0.35, 0.65, lcN);
+    float bandPassMask = lowFreqFade * highFreqFade;
+
+    vec3 delta      = 4.0 * e - (b + d + f + h);
+    vec3 sharpDelta = delta * rcasSharpness;
+    vec3 safeDelta  = clamp(sharpDelta, mnRGB - e, mxRGB - e);
+
+    vec3 casDeltaRGB = safeDelta * rcasStrength * bandPassMask;
+    if (isHDR) casDeltaRGB *= 0.5; // HDR scale for CAS delta
+
+    // phase 2: clarity wide fetches, right before their use to keep fewer registers alive
     float h1_raw = getLuma(decodeToSpatial(textureLod(img, textureCoord + vec2(step1_x, 0.0), 0.0).rgb));
     float h2_raw = getLuma(decodeToSpatial(textureLod(img, textureCoord - vec2(step1_x, 0.0), 0.0).rgb));
     float h3_raw = getLuma(decodeToSpatial(textureLod(img, textureCoord + vec2(step2_x, 0.0), 0.0).rgb));
@@ -141,79 +160,40 @@ void main()
     float v3_raw = getLuma(decodeToSpatial(textureLod(img, textureCoord + vec2(0.0, step2_y), 0.0).rgb));
     float v4_raw = getLuma(decodeToSpatial(textureLod(img, textureCoord - vec2(0.0, step2_y), 0.0).rgb));
 
-    // phase 3: native rgb rcas math and local contrast
-    vec3 mnRGB = min(min(b, d), min(f, h));
-    mnRGB      = min(mnRGB, e);
-
-    vec3 mxRGB = max(max(b, d), max(f, h));
-    mxRGB      = max(mxRGB, e);
-
-    float localContrast = getLuma(mxRGB) - getLuma(mnRGB);
-
-#ifdef VKB_FP16
-    // Four masks share the localContrast input: one packed smoothstep on contrast / hdrNorm (same as scaling the
-    // edges by hdrNorm). x = lowFreqFade, y = highFreqFade edge, z = texturePenalty, w = edgeProtection edge.
-    hfloat hLc         = hfloat(isHDR ? localContrast / hdrNorm : localContrast);
-    hvec4 lcMask       = smoothstep(hvec4(H(0.01), H(0.35), H(0.4), H(0.15)), hvec4(H(0.05), H(0.65), H(0.8), H(0.35)), hvec4(hLc));
-    float bandPassMask = float(lcMask.x * (H(1.0) - lcMask.y));
-#else
-    float lowFreqFade  = smoothstep(0.01 * hdrNorm, 0.05 * hdrNorm, localContrast);
-    float highFreqFade = 1.0 - smoothstep(0.35 * hdrNorm, 0.65 * hdrNorm, localContrast);
-    float bandPassMask = lowFreqFade * highFreqFade;
-#endif
-
-    vec3 delta      = 4.0 * e - (b + d + f + h);
-    vec3 sharpDelta = delta * rcasSharpness;
-    vec3 safeDelta  = clamp(sharpDelta, mnRGB - e, mxRGB - e);
-
-    vec3 casDeltaRGB = safeDelta * rcasStrength * bandPassMask;
-    if (isHDR) casDeltaRGB *= 0.5; // HDR scale for CAS delta
-
     // phase 4: bilateral delta accumulation (5-tap anchored)
-#ifdef VKB_FP16
-    hfloat hThreshLow      = hfloat(edgeThreshLow * hdrNorm);
-    hfloat hInvThreshRange = hfloat(1.0 / max((edgeThreshHigh - edgeThreshLow) * hdrNorm, 0.0001));
-    hvec4 dCross           = hvec4(lE - vec4(lB, lD, lF, lH));
-    hvec4 dStep1           = hvec4(lE - vec4(h1_raw, h2_raw, v1_raw, v2_raw));
-    hvec4 dStep2           = hvec4(lE - vec4(h3_raw, h4_raw, v3_raw, v4_raw));
-    float diff = float(dot(bilateralDiff4(dCross, hThreshLow, hInvThreshRange), hvec4(H(2.0)))
-                       + dot(bilateralDiff4(dStep1, hThreshLow, hInvThreshRange), hvec4(H(0.5)))
-                       + dot(bilateralDiff4(dStep2, hThreshLow, hInvThreshRange), hvec4(H(0.25))))
-                 * 0.0625;
-#else
-    float diff = (BILATERAL_DIFF(lB, 2.0) + BILATERAL_DIFF(lD, 2.0) + BILATERAL_DIFF(lF, 2.0) + BILATERAL_DIFF(lH, 2.0)
-                  + BILATERAL_DIFF(h1_raw, 0.5) + BILATERAL_DIFF(h2_raw, 0.5) + BILATERAL_DIFF(v1_raw, 0.5)
-                  + BILATERAL_DIFF(v2_raw, 0.5) + BILATERAL_DIFF(h3_raw, 0.25) + BILATERAL_DIFF(h4_raw, 0.25)
-                  + BILATERAL_DIFF(v3_raw, 0.25) + BILATERAL_DIFF(v4_raw, 0.25))
-                 / 16.0;
-#endif
+    hfloat threshLow      = hfloat(edgeThreshLow * hdrNorm);
+    hfloat invThreshRange = hfloat(invHdrNorm / max(edgeThreshHigh - edgeThreshLow, 0.0001));
+    hvec4 dCross          = hvec4(lE - vec4(lB, lD, lF, lH));
+    hvec4 dStep1          = hvec4(lE - vec4(h1_raw, h2_raw, v1_raw, v2_raw));
+    hvec4 dStep2          = hvec4(lE - vec4(h3_raw, h4_raw, v3_raw, v4_raw));
+    float diff            = float(
+                                dot(bilateralDiff4(dCross, threshLow, invThreshRange), hvec4(H(2.0)))
+                                + dot(bilateralDiff4(dStep1, threshLow, invThreshRange), hvec4(H(0.5)))
+                                + dot(bilateralDiff4(dStep2, threshLow, invThreshRange), hvec4(H(0.25))))
+                            * 0.0625;
 
     // phase 5: clarity gates and s-curve
     diff *= bandPassMask;
 
-#ifdef VKB_FP16
-    float texturePenalty = float(lcMask.z);
-#else
-    float texturePenalty = smoothstep(0.4 * hdrNorm, 0.8 * hdrNorm, localContrast);
-#endif
+    float texturePenalty = smoothRamp(0.4, 0.8, lcN);
     diff *= (1.0 - texturePenalty * 0.5);
 
     float maxCenterRGB    = max(max(e.r, e.g), e.b);
     float minCenterRGB    = min(min(e.r, e.g), e.b);
     float localSaturation = maxCenterRGB - minCenterRGB;
-    float saturationGuard = 1.0 - smoothstep(0.4 * hdrNorm, 0.9 * hdrNorm, localSaturation);
+    float saturationGuard = 1.0 - smoothRamp(0.4, 0.9, localSaturation * invHdrNorm);
     diff *= saturationGuard;
 
     float maxNeighborLuma    = max(max(lB, lH), max(lD, lF));
     float brightnessContrast = maxNeighborLuma - lE;
-    float edgeProximityGuard = 1.0 - smoothstep(0.0, 0.15 * hdrNorm, brightnessContrast);
+    float edgeProximityGuard = 1.0 - smoothRamp(0.0, 0.15, brightnessContrast * invHdrNorm);
 
-    float darkSmearGuard = isHDR ? (1.0 - smoothstep(0.0, 0.18, lE)) : (1.0 - min(lE, 1.0));
+    float darkSmearGuard = isHDR ? (1.0 - smoothRamp(0.0, 0.18, lE)) : (1.0 - min(lE, 1.0));
     float combinedGuard  = min(darkSmearGuard, edgeProximityGuard);
     diff                 = diff > 0.0 ? diff : diff * combinedGuard;
 
     if (isHDR) {
-        float shadowProtect = smoothstep(0.0, 0.18, lE);
+        float shadowProtect = smoothRamp(0.0, 0.18, lE);
         diff *= shadowProtect;
     } else {
         float lumaDev       = lE - 0.5;
@@ -223,15 +203,16 @@ void main()
 
     diff = clamp(diff, -0.15 * hdrNorm, 0.15 * hdrNorm);
 
-    float blendMask = clamp(0.5 + diff / hdrNorm, 0.0, 1.0);
+    float blendMask = clamp(0.5 + diff * invHdrNorm, 0.0, 1.0);
     float sharpLuma = applyBlendMode(lE, blendMask, hdrNorm);
 
     if (blendIfDark > 0 || blendIfLight < 255) {
-        float blendIfD = ((float(blendIfDark) / 255.0) + 0.0001) * hdrNorm;
-        float blendIfL = ((float(blendIfLight) / 255.0) - 0.0001) * hdrNorm;
+        float blendIfD = (float(blendIfDark) / 255.0) + 0.0001;
+        float blendIfL = (float(blendIfLight) / 255.0) - 0.0001;
+        float lEN      = lE * invHdrNorm;
         float mask     = 1.0;
-        if (blendIfDark > 0) mask = smoothstep(blendIfD * 0.8, blendIfD * 1.2, lE);
-        if (blendIfLight < 255) mask *= 1.0 - smoothstep(blendIfL * 0.8, blendIfL * 1.2, lE);
+        if (blendIfDark > 0) mask = smoothRamp(blendIfD * 0.8, blendIfD * 1.2, lEN);
+        if (blendIfLight < 255) mask *= 1.0 - smoothRamp(blendIfL * 0.8, blendIfL * 1.2, lEN);
         sharpLuma = mix(lE, sharpLuma, mask);
     }
 
@@ -241,8 +222,8 @@ void main()
 
     vec3 rgbRange        = mxRGB - mnRGB;
     float maxChromaRange = max(max(rgbRange.r, rgbRange.g), rgbRange.b);
-    float chromaNoise    = (localContrast < 0.3 * hdrNorm) ? max(0.0, maxChromaRange - localContrast) : 0.0;
-    float chromaPenalty  = smoothstep(0.05 * hdrNorm, 0.2 * hdrNorm, chromaNoise);
+    float chromaNoise    = (lcN < 0.3) ? max(0.0, maxChromaRange - localContrast) : 0.0;
+    float chromaPenalty  = smoothRamp(0.05, 0.2, chromaNoise * invHdrNorm);
     casDeltaRGB *= (1.0 - chromaPenalty * 0.8);
 
     vec3 finalColor = clarityColor + casDeltaRGB;
@@ -256,12 +237,8 @@ void main()
     float avgLuma   = (lB + lD + lF + lH) * 0.25;
     float isolation = abs(lE - avgLuma);
 
-#ifdef VKB_FP16
-    float edgeProtection = float(H(1.0) - lcMask.w);
-#else
-    float edgeProtection = 1.0 - smoothstep(0.15 * hdrNorm, 0.35 * hdrNorm, localContrast);
-#endif
-    float shimmerMask = smoothstep(0.05 * hdrNorm, 0.15 * hdrNorm, isolation) * (1.0 - texturePenalty) * edgeProtection;
+    float edgeProtection = 1.0 - smoothRamp(0.15, 0.35, lcN);
+    float shimmerMask    = smoothRamp(0.05, 0.15, isolation * invHdrNorm) * (1.0 - texturePenalty) * edgeProtection;
 
     float finalLuma = getLuma(finalColor);
     if (shimmerMask > 0.0) {
@@ -298,20 +275,20 @@ void main()
     // phase 9: perceptual film grain
     float finalGrainIntensity = 0.0;
     if (enableFilmGrain == 1) {
-        float normalizedLuma = isHDR ? finalLuma / max(hdrNorm, 0.0001) : finalLuma;
+        float normalizedLuma = isHDR ? finalLuma * invHdrNorm : finalLuma;
         float lumaForGrain   = clamp(normalizedLuma * 0.5, 0.0, 1.0);
         float hvsLumaWeight  = 4.0 * lumaForGrain * (1.0 - lumaForGrain);
 
         float baseFloor    = 0.15;
-        float textureBoost = smoothstep(0.02 * hdrNorm, 0.12 * hdrNorm, localContrast) * 0.85;
+        float textureBoost = smoothRamp(0.02, 0.12, lcN) * 0.85;
         float spatialGrain = baseFloor + textureBoost;
 
-        float edgeFade = 1.0 - smoothstep(0.2 * hdrNorm, 0.5 * hdrNorm, localContrast);
+        float edgeFade = 1.0 - smoothRamp(0.2, 0.5, lcN);
 
         float clarityDelta        = abs(sharpLuma - lE);
         float casDelta            = length(casDeltaRGB);
         float sharpeningIntensity = max(clarityDelta, casDelta);
-        float sharpeningFade      = 1.0 - smoothstep(0.2 * hdrNorm, 0.8 * hdrNorm, sharpeningIntensity);
+        float sharpeningFade      = 1.0 - smoothRamp(0.2, 0.8, sharpeningIntensity * invHdrNorm);
 
         float perceptualMask = hvsLumaWeight * spatialGrain * edgeFade * sharpeningFade;
         float finalMask      = max(perceptualMask, filmGrainMinimum * hvsLumaWeight);

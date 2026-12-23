@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
+#include "filter_math.h"
 
 /*
   Image sharpening filter from GeForce Experience. Provided by NVIDIA Corporation.
@@ -73,18 +74,19 @@ void main()
     //  a (x) b
     //  g  c  f
 
-    vec4 x_raw = textureLod0(img, textureCoord);
+    Taps3x3 taps = getTaps3x3(textureCoord);
+    vec4 x_raw   = textureLod0(img, textureCoord);
     vec3 x     = decodeToSpatial(x_raw.rgb);
 
-    vec3 a = decodeToSpatial(textureLod0Offset(img, textureCoord, ivec2(-1, 0)).rgb);
-    vec3 b = decodeToSpatial(textureLod0Offset(img, textureCoord, ivec2(1, 0)).rgb);
-    vec3 c = decodeToSpatial(textureLod0Offset(img, textureCoord, ivec2(0, 1)).rgb);
-    vec3 d = decodeToSpatial(textureLod0Offset(img, textureCoord, ivec2(0, -1)).rgb);
+    vec3 a = decodeToSpatial(textureLod(img, vec2(taps.x.x, taps.y.y), 0.0).rgb);
+    vec3 b = decodeToSpatial(textureLod(img, vec2(taps.x.z, taps.y.y), 0.0).rgb);
+    vec3 c = decodeToSpatial(textureLod(img, vec2(taps.x.y, taps.y.z), 0.0).rgb);
+    vec3 d = decodeToSpatial(textureLod(img, vec2(taps.x.y, taps.y.x), 0.0).rgb);
 
-    vec3 e = decodeToSpatial(textureLod0Offset(img, textureCoord, ivec2(-1, -1)).rgb);
-    vec3 f = decodeToSpatial(textureLod0Offset(img, textureCoord, ivec2(1, 1)).rgb);
-    vec3 g = decodeToSpatial(textureLod0Offset(img, textureCoord, ivec2(-1, 1)).rgb);
-    vec3 h = decodeToSpatial(textureLod0Offset(img, textureCoord, ivec2(1, -1)).rgb);
+    vec3 e = decodeToSpatial(textureLod(img, vec2(taps.x.x, taps.y.x), 0.0).rgb);
+    vec3 f = decodeToSpatial(textureLod(img, vec2(taps.x.z, taps.y.z), 0.0).rgb);
+    vec3 g = decodeToSpatial(textureLod(img, vec2(taps.x.x, taps.y.z), 0.0).rgb);
+    vec3 h = decodeToSpatial(textureLod(img, vec2(taps.x.z, taps.y.x), 0.0).rgb);
 
     float lx = GetLuma(x);
 
@@ -100,23 +102,21 @@ void main()
 
     // HDR adaptation luminance: reference level for threshold scaling. SDR -> 1.0 (no-op).
     float hdrNorm = isHDR ? clamp(lx, 0.18, 16.0) : 1.0;
-    // cross min/max
-    const float ncmin = min(min(le, lf), min(lg, lh));
-    const float ncmax = max(max(le, lf), max(lg, lh));
-
     // plus min/max
-    float npmin = min(min(min(la, lb), min(lc, ld)), lx);
-    float npmax = max(max(max(la, lb), max(lc, ld)), lx);
+    float npmin = min5(la, lb, lc, ld, lx);
+    float npmax = max5(la, lb, lc, ld, lx);
 
-    // compute "soft" local dynamic range -- average of 3x3 and plus shape
-    float lmin = 0.5 * min(ncmin, npmin) + 0.5 * npmin;
-    float lmax = 0.5 * max(ncmax, npmax) + 0.5 * npmax;
+    // compute "soft" local dynamic range: sum of 3x3 and plus shape. Upstream takes the average; the factor 2 is folded
+    // into the constants below.
+    float lmin2 = min5(npmin, le, lf, lg, lh) + npmin;
+    float lmax2 = max5(npmax, le, lf, lg, lh) + npmax;
 
     // compute local contrast enhancement kernel, scale kLowBlock with hdrNorm so shadow protection adapts to HDR luminance
-    float lw = lmin / (lmax + kLowBlock * hdrNorm);
+    float lw = lmin2 / (lmax2 + 2.0 * kLowBlock * hdrNorm);
     // Scale kHighBlock with hdrNorm so highlight fall-off adapts to HDR luminance
-    float kHighBlockScaled = kHighBlock * hdrNorm;
-    float hw = Square(1.0 - Square(max(lmax - kHighBlockScaled, 0.0) / max(hdrNorm - kHighBlockScaled, 0.0001)));
+    float invHdrNorm = isHDR ? 1.0 / hdrNorm : 1.0;
+    float hw         = Square(
+        1.0 - Square(max(lmax2 * (0.5 / (1.0 - kHighBlock)) * invHdrNorm - kHighBlock / (1.0 - kHighBlock), 0.0)));
 
     // noise suppression
     // Note: Ensure that the denoiseFactor is in the range of (10, 1000) on the CPU-side prior to launching this shader.
@@ -127,7 +127,7 @@ void main()
     // where kernelDenoise is the value to be passed in to this shader (the amount of noise suppression is inversely proportional to this value),
     //       denoise is the value chosen by the user, in the range (0, 1)
     const float kernelDenoise = 1.0 / (kDenoiseMin + (kDenoiseMax - kDenoiseMin) * denoise);
-    const float nw            = Square((lmax - lmin) * kernelDenoise);
+    const float nw            = Square((lmax2 - lmin2) * (0.5 * kernelDenoise));
 
     // pick conservative boost
     const float boost = min(min(lw, hw), nw);
@@ -143,15 +143,7 @@ void main()
     const float kernelSharpness = kSharpnessMin + (kSharpnessMax - kSharpnessMin) * sharpen;
     const float k               = boost * kernelSharpness;
 
-    float accum = lx;
-    accum += la * k;
-    accum += lb * k;
-    accum += lc * k;
-    accum += ld * k;
-    accum += le * (k * 0.5);
-    accum += lf * (k * 0.5);
-    accum += lg * (k * 0.5);
-    accum += lh * (k * 0.5);
+    float accum = lx + k * ((la + lb + lc + ld) + 0.5 * (le + lf + lg + lh));
 
     // normalize (divide the accumulator by the sum of convolution weights)
     accum /= 1.0 + 6.0 * k;

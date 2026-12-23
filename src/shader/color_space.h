@@ -16,7 +16,8 @@ const bool isHDR = (colorSpaceMode != CSP_SDR_SRGB && colorSpaceMode != CSP_DISP
 // sRGB Transfer Functions
 vec3 srgb_to_linear(vec3 c)
 {
-    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+    // (c + 0.055) / 1.055 as one multiply add
+    return mix(c / 12.92, pow(c * (1.0 / 1.055) + (0.055 / 1.055), vec3(2.4)), greaterThanEqual(c, vec3(0.04045)));
 }
 vec3 linear_to_srgb(vec3 c)
 {
@@ -41,6 +42,23 @@ vec3 linear_to_pq(vec3 c)
 {
     vec3 L = pow(max(c / 100.0, vec3(0.0)), vec3(PQ_M1));
     return pow((PQ_C1 + PQ_C2 * L) / (vec3(1.0) + PQ_C3 * L), vec3(PQ_M2));
+}
+
+// Encode of c = nits / 10000, which must not be negative: degree 7 minimax polynomial in log2 of the luminance, instead of
+// the two pow and the division per channel in linear_to_pq. Max error over 0 to 10000 nits is 0.19 of a 10 bit code value.
+// Below 2^-32 PQ is under 0.01 code values, so the clamp maps black to 0.
+vec3 pq_encode_fast(vec3 c)
+{
+    vec3 t = clamp(log2(c), -32.0, 0.0);
+    vec3 r = vec3(3.2424205e-10);
+    r      = r * t + 3.82980261e-08;
+    r      = r * t + 1.65706638e-06;
+    r      = r * t + 2.88941537e-05;
+    r      = r * t + 9.00025916e-05;
+    r      = r * t - 3.72052193e-04;
+    r      = r * t + 7.33458772e-02;
+    r      = r * t + 1.00014424;
+    return r;
 }
 
 // HLG (Hybrid Log-Gamma) Transfer Functions
@@ -152,7 +170,8 @@ vec3 getLumaCoeffs(int csm)
 }
 
 // Standardized edge detection luma for spatial AA algorithms (FXAA, SMAA, CMAA2).
-// SDR: Evaluates gamma color using Rec.601 weights and a sqrt curve.
+// SDR: Evaluates gamma color using Rec.601 weights and a sqrt curve. sRGB images are UNORM, so never
+// negative; Display P3 can be a float format.
 // HDR: Evaluates linear nits using Rec.709 weights and a logarithmic compression curve
 // that maps SDR white (1.0) to 1.0 and gracefully compresses extreme highlights.
 float getEdgeLuma(vec3 spatialColor)
@@ -161,7 +180,8 @@ float getEdgeLuma(vec3 spatialColor)
         float luma = dot(spatialColor, LUMA_REC709);
         return log2(1.0 + luma * 15.0) * 0.25;
     } else {
-        return dot(sqrt(max(spatialColor, vec3(0.0))), LUMA_REC601);
+        if (colorSpaceMode == CSP_DISPLAY_P3_NONLINEAR) spatialColor = max(spatialColor, vec3(0.0));
+        return dot(sqrt(spatialColor), LUMA_REC601);
     }
 }
 

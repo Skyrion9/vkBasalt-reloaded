@@ -8,7 +8,6 @@ layout(set = 0, binding = 4) uniform sampler2D blendTex;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 0) in vec2 textureCoord;
-layout(location = 1) in vec4 offset;
 
 #include "hdr_output_begin.h"
 
@@ -20,12 +19,15 @@ vec4 SMAADecodeFetch(vec4 raw)
 #define SMAASamplePointColor(tex, coord)     SMAADecodeFetch(textureLod(tex, coord, 0.0))
 #define SMAASampleLevelZeroColor(tex, coord) SMAADecodeFetch(textureLod(tex, coord, 0.0))
 
-#define SMAA_INCLUDE_VS 0
+// Coordinate setup of the SMAA vertex shaders, done per pixel: a few additions cost less than interpolating the results.
+#define SMAA_INCLUDE_VS 1
 #define SMAA_INCLUDE_PS 1
 #include "smaa.h"
 
 void main()
 {
+    vec4 offset;
+    SMAANeighborhoodBlendingVS(textureCoord, offset);
     vec4 smaaColor = SMAANeighborhoodBlendingPS(textureCoord, offset, colorImg, blendTex);
 
     // Encode back to target color space. Lower bound clamped, upper bound left to hardware/AutoHDR.

@@ -7,17 +7,19 @@ layout(set = 0, binding = 3) uniform sampler2D searchTex;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 0) in vec2 textureCoord;
-layout(location = 1) in vec2 pixelCoord;
-layout(location = 2) in vec4[3] offsets;
 
 #include "smaa_settings.h"
 
-#define SMAA_INCLUDE_VS 0
+// Coordinate setup of the SMAA vertex shaders, done per pixel: a few additions cost less than interpolating the results.
+#define SMAA_INCLUDE_VS 1
 #define SMAA_INCLUDE_PS 1
 #include "smaa.h"
 
 void main()
 {
+    vec2 pixelCoord;
+    vec4 offsets[3];
+    SMAABlendingWeightCalculationVS(textureCoord, pixelCoord, offsets);
     fragColor =
         SMAABlendingWeightCalculationPS(textureCoord, pixelCoord, offsets, edgesTex, areaTex, searchTex, vec4(0.0));
 }

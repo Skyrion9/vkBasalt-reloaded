@@ -1,0 +1,45 @@
+#include "fragment_specialization.hpp"
+
+#include "hdr_output.hpp"
+
+namespace vkBasalt
+{
+    void FragmentSpecialization::addUnlessPresent(uint32_t id, const void* value, size_t size)
+    {
+        for (const VkSpecializationMapEntry& e : m_entries) {
+            if (e.constantID == id) return;
+        }
+        m_entries.push_back({.constantID = id, .offset = static_cast<uint32_t>(m_data.size()), .size = size});
+        const auto* bytes = static_cast<const uint8_t*>(value);
+        m_data.insert(m_data.end(), bytes, bytes + size);
+    }
+
+    VkSpecializationInfo* FragmentSpecialization::extend(
+        const VkSpecializationInfo* pInfo, VkExtent2D imageExtent, const HdrOutput* hdrOutput)
+    {
+        if (pInfo) {
+            const auto* data = static_cast<const uint8_t*>(pInfo->pData);
+            m_data.assign(data, data + pInfo->dataSize);
+            m_entries.assign(pInfo->pMapEntries, pInfo->pMapEntries + pInfo->mapEntryCount);
+        }
+
+        const float pixelWidth  = 1.0f / static_cast<float>(imageExtent.width);
+        const float pixelHeight = 1.0f / static_cast<float>(imageExtent.height);
+        addUnlessPresent(65528, &pixelWidth, sizeof(pixelWidth));
+        addUnlessPresent(65529, &pixelHeight, sizeof(pixelHeight));
+
+        if (hdrOutput) {
+            const int32_t toneMapper = hdrOutput->toneMapperMode();
+            const int32_t highlights = hdrOutput->expandsHighlights() ? 1 : 0;
+            addUnlessPresent(65532, &toneMapper, sizeof(toneMapper));
+            addUnlessPresent(65531, &highlights, sizeof(highlights));
+        }
+
+        m_info = {
+            .mapEntryCount = static_cast<uint32_t>(m_entries.size()),
+            .pMapEntries   = m_entries.data(),
+            .dataSize      = m_data.size(),
+            .pData         = m_data.data()};
+        return &m_info;
+    }
+} // namespace vkBasalt

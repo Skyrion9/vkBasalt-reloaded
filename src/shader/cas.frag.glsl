@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
 #include "precision16.h"
+#include "filter_math.h"
 
 // LICENSE
 // =======
@@ -37,16 +38,17 @@ layout(location = 0) out vec4 fragColor;
 // runs packed and the fetches can return half directly (no conversions). HDR keeps the float path below.
 void casHalf()
 {
+    Taps3x3 taps    = getTaps3x3(textureCoord);
     vec4 inputColor = textureLod(img, textureCoord, 0.0);
     hvec3 e         = hvec3(inputColor.rgb);
-    hvec3 a         = hvec3(textureLodOffset(img, textureCoord, 0.0, ivec2(-1, -1)).rgb);
-    hvec3 b         = hvec3(textureLodOffset(img, textureCoord, 0.0, ivec2(0, -1)).rgb);
-    hvec3 c         = hvec3(textureLodOffset(img, textureCoord, 0.0, ivec2(1, -1)).rgb);
-    hvec3 d         = hvec3(textureLodOffset(img, textureCoord, 0.0, ivec2(-1, 0)).rgb);
-    hvec3 f         = hvec3(textureLodOffset(img, textureCoord, 0.0, ivec2(1, 0)).rgb);
-    hvec3 g         = hvec3(textureLodOffset(img, textureCoord, 0.0, ivec2(-1, 1)).rgb);
-    hvec3 h         = hvec3(textureLodOffset(img, textureCoord, 0.0, ivec2(0, 1)).rgb);
-    hvec3 i         = hvec3(textureLodOffset(img, textureCoord, 0.0, ivec2(1, 1)).rgb);
+    hvec3 a         = hvec3(textureLod(img, vec2(taps.x.x, taps.y.x), 0.0).rgb);
+    hvec3 b         = hvec3(textureLod(img, vec2(taps.x.y, taps.y.x), 0.0).rgb);
+    hvec3 c         = hvec3(textureLod(img, vec2(taps.x.z, taps.y.x), 0.0).rgb);
+    hvec3 d         = hvec3(textureLod(img, vec2(taps.x.x, taps.y.y), 0.0).rgb);
+    hvec3 f         = hvec3(textureLod(img, vec2(taps.x.z, taps.y.y), 0.0).rgb);
+    hvec3 g         = hvec3(textureLod(img, vec2(taps.x.x, taps.y.z), 0.0).rgb);
+    hvec3 h         = hvec3(textureLod(img, vec2(taps.x.y, taps.y.z), 0.0).rgb);
+    hvec3 i         = hvec3(textureLod(img, vec2(taps.x.z, taps.y.z), 0.0).rgb);
 
     hvec3 mnRGB     = min(min(min(d, e), min(f, b)), h);
     hvec3 mnRGB2    = min(min(min(mnRGB, a), min(g, c)), i);
@@ -88,31 +90,32 @@ void main()
     //  a b c
     //  d(e)f
     //  g h i
+    Taps3x3 taps    = getTaps3x3(textureCoord);
     vec4 inputColor = textureLod(img, textureCoord, 0.0);
     vec3 e          = decodeToSpatial(inputColor.rgb);
 
     // Hardware-accelerated offset fetches
-    vec3 a = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(-1, -1)).rgb);
-    vec3 b = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(0, -1)).rgb);
-    vec3 c = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(1, -1)).rgb);
-    vec3 d = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(-1, 0)).rgb);
-    vec3 f = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(1, 0)).rgb);
-    vec3 g = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(-1, 1)).rgb);
-    vec3 h = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(0, 1)).rgb);
-    vec3 i = decodeToSpatial(textureLodOffset(img, textureCoord, 0.0, ivec2(1, 1)).rgb);
+    vec3 a = decodeToSpatial(textureLod(img, vec2(taps.x.x, taps.y.x), 0.0).rgb);
+    vec3 b = decodeToSpatial(textureLod(img, vec2(taps.x.y, taps.y.x), 0.0).rgb);
+    vec3 c = decodeToSpatial(textureLod(img, vec2(taps.x.z, taps.y.x), 0.0).rgb);
+    vec3 d = decodeToSpatial(textureLod(img, vec2(taps.x.x, taps.y.y), 0.0).rgb);
+    vec3 f = decodeToSpatial(textureLod(img, vec2(taps.x.z, taps.y.y), 0.0).rgb);
+    vec3 g = decodeToSpatial(textureLod(img, vec2(taps.x.x, taps.y.z), 0.0).rgb);
+    vec3 h = decodeToSpatial(textureLod(img, vec2(taps.x.y, taps.y.z), 0.0).rgb);
+    vec3 i = decodeToSpatial(textureLod(img, vec2(taps.x.z, taps.y.z), 0.0).rgb);
 
     // AMD's intentional "soft min/max" bias.
     // Soft min and max.
     //  a b c             b
     //  d e f * 0.5  +  d e f * 0.5
     //  g h i             h
-    vec3 mnRGB     = min(min(min(d, e), min(f, b)), h);
-    vec3 mnRGB2    = min(min(min(mnRGB, a), min(g, c)), i);
+    vec3 mnRGB     = min5(d, e, f, b, h);
+    vec3 mnRGB2    = min5(mnRGB, a, g, c, i);
     vec3 trueMnRGB = mnRGB2;
     mnRGB += mnRGB2;
 
-    vec3 mxRGB     = max(max(max(d, e), max(f, b)), h);
-    vec3 mxRGB2    = max(max(max(mxRGB, a), max(g, c)), i);
+    vec3 mxRGB     = max5(d, e, f, b, h);
+    vec3 mxRGB2    = max5(mxRGB, a, g, c, i);
     vec3 trueMxRGB = mxRGB2;
     mxRGB += mxRGB2;
 

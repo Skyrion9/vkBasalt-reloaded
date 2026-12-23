@@ -34,7 +34,7 @@ vec3 encodeDest(vec3 c)
 {
     if (destColorSpace == CSP_HDR10_PQ) {
         // Native HDR games keep the exact encode, passthrough must not alter their image.
-        return (autoHdrEnabled == 0) ? linear_to_pq(c) : encodeAutoHdrPq(c);
+        return (autoHdrEnabled == 0) ? linear_to_pq(c) : encodeAutoHdrPq(max(c * 0.01, vec3(0.0)));
     }
     if (destColorSpace == CSP_HDR_HLG) return linear_to_hlg(c);
     if (destColorSpace == CSP_SDR_SRGB || destColorSpace == CSP_DISPLAY_P3_NONLINEAR) return linear_to_srgb(c);
@@ -102,7 +102,7 @@ void main()
     }
 
     if (autoHdrEnabled == 1 && sourceColorSpace == CSP_SDR_SRGB) {
-        linear = expandSdr(linear, dot(linear, getLumaCoeffs(destColorSpace)));
+        linear = expandSdr(linear, dot(linear, getLumaCoeffs(destColorSpace)), 1.0);
     } else {
         // Native HDR path (HDR -> HDR)
         if (applyGain == 1) {

@@ -80,18 +80,4 @@ namespace vkBasalt
         std::vector<VkDescriptorSet> m_fixedSets;
         bool m_fixedInitialized = false;
     };
-
-    // An effect's fragment specialization constants plus those of hdr_output.h (tone mapper, highlight expansion),
-    // unless the effect sets them itself.
-    // Must outlive the pipeline creation.
-    class HdrSpecialization
-    {
-    public:
-        VkSpecializationInfo* extend(const VkSpecializationInfo* pInfo, const HdrOutput& hdrOutput);
-
-    private:
-        std::vector<VkSpecializationMapEntry> m_entries;
-        std::vector<uint8_t> m_data;
-        VkSpecializationInfo m_info{};
-    };
 } // namespace vkBasalt

@@ -272,32 +272,4 @@ namespace vkBasalt
             pLogicalDevice->vkd.SetHdrMetadataEXT(pLogicalDevice->device, 1, &swapchain, &hdrMeta);
         }
     }
-
-    VkSpecializationInfo* HdrSpecialization::extend(const VkSpecializationInfo* pInfo, const HdrOutput& hdrOutput)
-    {
-        if (pInfo) {
-            const auto* data = static_cast<const uint8_t*>(pInfo->pData);
-            m_data.assign(data, data + pInfo->dataSize);
-            m_entries.assign(pInfo->pMapEntries, pInfo->pMapEntries + pInfo->mapEntryCount);
-        }
-        const auto addUnlessPresent = [this](uint32_t id, int32_t value) {
-            for (const VkSpecializationMapEntry& e : m_entries) {
-                if (e.constantID == id) return;
-            }
-            m_entries.push_back(
-                {.constantID = id, .offset = static_cast<uint32_t>(m_data.size()), .size = sizeof(value)});
-            const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
-            m_data.insert(m_data.end(), bytes, bytes + sizeof(value));
-        };
-        // Constants of hdr_output.h
-        addUnlessPresent(65532, hdrOutput.toneMapperMode());
-        addUnlessPresent(65531, hdrOutput.expandsHighlights() ? 1 : 0);
-
-        m_info = {
-            .mapEntryCount = static_cast<uint32_t>(m_entries.size()),
-            .pMapEntries   = m_entries.data(),
-            .dataSize      = m_data.size(),
-            .pData         = m_data.data()};
-        return &m_info;
-    }
 } // namespace vkBasalt
