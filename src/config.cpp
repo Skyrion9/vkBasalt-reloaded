@@ -163,10 +163,10 @@ namespace vkBasalt
         out << "# sdrWhitePointNits = " << std::to_string(static_cast<int>(kDefaultSdrWhiteNits)) << "\n";
         out << "# Peak brightness is detected from the display. Set a value in nits to override it, 0 = automatic.\n";
         out << "# hdrPeakOverride = 0\n";
-        out << "# Adaptive HDR analysis. Unset = AutoHdrAnalyzer max-adaptation defaults.\n";
-        out << "# hdrAdaptiveSpeed = 15.0\n";
-        out << "# hdrAdaptivePeakScale = 0.0\n";
-        out << "# hdrAdaptiveMidtoneRange = 0.2\n";
+        out << "# Adaptive HDR analysis. The values shown are the defaults for SDR games.\n";
+        out << "# hdrAdaptiveSpeed = 4.0\n";
+        out << "# hdrAdaptivePeakScale = 0.3\n";
+        out << "# hdrAdaptiveMidtoneRange = 0.5\n";
         out << "# Screenshot format: png, jpg, bmp, tga, hdr\n";
         out << "screenshotFormat = png\n";
         out << "screenshotQuality = 95\n";

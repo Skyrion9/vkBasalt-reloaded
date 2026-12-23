@@ -6,9 +6,15 @@
 namespace vkBasalt
 {
 
-    // SDR white when the config doesn't say otherwise. Brighter than the 203 nits of ITU-R BT.2408, which looks dim next to HDR
-    // highlights in games.
-    inline constexpr float kDefaultSdrWhiteNits = 220.0f;
+    // SDR white under Auto HDR when the config doesn't say otherwise. Brighter than the 203 nits of ITU-R BT.2408, which looks
+    // dim next to HDR highlights in games.
+    inline constexpr float kDefaultSdrWhiteNits = 250.0f;
+    // The same setting in a native HDR game, where it is a gain on an image that is bright already (203 = unchanged).
+    inline constexpr float kDefaultNativeHdrWhiteNits = 220.0f;
+    constexpr float defaultWhiteNits(bool nativeHdr)
+    {
+        return nativeHdr ? kDefaultNativeHdrWhiteNits : kDefaultSdrWhiteNits;
+    }
     // Peak when nothing reports one. Too low only costs some highlight brightness, too high clips.
     inline constexpr float kFallbackPeakNits = 400.0f;
     // Config key of the manual peak. Missing or 0 = automatic.

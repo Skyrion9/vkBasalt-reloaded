@@ -63,7 +63,7 @@ namespace vkBasalt
              .tooltip    = "Brightness of plain white in SDR games.\n"
                            "On most desktops 203 looks as bright as white in your other windows, whatever the\n"
                            "SDR brightness of the display is set to.\n"
-                           "220 = default",
+                           "Default: 250 in SDR games, 220 in HDR games.",
              SPEC(0, sdrWhitePoint)},
         };
         return params;

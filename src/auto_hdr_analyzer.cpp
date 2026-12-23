@@ -69,26 +69,25 @@ namespace vkBasalt
             .dataSize      = sizeof(AccumulateSpecData),
             .pData         = &m_accSpecData};
 
-        m_redSpecData = {
+        const bool nativeHdr = sourceColorSpace != static_cast<int32_t>(ColorSpaceMode::SDR_SRGB);
+        m_redSpecData        = {
             // adaptationSpeed acts as the rate (1/tau) per second.
             .adaptationSpeed = std::clamp(
-                pConfig->getOption<float>("hdrAdaptiveSpeed", kAdaptiveSpeed.defaultVal), kAdaptiveSpeed.minVal,
-                kAdaptiveSpeed.maxVal),
-            .targetWhite = pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits) * 0.01f,
+                pConfig->getOption<float>("hdrAdaptiveSpeed", nativeHdr ? kNativeHdrSpeed : kAdaptiveSpeed.defaultVal),
+                kAdaptiveSpeed.minVal, kAdaptiveSpeed.maxVal),
+            .targetWhite = pConfig->getOption<float>("sdrWhitePointNits", defaultWhiteNits(nativeHdr)) * 0.01f,
             .targetPeak  = peakNits * 0.01f,
             .peakScale   = std::clamp(
                 pConfig->getOption<float>("hdrAdaptivePeakScale", kAdaptivePeakScale.defaultVal),
                 kAdaptivePeakScale.minVal, kAdaptivePeakScale.maxVal),
             .midtoneRange = std::clamp(
-                pConfig->getOption<float>("hdrAdaptiveMidtoneRange", kAdaptiveMidtoneRange.defaultVal),
+                pConfig->getOption<float>(
+                    "hdrAdaptiveMidtoneRange", nativeHdr ? kNativeHdrMidtoneRange : kAdaptiveMidtoneRange.defaultVal),
                 kAdaptiveMidtoneRange.minVal, kAdaptiveMidtoneRange.maxVal),
             .calibrationMode   = calibrationMode,
-            .sdrSource         = (sourceColorSpace == static_cast<int32_t>(ColorSpaceMode::SDR_SRGB)) ? 1 : 0,
+            .sdrSource         = nativeHdr ? 0 : 1,
             .highlightStrength = readHighlightStrength(pConfig),
-            .trackContentPeak =
-                (sourceColorSpace != static_cast<int32_t>(ColorSpaceMode::SDR_SRGB) && !readHighlightClip(pConfig))
-                    ? 1
-                    : 0};
+            .trackContentPeak  = (nativeHdr && !readHighlightClip(pConfig)) ? 1 : 0};
         m_redSpecMapEntries = {
             {.constantID = 10, .offset = offsetof(ReduceSpecData, adaptationSpeed), .size = sizeof(float)},
             {.constantID = 11, .offset = offsetof(ReduceSpecData, targetWhite), .size = sizeof(float)},

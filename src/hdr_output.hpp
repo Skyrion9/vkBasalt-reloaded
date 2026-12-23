@@ -66,6 +66,7 @@ namespace vkBasalt
         Config* m_pConfig;
         float m_peakNits;
         bool m_passthrough;
+        bool m_nativeHdr = false; // the game itself outputs HDR
         VkFormat m_destFormat;
         int32_t m_toneMapperMode;
         bool m_expandsHighlights = true;

@@ -18,14 +18,16 @@ namespace vkBasalt
             float maxVal;
         };
 
-        // Speed is a rate per second (3x faster toward bright scenes). The default settles in about a second, so short flashes
-        // don't make the image pump.
+        // Speed is a rate per second (3x faster toward bright scenes).
         // peakScale is inverted: 1.0 means fixed display peak (no adaptation), 0.0 means full.
-        static constexpr AdaptiveRange kAdaptiveSpeed{3.0f, 0.05f, 15.0f};
-        static constexpr AdaptiveRange kAdaptivePeakScale{0.0f, 0.0f, 1.0f};
-        static constexpr AdaptiveRange kAdaptiveMidtoneRange{0.2f, 0.0f, 0.5f};
+        static constexpr AdaptiveRange kAdaptiveSpeed{4.0f, 0.05f, 15.0f};
+        static constexpr AdaptiveRange kAdaptivePeakScale{0.3f, 0.0f, 1.0f};
+        static constexpr AdaptiveRange kAdaptiveMidtoneRange{0.5f, 0.0f, 0.5f};
+        // Defaults for native HDR games. Their image is bright already, so the lift is smaller and settles more slowly.
+        static constexpr float kNativeHdrSpeed        = 3.0f;
+        static constexpr float kNativeHdrMidtoneRange = 0.2f;
         // Share of the way from SDR white to the display peak that white is expanded by. 0 = off.
-        static constexpr AdaptiveRange kHighlightStrength{0.4f, 0.0f, 1.0f};
+        static constexpr AdaptiveRange kHighlightStrength{1.0f, 0.0f, 1.0f};
 
         AutoHdrAnalyzer(
             LogicalDevice* pDevice,

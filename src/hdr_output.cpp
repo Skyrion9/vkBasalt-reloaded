@@ -43,8 +43,8 @@ namespace vkBasalt
         m_expandsHighlights         = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) > 0.0f;
         const auto imageCount       = static_cast<uint32_t>(info.inputImages.size());
         const ColorSpaceMode srcCsm = getColorSpaceMode(info.sourceFormat, info.sourceColorSpace);
-        const bool adaptive         = m_pConfig->getOption<bool>("hdrAdaptive", true)
-                                      && (info.autoHdrActive || srcCsm != ColorSpaceMode::SDR_SRGB);
+        m_nativeHdr                 = srcCsm != ColorSpaceMode::SDR_SRGB;
+        const bool adaptive = m_pConfig->getOption<bool>("hdrAdaptive", true) && (info.autoHdrActive || m_nativeHdr);
         if (!adaptive) {
             createFixedMetrics(imageCount);
             return;
@@ -172,7 +172,7 @@ namespace vkBasalt
 
     void HdrOutput::recordFixedMetrics(VkCommandBuffer commandBuffer)
     {
-        const float white     = m_pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits) * 0.01f;
+        const float white     = m_pConfig->getOption<float>("sdrWhitePointNits", defaultWhiteNits(m_nativeHdr)) * 0.01f;
         const float peak      = m_peakNits * 0.01f;
         const float highlight = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) * std::max(peak - white, 0.0f);
         // Without the analyzer the game's peak is unknown, 1000 nits is the most common mastering peak. It only matters when
