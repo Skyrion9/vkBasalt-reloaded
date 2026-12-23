@@ -157,7 +157,8 @@ namespace vkBasalt
         out << "# Per-game configs override these values.\n\n";
         out << "# Effects (colon-separated): cas, fxaa, smaa, deband, lut, dls,\n";
         out << "#   clarity, clarityrcas, crystalclear, or a ReShade .fx shader name.\n";
-        out << "effects = crystalclear\n\n";
+        out << "# Empty = no effects until you enable some in the overlay.\n";
+        out << "effects =\n\n";
         out << "# Enable effects on launch (on/off)\n";
         out << "enableOnLaunch=true\n\n";
         out << "# Keybinds\n";
