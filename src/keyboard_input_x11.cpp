@@ -2,12 +2,14 @@
 
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
 
 #include <X11/X.h>
 #include <imgui.h>
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XInput2.h>
+#include <xcb/xcb.h>
 #include <dlfcn.h>
 
 // Undefine X11 macros that collide with identifiers in the rest of the codebase (e.g. logger.hpp has an enum member called None, which X11/X.h #defines as 0L)
@@ -30,6 +32,7 @@ namespace vkBasalt
     static Display* g_targetDisplay   = nullptr;
     static Window g_targetWindow      = 0;
     static Display* g_fallbackDisplay = nullptr; // Cached for Wayland games in Gamescope
+    static Display* g_keymapDisplay   = nullptr; // Display the keymap snapshot and its pending request belong to
 
     // XInput2 dynamic loading for scroll wheel polling
     using PFN_XIQueryVersion = Status (*)(Display*, int*, int*);
@@ -97,6 +100,8 @@ namespace vkBasalt
     {
         g_gameDisplay = static_cast<Display*>(display_ptr);
         g_gameWindow  = static_cast<Window>((uintptr_t) window_ptr);
+        // A new connection can reuse the address of a closed one, so the keymap request must not carry over
+        g_keymapDisplay = nullptr;
         Logger::debug("X11 Input: Piggybacked on game's Display and Window successfully.");
     }
 
@@ -139,23 +144,82 @@ namespace vkBasalt
         return static_cast<uint32_t>(XStringToKeysym(key.c_str()));
     }
 
-    bool isKeyPressedX11(uint32_t ks)
+    // The keymap query is sent in one frame and its reply collected in a later one, so the present thread never waits for
+    // the X server. The functions are loaded at runtime to avoid a build dependency on libX11-xcb.
+    using PFN_XGetXCBConnection  = xcb_connection_t* (*)(Display*);
+    using PFN_xcb_query_keymap   = xcb_query_keymap_cookie_t (*)(xcb_connection_t*);
+    using PFN_xcb_flush          = int (*)(xcb_connection_t*);
+    using PFN_xcb_poll_for_reply = int (*)(xcb_connection_t*, unsigned int, void**, xcb_generic_error_t**);
+
+    struct XcbKeymapFunctions
+    {
+        PFN_XGetXCBConnection getConnection = nullptr;
+        PFN_xcb_query_keymap queryKeymap    = nullptr;
+        PFN_xcb_flush flush                 = nullptr;
+        PFN_xcb_poll_for_reply pollForReply = nullptr;
+
+        XcbKeymapFunctions()
+        {
+            void* x11Xcb = dlopen("libX11-xcb.so.1", RTLD_LAZY);
+            void* xcb    = dlopen("libxcb.so.1", RTLD_LAZY);
+            if (!x11Xcb || !xcb) return;
+            getConnection = reinterpret_cast<PFN_XGetXCBConnection>(dlsym(x11Xcb, "XGetXCBConnection"));
+            queryKeymap   = reinterpret_cast<PFN_xcb_query_keymap>(dlsym(xcb, "xcb_query_keymap"));
+            flush         = reinterpret_cast<PFN_xcb_flush>(dlsym(xcb, "xcb_flush"));
+            pollForReply  = reinterpret_cast<PFN_xcb_poll_for_reply>(dlsym(xcb, "xcb_poll_for_reply"));
+        }
+
+        bool available() const { return getConnection && queryKeymap && flush && pollForReply; }
+    };
+
+    static char g_keymap[32]             = {};
+    static bool g_keymapPending          = false;
+    static unsigned int g_keymapSequence = 0;
+
+    void updateX11Keymap()
     {
         Display* dpy = g_gameDisplay;
         if (!dpy) {
             if (!g_fallbackDisplay) {
                 const char* disVar = getenv("DISPLAY");
-                if (!disVar) return false;
-                g_fallbackDisplay = XOpenDisplay(disVar);
-                if (!g_fallbackDisplay) return false;
+                if (disVar) g_fallbackDisplay = XOpenDisplay(disVar);
             }
             dpy = g_fallbackDisplay;
         }
+        if (dpy != g_keymapDisplay) {
+            // A reply still pending on the old display is dropped, that connection may be closed already
+            g_keymapDisplay = dpy;
+            g_keymapPending = false;
+            std::memset(g_keymap, 0, sizeof(g_keymap));
+        }
+        if (!dpy) return;
 
-        char keys_return[32];
-        XQueryKeymap(dpy, keys_return);
-        KeyCode kc2 = XKeysymToKeycode(dpy, static_cast<KeySym>(ks));
-        return !!(keys_return[kc2 >> 3] & (1 << (kc2 & 7)));
+        static const XcbKeymapFunctions s_xcb;
+        if (!s_xcb.available()) {
+            XQueryKeymap(dpy, g_keymap);
+            return;
+        }
+
+        xcb_connection_t* connection = s_xcb.getConnection(dpy);
+        if (g_keymapPending) {
+            void* reply                = nullptr;
+            xcb_generic_error_t* error = nullptr;
+            // Not answered yet: keep the last snapshot, a busy server only delays the hotkeys
+            if (!s_xcb.pollForReply(connection, g_keymapSequence, &reply, &error)) return;
+            if (reply) std::memcpy(g_keymap, static_cast<xcb_query_keymap_reply_t*>(reply)->keys, sizeof(g_keymap));
+            std::free(reply);
+            std::free(error);
+        }
+        g_keymapSequence = s_xcb.queryKeymap(connection).sequence;
+        g_keymapPending  = true;
+        s_xcb.flush(connection);
+    }
+
+    bool isKeyPressedX11(uint32_t ks)
+    {
+        if (!g_keymapDisplay) return false;
+        KeyCode kc2 = XKeysymToKeycode(g_keymapDisplay, static_cast<KeySym>(ks));
+        return !!(g_keymap[kc2 >> 3] & (1 << (kc2 & 7)));
     }
 
     float getX11UIScale()

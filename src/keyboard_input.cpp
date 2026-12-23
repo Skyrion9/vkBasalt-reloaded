@@ -92,6 +92,13 @@ namespace vkBasalt
         return 0u;
     }
 
+    void updateKeyState()
+    {
+#if VKBASALT_X11
+        updateX11Keymap();
+#endif
+    }
+
     bool isKeyPressed(uint32_t ks)
     {
         init_input_backend();

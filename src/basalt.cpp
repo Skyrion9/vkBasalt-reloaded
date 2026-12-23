@@ -1202,6 +1202,8 @@ namespace vkBasalt
         }
 
         bool forceOutOfDate = false;
+        // Nothing was submitted, so the present keeps the game's own wait semaphores
+        bool presentUntouched = false;
 
         for (unsigned int i = 0; i < (*pPresentInfo).swapchainCount; i++) {
             uint32_t index                      = (*pPresentInfo).pImageIndices[i];
@@ -1232,6 +1234,12 @@ namespace vkBasalt
                     forwardSubmit.pSignalSemaphores    = &(pLogicalSwapchain->semaphores[index]);
                     pLogicalDevice->vkd.QueueSubmit(pLogicalDevice->queue, 1, &forwardSubmit, VK_NULL_HANDLE);
                     presentSemaphores[presentSemCount++] = pLogicalSwapchain->semaphores[index];
+                    continue;
+                }
+
+                // Nothing to draw. With several swapchains another one may need the wait semaphores, so keep forwarding.
+                if (pPresentInfo->swapchainCount == 1 && !g_overlayManager.isOverlayOpen(swapchain)) {
+                    presentUntouched = true;
                     continue;
                 }
 
@@ -1392,9 +1400,11 @@ namespace vkBasalt
 
         // Process any pending screenshot from the previous frame
         processPendingScreenshot();
-        VkPresentInfoKHR presentInfo   = *pPresentInfo;
-        presentInfo.waitSemaphoreCount = presentSemCount;
-        presentInfo.pWaitSemaphores    = presentSemaphores;
+        VkPresentInfoKHR presentInfo = *pPresentInfo;
+        if (!presentUntouched) {
+            presentInfo.waitSemaphoreCount = presentSemCount;
+            presentInfo.pWaitSemaphores    = presentSemaphores;
+        }
 
         VkResult result = pLogicalDevice->vkd.QueuePresentKHR(queue, &presentInfo);
 

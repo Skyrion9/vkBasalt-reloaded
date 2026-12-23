@@ -74,6 +74,9 @@ namespace vkBasalt
             pass->setOverlayVisible(overlayOpen);
         }
 
+        // Closed: nothing to draw, the present waits on the effect chain's semaphore directly
+        if (!overlayOpen) return false;
+
         VkCommandBuffer overlayCmdBuf = m_commandBuffersMap[swapchain][imageIndex];
         // Normally already signaled (the image's previous frame finished long ago), so this costs nothing; it only
         // blocks when resetting would otherwise hit a command buffer that is still pending.
@@ -87,12 +90,9 @@ namespace vkBasalt
         beginInfo.flags                    = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         pDevice->vkd.BeginCommandBuffer(overlayCmdBuf, &beginInfo);
 
-        // Only record ImGui draw commands if the overlay is actually open. When closed, we submit an empty command buffer to keep the semaphore sync chain consistent and prevent orphaned signaled semaphores.
-        if (overlayIt->second->isOverlayOpen()) {
-            VkFormat unormFormat = convertToUNORM(pSwapchain->format);
-            overlayIt->second->processFrame(
-                overlayCmdBuf, imageIndex, unormFormat, pSwapchain->imageExtent.width, pSwapchain->imageExtent.height);
-        }
+        VkFormat unormFormat = convertToUNORM(pSwapchain->format);
+        overlayIt->second->processFrame(
+            overlayCmdBuf, imageIndex, unormFormat, pSwapchain->imageExtent.width, pSwapchain->imageExtent.height);
 
         pDevice->vkd.EndCommandBuffer(overlayCmdBuf);
 
@@ -160,6 +160,12 @@ namespace vkBasalt
                 if (reinit) pair.second->reinitImGui();
             }
         }
+    }
+
+    bool OverlayManager::isOverlayOpen(VkSwapchainKHR swapchain) const
+    {
+        auto it = m_overlayMap.find(swapchain);
+        return it != m_overlayMap.end() && it->second && it->second->isOverlayOpen();
     }
 
     void OverlayManager::closeAllOverlays()

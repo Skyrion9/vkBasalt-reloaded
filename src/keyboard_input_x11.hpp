@@ -6,6 +6,8 @@
 namespace vkBasalt
 {
     uint32_t convertToKeySymX11(const std::string& key);
+    // Refreshes the key state isKeyPressedX11 reads, without waiting for the X server. Called once per frame.
+    void updateX11Keymap();
     bool isKeyPressedX11(uint32_t ks);
     float getX11UIScale();
 

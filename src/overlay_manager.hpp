@@ -26,8 +26,8 @@ namespace vkBasalt
             VkFormat format,
             Config* pConfig);
 
-        // Render overlay into the command buffer if open. Called from QueuePresentKHR after effect submission.
-        // Returns true if the overlay was actually rendered this frame
+        // Submits the overlay if it is open. Called from QueuePresentKHR after effect submission.
+        // Returns true if it submitted, the present then has to wait on getOverlaySemaphore
         bool renderOverlay(
             LogicalDevice* pDevice, LogicalSwapchain* pSwapchain, VkSwapchainKHR swapchain, uint32_t imageIndex);
 
@@ -37,6 +37,8 @@ namespace vkBasalt
 
         // Update overlay config pointers after config reload.
         void updateAllOverlays(Config* pConfig, bool reinit);
+
+        bool isOverlayOpen(VkSwapchainKHR swapchain) const;
 
         // Close all open overlays.
         void closeAllOverlays();

@@ -122,6 +122,8 @@ namespace vkBasalt
             }
         }
 
+        updateKeyState();
+
         // Check if any overlay is in keybinding mode (suppress all hotkeys)
         bool anyBinding = overlayManager.anyBinding();
 
