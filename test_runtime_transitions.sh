@@ -71,6 +71,8 @@ export VKBASALT_FORCE_HDR_PGO=1
 [ "$WSI" = wayland ] && unset VKBASALT_FORCE_HDR_PGO
 export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LOADER_DEBUG=all
+# Finds missing barriers and semaphores. Only the variable turns it on, the settings file does not. 0 disables it.
+export VK_LAYER_VALIDATE_SYNC="${VK_LAYER_VALIDATE_SYNC:-1}"
 # trace also logs when a swapchain goes straight to passthrough, the only sign of an empty chain. Nothing logs per frame.
 export VKBASALT_LOG_LEVEL=trace
 # Private reload trigger. Every process running the layer (a game or launcher on the desktop) polls and consumes
@@ -219,6 +221,64 @@ chain_matches() { # $1 = state, $2 = expected state
     [ "$1" = "$2" ] || { [ "$2" = "chain:" ] && [ "$1" = passthrough ]; }
 }
 
+# Fails the current stage when the validation log has new errors or warnings after line $1.
+check_validation() {
+    local new_val
+    new_val=$(tail -n +"$(($1 + 1))" "$VAL_LOG" | grep -E "Validation Error|Validation Warning" || true)
+    if [ -n "$new_val" ]; then
+        echo "  [FAIL] Validation Errors/Warnings detected:" >> "$STAGE_LOG"
+        # shellcheck disable=SC2001 # indents every line
+        sed 's/^/    /' <<< "$new_val" >> "$STAGE_LOG"
+        STAGE_FAILURES=$((STAGE_FAILURES + 1))
+    else
+        echo "  [OK] No validation errors." >> "$STAGE_LOG"
+    fi
+}
+
+check() { # $1 = description, rest = command that has to succeed
+    local what="$1"
+    shift
+    if "$@"; then
+        echo "  [OK] $what" >> "$STAGE_LOG"
+    else
+        echo "  [FAIL] $what" >> "$STAGE_LOG"
+        echo "  ❌ $what"
+        STAGE_FAILURES=$((STAGE_FAILURES + 1))
+    fi
+}
+
+# True once a layer log line after line $1 matches $2, false after 15 s.
+wait_for_log() {
+    local _
+    for _ in $(seq 150); do
+        if tail -n +"$(($1 + 1))" "$STDERR_LOG" | grep -E "$2" > /dev/null; then return 0; fi
+        kill -0 "$VK_PID" 2>/dev/null || return 1
+        sleep 0.1
+    done
+    return 1
+}
+
+# Holds the keys $3... until the layer logs $2, so it also works when a slow driver only shows a few frames per second.
+press_keys() {
+    local name="$1" expected="$2" start_val start_stderr key
+    shift 2
+    start_val=$(get_val_log_lines)
+    start_stderr=$(get_stderr_log_lines)
+    echo "=== Keys: $name ===" >> "$STAGE_LOG"
+    for key in "$@"; do xdotool keydown "$key"; done
+    check "$name: layer logs '$expected'" wait_for_log "$start_stderr" "$expected"
+    for key in "$@"; do xdotool keyup "$key"; done
+    sleep "$SETTLE"
+    check "$name: vkcube still runs" kill -0 "$VK_PID"
+    check_validation "$start_val"
+    echo "" >> "$STAGE_LOG"
+}
+
+# True when directory $1 holds $2 screenshots, none of them (nearly) empty.
+has_screenshots() {
+    [ "$(find "$1" -type f -size +1k | wc -l)" -eq "$2" ]
+}
+
 run_stage() {
     local stage_name="$1"
     local config_content="$2"
@@ -255,8 +315,6 @@ run_stage() {
     # Present some frames with the new chain, so messages about them still land in this stage.
     sleep "$SETTLE"
 
-    local end_val_lines
-    end_val_lines=$(get_val_log_lines)
     local end_stderr_lines
     end_stderr_lines=$(get_stderr_log_lines)
     
@@ -265,20 +323,8 @@ run_stage() {
     echo "$config_content" | sed 's/^/  /' >> "$STAGE_LOG"
     
     # 1. Validation errors
-    if [ "$end_val_lines" -gt "$start_val_lines" ]; then
-        local new_val
-        new_val=$(sed -n "$((start_val_lines + 1)),$((end_val_lines))p" "$VAL_LOG")
-        if grep -qE "Validation Error|Validation Warning" <<< "$new_val"; then
-            echo "  [FAIL] Validation Errors/Warnings detected:" >> "$STAGE_LOG"
-            echo "$new_val" | grep -E "Validation Error|Validation Warning" | sed 's/^/    /' >> "$STAGE_LOG"
-            STAGE_FAILURES=$((STAGE_FAILURES + 1))
-        else
-            echo "  [OK] No validation errors." >> "$STAGE_LOG"
-        fi
-    else
-        echo "  [OK] No validation messages." >> "$STAGE_LOG"
-    fi
-    
+    check_validation "$start_val_lines"
+
     # 2. vkBasalt state verification
     if [ "$end_stderr_lines" -gt "$start_stderr_lines" ]; then
         local new_stderr
@@ -386,6 +432,73 @@ echo "=== Scenario 12: Depth Capture Interception ==="
 run_stage "Depth Capture On" "effects=cas\ndepthCapture=on\nautoHdr=false\nenableOnLaunch=true" "cas"
 run_stage "Depth Capture Off" "effects=cas\ndepthCapture=off\nautoHdr=false\nenableOnLaunch=true" "cas"
 
+echo "=== Scenario 13: Live CMAA2 Toggle ==="
+# CMAA2 needs storage images. Both ways have to recreate the image pool although the number of slices stays the same.
+run_stage "CAS Before CMAA2" "effects=cas\nautoHdr=false\nenableOnLaunch=true" "cas"
+from=$(get_stderr_log_lines)
+run_stage "CMAA2 Added" "effects=cmaa2\nautoHdr=false\nenableOnLaunch=true" "cmaa2"
+check "CMAA2 on: pool recreated with storage images" wait_for_log "$from" "needs storage images. Forcing swapchain rebuild"
+from=$(get_stderr_log_lines)
+run_stage "CMAA2 Removed" "effects=cas\nautoHdr=false\nenableOnLaunch=true" "cas"
+check "CMAA2 off: pool recreated without storage images" wait_for_log "$from" "or storage usage. Forcing swapchain rebuild"
+
+echo "=== Scenario 14: Hotkeys, Overlay, Screenshots ==="
+SHOTS="$OUT/screenshots"
+rm -rf "$SHOTS"
+mkdir -p "$SHOTS"
+# Keys may only ever go to our own Xvfb, never to the desktop. Wayland offers no way to press keys.
+if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && command -v xdotool xset > /dev/null; then
+    xset r off # a repeating key would switch several tabs
+    run_stage "Interactive CAS" "effects=cas\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" "cas"
+    press_keys "Effects off" "effects disabled" Insert
+    press_keys "Effects on" "effects enabled" Insert
+    press_keys "Screenshot with effects" "Screenshot saved" Delete
+    check "Screenshot with effects was written" has_screenshots "$SHOTS" 1
+    press_keys "Overlay open" "Overlay state is now: OPEN" Home
+    press_keys "Auto HDR tab starts the scopes" "created compute passes" shift Right
+    press_keys "Overlay closed" "Overlay state is now: CLOSED" Home
+    press_keys "Reload" "config reloaded successfully" End
+    press_keys "Auto HDR key" "AutoHDR (toggled|hotkey ignored)" Pause
+    rm -f "$PER_GAME_CONF" # the overlay and the Auto HDR key may have saved one
+    run_stage "Interactive Empty" "effects=\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" ""
+    press_keys "Screenshot without effects" "Screenshot saved" Delete
+    check "Screenshot without effects was written" has_screenshots "$SHOTS" 2
+    press_keys "Overlay open without effects" "Overlay state is now: OPEN" Home
+    press_keys "Overlay closed without effects" "Overlay state is now: CLOSED" Home
+else
+    echo "  [SKIP] needs xdotool, xset and the private Xvfb"
+fi
+
+echo "=== Scenario 15: Native HDR10 Game ==="
+if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
+    kill -TERM "$VK_PID" 2>/dev/null || true
+    wait "$VK_PID" 2>/dev/null || true
+    rm -f "$PER_GAME_CONF" "$VKBASALT_RELOAD_TRIGGER"
+    # A new process truncates the validation log, so this one gets its own files.
+    STDERR_LOG="$OUT/native_hdr_stderr.log"
+    VAL_LOG="$OUT/native_hdr_validation.log"
+    : > "$VAL_LOG"
+    sed "s|log_filename = .*|log_filename = $VAL_LOG|" "$VK_LAYER_SETTINGS_PATH" > "$OUT/native_hdr_settings.txt"
+    printf 'effects=cas\nautoHdr=false\nhdrCalibrationMode=manual\nscreenshotPath=%s\nenableOnLaunch=true\n' "$SHOTS" > "$CONFIG_PATH"
+    ${CC:-cc} -shared -fPIC "$(dirname "${BASH_SOURCE[0]}")/tools/vkcube_hdr10_shim.c" -o "$TEST_HOME/shim.so" -ldl
+    # shellcheck disable=SC2086 # plain option lists
+    LD_PRELOAD="$TEST_HOME/shim.so" VK_LAYER_SETTINGS_PATH="$OUT/native_hdr_settings.txt" \
+        VKBASALT_SCREENSHOT_AT_FRAME=60 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=120 \
+        timeout --signal=TERM --kill-after=5 60 vkcube $VKCUBE_WSI_ARGS $VKCUBE_PRESENT_ARGS > "$OUT/native_hdr_stdout.log" 2> "$STDERR_LOG" &
+    VK_PID=$!
+    echo "=== Stage: Native HDR10 ===" >> "$STAGE_LOG"
+    check "Native HDR10: screenshot saved" wait_for_log 0 "Screenshot saved"
+    check "Native HDR10: screenshot was written" has_screenshots "$SHOTS" 1
+    check "Native HDR10: overlay opened" wait_for_log 0 "Overlay state is now: OPEN"
+    sleep "$SETTLE"
+    check "Native HDR10: vkcube still runs" kill -0 "$VK_PID"
+    check "Native HDR10: HDR10 swapchain" grep -q "colorSpace=1000104008" "$STDERR_LOG"
+    check "Native HDR10: chain is CAS plus HDR output" [ "$(chain_state 0)" = "chain: cas +hdr" ]
+    check_validation 0
+else
+    echo "  [SKIP] needs the private Wayland server"
+fi
+
 # --- Verification ---
 echo ""
 echo "=== Final Verification ($WSI) ==="
@@ -393,13 +506,16 @@ echo "=== Final Verification ($WSI) ==="
 # On Wayland the HDR stages must really switch the swapchain to HDR10 and build the AutoHDR pipeline,
 # otherwise they pass without exercising anything (as they always do on X11, which has no HDR).
 if [ "$WSI" = wayland ]; then
-    if grep -q 'colorSpace=1000104008' "$STDERR_LOG" && grep -q 'AutoHdrAnalyzer initialized' "$STDERR_LOG"; then
+    if grep -q 'colorSpace=1000104008' "$OUT/vkcube_stderr.log" && grep -q 'AutoHdrAnalyzer initialized' "$OUT/vkcube_stderr.log"; then
         echo "  [OK] HDR10 swapchain and AutoHDR analyzer exercised."
     else
         echo "❌ FATAL: Wayland run never created an HDR10 swapchain with the AutoHDR analyzer."
         STAGE_FAILURES=$((STAGE_FAILURES + 1))
     fi
 fi
+
+# The game's real images never need storage usage, only the layer's own do. The log prints the usage in decimal after "0x".
+check "Real swapchain has no storage usage" awk 'match($0, /usage=0x[0-9]+/) { u = substr($0, RSTART + 8, RLENGTH - 8); if (int(u / 8) % 2) bad = 1 } END { exit bad }' "$OUT/vkcube_stderr.log"
 
 if [ "${VALIDATION_AVAILABLE}" = false ]; then
     echo "⚠️  Khronos validation layer not installed; skipping validation checks."
@@ -408,15 +524,14 @@ if [ "${VALIDATION_AVAILABLE}" = false ]; then
 fi
 
 COMBINED_LOG=$(mktemp)
-[ -f "$VAL_LOG" ]    && cat "$VAL_LOG"    >> "$COMBINED_LOG" || true
-[ -f "$STDERR_LOG" ] && cat "$STDERR_LOG" >> "$COMBINED_LOG" || true
 # VK_LOADER_DEBUG output is the only place the loader prints the layer name, and it goes to
 # vkcube's stdout, not stderr. Without this the guard below fails on a perfectly clean run.
-[ -f "$STDOUT_LOG" ] && cat "$STDOUT_LOG" >> "$COMBINED_LOG" || true
+cat "$OUT"/validation_errors.log "$OUT"/vkcube_*.log > "$COMBINED_LOG"
+if [ "$STDERR_LOG" != "$OUT/vkcube_stderr.log" ]; then cat "$OUT"/native_hdr_*.log >> "$COMBINED_LOG"; fi
 
 if ! grep -qi "khronos_validation" "$COMBINED_LOG"; then
   echo "WARNING: No evidence the Khronos validation layer loaded."
-  echo "Checked: $VAL_LOG, $STDERR_LOG, $STDOUT_LOG"
+  echo "Checked: the logs in $OUT"
   rm -f "$COMBINED_LOG"
   exit 1
 fi

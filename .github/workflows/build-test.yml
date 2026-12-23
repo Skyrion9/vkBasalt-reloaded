@@ -29,7 +29,7 @@ jobs:
             mesa vulkan-swrast llvm lld clang \
             libx11 libxrandr libxi libxcb wayland wayland-protocols libxkbcommon \
             zstd glslang spirv-tools spirv-headers \
-            xorg-server-xvfb xdotool
+            xorg-server-xvfb xorg-xset xdotool
 
           # Build with clang + lld + ThinLTO
           export CC=clang
@@ -251,7 +251,7 @@ jobs:
           echo ""
           echo "=== Runtime Transition Fuzzing ==="
           chmod +x test_runtime_transitions.sh
-          ./test_runtime_transitions.sh
+          VK_LAYER_VALIDATE_SYNC=0 ./test_runtime_transitions.sh
 
           # ---------------------------------------------------------------
           # Generate build info (inside container to avoid host permission issues)
