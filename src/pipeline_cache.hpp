@@ -7,7 +7,11 @@
 
 namespace vkBasalt
 {
-    // Generate a unique cache path based on GPU UUID + driver version. Automatically invalidates when the driver is updated.
+    // Identifies the GPU and driver version. Whatever is saved under it (pipeline cache, FP16 test result) becomes invalid
+    // together when either one changes.
+    std::string gpuDriverKey(const VkPhysicalDeviceProperties& gpu);
+
+    // Cache path for this GPU and driver version. Automatically invalidates when the driver is updated.
     std::string getPipelineCachePath(VkPhysicalDevice physicalDevice, InstanceDispatch& vki);
 
     // Load serialized cache data from disk. Returns empty vector if missing/corrupt.

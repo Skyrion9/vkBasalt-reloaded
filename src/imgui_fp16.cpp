@@ -204,8 +204,7 @@ namespace vkBasalt
                 "Effects with an FP16 shader variant (cas, clarity, clarityrcas, crystalclear) use it when\n"
                 "their own 'Shader precision' in the Shaders tab is Auto.\n"
                 "A short test of CrystalClear with and without FP16 runs once by itself (about two seconds, one extra\n"
-                "pass per frame). The result is saved for all games and measured again after a GPU, driver or kernel\n"
-                "change.");
+                "pass per frame). The result is saved for all games and measured again after a GPU or driver change.");
         }
         if (supported) {
             ImGui::SameLine();
@@ -234,18 +233,20 @@ namespace vkBasalt
             ImGui::ProgressBar(static_cast<float>(done) / static_cast<float>(total), ImVec2(kSliderWidth, 0));
         } else if (bench && bench->state() == Fp16Benchmark::State::Failed) {
             ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.35f, 1.0f), "Test failed: %s", bench->error().c_str());
+        } else if (!m_pDevice->fp16Runs.empty()) {
+            ImGui::TextDisabled(
+                "Unexpected result, testing again in a moment (%zu of 3 runs done)...", m_pDevice->fp16Runs.size());
         } else if (m_pDevice->fp16Result) {
             const Fp16Result& r = *m_pDevice->fp16Result;
             ImGui::Text("CrystalClear at %ux%u:", r.width, r.height);
             ImGui::SameLine();
             drawDelta(false, r.fp32Ms, true, r.fp16Ms);
-            const float pct = (r.fp16Ms - r.fp32Ms) / r.fp32Ms * 100.0f;
-            if (pct <= -kSameWithinPercent) {
-                ImGui::TextDisabled("FP16 is faster on this GPU.");
-            } else if (pct >= kSameWithinPercent) {
-                ImGui::TextDisabled("FP16 is slower on this GPU: consider turning the preference off.");
-            } else {
-                ImGui::TextDisabled("No meaningful difference on this GPU.");
+            switch (r.verdict()) {
+                case Fp16Result::Verdict::Faster: ImGui::TextDisabled("FP16 is faster on this GPU."); break;
+                case Fp16Result::Verdict::Slower:
+                    ImGui::TextDisabled("FP16 is slower on this GPU: consider turning the preference off.");
+                    break;
+                case Fp16Result::Verdict::Same: ImGui::TextDisabled("No meaningful difference on this GPU."); break;
             }
         } else if (m_pDevice->fp16AutoTestPending) {
             ImGui::TextDisabled("Not tested on this GPU and driver yet, the test starts by itself once effects run.");

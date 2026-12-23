@@ -1005,7 +1005,11 @@ namespace vkBasalt
     {
         std::shared_ptr<Fp16Benchmark>& bench = pLogicalDevice->fp16Bench;
 
+        std::vector<Fp16Result>& runs = pLogicalDevice->fp16Runs;
+
         bool start = g_triggerFp16Bench.exchange(false);
+        if (start) runs.clear();
+        if (!runs.empty() && !bench && std::chrono::steady_clock::now() >= pLogicalDevice->fp16NextRun) start = true;
         if (pLogicalDevice->fp16AutoTestPending && !start) {
             // Not during loading screens or in a launcher window: the first frames are busy, and a tiny image measures little
             // besides overhead. Without effects nobody needs the answer.
@@ -1029,15 +1033,34 @@ namespace vkBasalt
         if (bench->unfinished()) return bench;
 
         if (bench->hasGpuResources()) bench->releaseGpuResources();
-        if (bench->state() == Fp16Benchmark::State::Done) {
-            pLogicalDevice->fp16Result = Fp16Result{
-                .width  = bench->extent().width,
-                .height = bench->extent().height,
-                .fp32Ms = bench->medianMs(false),
-                .fp16Ms = bench->medianMs(true)};
-            saveFp16Result(pLogicalDevice->physicalDeviceProperties, *pLogicalDevice->fp16Result);
-            bench.reset();
+        if (bench->state() != Fp16Benchmark::State::Done) {
+            runs.clear(); // failed, the overlay shows why
+            return nullptr;
         }
+
+        const float testScale = testFp16Scale(runs.size());
+        runs.push_back(
+            {.width  = bench->extent().width,
+             .height = bench->extent().height,
+             .fp32Ms = bench->medianMs(false),
+             .fp16Ms = bench->medianMs(true) * (testScale > 0.0f ? testScale : 1.0f)});
+        bench.reset();
+
+        // An unexpected result is repeated after a pause, so a short disturbance does not hit all runs. The middle one of
+        // three counts: a single bad run gets outvoted, a real change is confirmed.
+        constexpr size_t kRuns                = 3;
+        const VkPhysicalDeviceProperties& gpu = pLogicalDevice->physicalDeviceProperties;
+        if (runs.size() < kRuns && (runs.size() > 1 || isUnexpectedFp16Result(gpu, runs[0]))) {
+            Logger::info(
+                "FP16 test: unexpected result, repeating it (" + std::to_string(runs.size()) + " of 3 runs done)");
+            pLogicalDevice->fp16NextRun =
+                std::chrono::steady_clock::now() + std::chrono::seconds(testScale > 0.0f ? 0 : 10);
+            return nullptr;
+        }
+        std::ranges::sort(runs, {}, &Fp16Result::changePercent);
+        pLogicalDevice->fp16Result = runs[runs.size() / 2];
+        saveFp16Result(gpu, *pLogicalDevice->fp16Result);
+        runs.clear();
         return nullptr;
     }
 
@@ -1210,7 +1233,8 @@ namespace vkBasalt
             }
 
             if (pLogicalDevice && !localSwapchains.empty()
-                && (pLogicalDevice->fp16AutoTestPending || pLogicalDevice->fp16Bench || g_triggerFp16Bench.load())) {
+                && (pLogicalDevice->fp16AutoTestPending || pLogicalDevice->fp16Bench
+                    || !pLogicalDevice->fp16Runs.empty() || g_triggerFp16Bench.load())) {
                 fp16Bench = updateFp16Test(pLogicalDevice.get(), *localSwapchains.front().second, *pConfig);
             }
         }

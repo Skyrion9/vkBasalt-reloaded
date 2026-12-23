@@ -15,21 +15,22 @@
 namespace vkBasalt
 {
 
+    // vendorID + deviceID + driverVersion identify the GPU + driver combination without needing Vulkan 1.1 structs.
+    std::string gpuDriverKey(const VkPhysicalDeviceProperties& gpu)
+    {
+        char key[64];
+        std::snprintf(key, sizeof(key), "%04x_%04x_%u", gpu.vendorID, gpu.deviceID, gpu.driverVersion);
+        return key;
+    }
+
     std::string getPipelineCachePath(VkPhysicalDevice physicalDevice, InstanceDispatch& vki)
     {
         VkPhysicalDeviceProperties props;
         vki.GetPhysicalDeviceProperties(physicalDevice, &props);
 
-        // Use vendorID + deviceID + driverVersion as cache key.
-        // Uniquely identifies the GPU + driver combination without needing Vulkan 1.1 structs.
-        char filename[256];
-        std::snprintf(
-            filename, sizeof(filename), "pipeline_cache_%04x_%04x_%u.bin", props.vendorID, props.deviceID,
-            props.driverVersion);
-
         const char* home = std::getenv("HOME");
         std::string root = home ? home : ".";
-        return root + "/.config/vkBasalt-reloaded/" + filename;
+        return root + "/.config/vkBasalt-reloaded/pipeline_cache_" + gpuDriverKey(props) + ".bin";
     }
 
     std::vector<uint8_t> loadPipelineCacheData(const std::string& path)

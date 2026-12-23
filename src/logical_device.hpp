@@ -1,5 +1,6 @@
 #ifndef LOGICAL_DEVICE_HPP_INCLUDED
 #define LOGICAL_DEVICE_HPP_INCLUDED
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -48,6 +49,9 @@ namespace vkBasalt
         std::shared_ptr<Fp16Benchmark> fp16Bench;
         std::optional<Fp16Result> fp16Result;
         bool fp16AutoTestPending = false;
+        // Finished runs of a test that is being repeated because its first result was unexpected, and when the next one starts
+        std::vector<Fp16Result> fp16Runs;
+        std::chrono::steady_clock::time_point fp16NextRun;
     };
 } // namespace vkBasalt
 

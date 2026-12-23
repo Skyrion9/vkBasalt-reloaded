@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace vkBasalt
@@ -13,4 +14,7 @@ namespace vkBasalt
     //   VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=N open the overlay at frame N (Wayland, where no key can be sent)
     // Each variable is read once; unset ones cost one compare per frame.
     void processTestHooks(uint64_t frameNumber, OverlayManager& overlayManager);
+
+    // Test only: factor for the FP16 time of the FP16 test's run number run (from 0), 0 without the hook.
+    float testFp16Scale(size_t run);
 } // namespace vkBasalt

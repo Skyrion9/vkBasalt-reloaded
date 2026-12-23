@@ -1,7 +1,9 @@
 #include "test_hooks.hpp"
 
 #include <cstdlib>
+#include <sstream>
 #include <string>
+#include <vector>
 
 #include "layer_globals.hpp"
 #include "logger.hpp"
@@ -37,5 +39,20 @@ namespace vkBasalt
             return v ? std::strtoull(v, nullptr, 10) : 0;
         }();
         if (s_openOverlayFrame != 0 && frameNumber == s_openOverlayFrame) overlayManager.toggleAllOverlays();
+    }
+
+    float testFp16Scale(size_t run)
+    {
+        // Test only: VKBASALT_TEST_FP16_SCALE=3:0.3:0.3 multiplies the measured FP16 time of the first, second and third run,
+        // to fake a disturbed measurement or a real change.
+        static const std::vector<float> s_scales = []() {
+            std::vector<float> scales;
+            const char* v = std::getenv("VKBASALT_TEST_FP16_SCALE");
+            std::istringstream list(v ? v : "");
+            for (std::string s; std::getline(list, s, ':');)
+                scales.push_back(std::strtof(s.c_str(), nullptr));
+            return scales;
+        }();
+        return run < s_scales.size() ? s_scales[run] : 0.0f;
     }
 } // namespace vkBasalt
