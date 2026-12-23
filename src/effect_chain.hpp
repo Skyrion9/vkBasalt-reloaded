@@ -44,10 +44,15 @@ namespace vkBasalt
     // How many fake image slices the chain requires. effectsBypassed treats the configured chain as inert (the active chain is just a slice 0 transfer).
     uint32_t getRequiredFakeSlices(
         LogicalDevice* pLogicalDevice,
-        VkFormat realSwapchainFormat,
+        Config* pConfig,
+        const LogicalSwapchain* pLogicalSwapchain,
         const std::vector<std::string>& effectStrings,
         bool hdrOutputNeeded,
         bool effectsBypassed);
+
+    // True when the chain still runs the separate HDR pass although its last effect could convert to HDR itself, which is the
+    // case after the scopes were closed. A rebuild then switches over.
+    bool hdrMergePending(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain);
 
     // Free command buffers, clear effects, and build the default no-effect fallback chain.
     void rebuildFallbackChain(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, Config* pConfig);

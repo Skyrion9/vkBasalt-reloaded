@@ -966,7 +966,7 @@ namespace vkBasalt
         // getRequiredFakeSlices is now shared by this site and rebuildEffectChain.
         bool bypassedAndReclaimed = !g_effectsEnabled.load() && g_vramReclaimedForCurrentBypass;
         uint32_t requiredSlices   = getRequiredFakeSlices(
-            pLogicalDevice, pLogicalSwapchain->format, effectStrings, hdrOutputNeeded, bypassedAndReclaimed);
+            pLogicalDevice, pConfig.get(), pLogicalSwapchain, effectStrings, hdrOutputNeeded, bypassedAndReclaimed);
 
         uint32_t fakeImageCount = pLogicalSwapchain->imageCount * requiredSlices;
 
@@ -1101,6 +1101,23 @@ namespace vkBasalt
                         if (!hdrNeeded && (effStrs.empty() || bypassedAndReclaimed)) {
                             lsc->passthroughEligible = true;
                         }
+                    }
+                }
+
+                // The scopes made the chain fall back to the separate HDR pass. Switch back once they stay closed for a few
+                // seconds: it can need a swapchain rebuild, which should not happen on every tab change.
+                static std::chrono::steady_clock::time_point scopesClosedAt;
+                static bool checkHdrMerge = false;
+                if (currScopesViewed) {
+                    checkHdrMerge = false;
+                } else if (prevScopesViewed) {
+                    scopesClosedAt = std::chrono::steady_clock::now();
+                    checkHdrMerge  = true;
+                } else if (
+                    checkHdrMerge && std::chrono::steady_clock::now() - scopesClosedAt > std::chrono::seconds(5)) {
+                    checkHdrMerge = false;
+                    for (auto& [sc, lsc] : swapchainMap) {
+                        if (hdrMergePending(pConfig.get(), lsc.get())) g_triggerSoftReload = true;
                     }
                 }
                 prevScopesViewed = currScopesViewed;

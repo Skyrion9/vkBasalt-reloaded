@@ -219,14 +219,40 @@ namespace vkBasalt
         return true;
     }
 
+    // Whether the last effect converts to HDR in its own shader, which saves writing and reading a full screen image. The HDR
+    // debug pattern and the scopes need the final SDR image, so they keep the separate HDR pass.
+    static bool canMergeHdrOutput(
+        Config* pConfig, const LogicalSwapchain* pLogicalSwapchain, const std::vector<std::string>& effectStrings)
+    {
+        return !effectStrings.empty() && effectSupportsHdrOutput(effectStrings.back())
+               && pLogicalSwapchain->autoHdrActive
+               && getColorSpaceMode(pLogicalSwapchain->sourceFormat, pLogicalSwapchain->sourceColorSpace)
+                      == ColorSpaceMode::SDR_SRGB
+               && getColorSpaceMode(pLogicalSwapchain->destFormat, pLogicalSwapchain->destColorSpace)
+                      == ColorSpaceMode::HDR10_PQ
+               && !g_hdrDebugToolActive.load() && !(g_frameAnalyzerRequested.load() && scopesActivelyViewed())
+               && pConfig->getOption<bool>("hdrMergeOutput", true);
+    }
+
+    bool hdrMergePending(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
+    {
+        const Effect* hdrPass = pLogicalSwapchain->nitCalibrationEffect;
+        if (!hdrPass || hdrPass->getName() != "nitcalibration") return false;
+        auto effectStrings = pConfig->getOption<std::vector<std::string>>("effects", {});
+        pruneEmptyEffectNames(effectStrings);
+        return canMergeHdrOutput(pConfig, pLogicalSwapchain, effectStrings);
+    }
+
     // Ping pong buffering: fake slices 0 and 1 strictly alternate, slice 0 being the game's initial render target.
     // One slice suffices when nothing has to be ping-ponged into a second buffer:
     // - no normal effects at all (chain is a transfer, or HDR output reads slice 0 and writes the real images)
     // - one normal effect that can direct write the real images (graphics effect with no HDR output appended)
+    // - one normal effect that converts to HDR itself (reads slice 0, writes the real images)
     // - one normal effect that works in place (reads and writes slice 0; transfer/HDR then reads slice 0)
     uint32_t getRequiredFakeSlices(
         LogicalDevice* pLogicalDevice,
-        VkFormat realSwapchainFormat,
+        Config* pConfig,
+        const LogicalSwapchain* pLogicalSwapchain,
         const std::vector<std::string>& effectStrings,
         bool hdrOutputNeeded,
         bool effectsBypassed)
@@ -235,7 +261,9 @@ namespace vkBasalt
 
         if (effectStrings.size() == 1) {
             const std::string& name = effectStrings[0];
-            if (!hdrOutputNeeded && canWriteDirectToRealSwapchain(pLogicalDevice, realSwapchainFormat, name)) return 1;
+            if (!hdrOutputNeeded && canWriteDirectToRealSwapchain(pLogicalDevice, pLogicalSwapchain->format, name))
+                return 1;
+            if (hdrOutputNeeded && canMergeHdrOutput(pConfig, pLogicalSwapchain, effectStrings)) return 1;
             if (effectSupportsInPlace(name)) return 1;
             return 2;
         }
@@ -290,15 +318,13 @@ namespace vkBasalt
 
         bool bypassedAndReclaimed = !g_effectsEnabled.load() && g_vramReclaimedForCurrentBypass;
 
-        // Under Auto HDR the last effect can convert to HDR in its own shader, which saves writing and reading a full screen
-        // image. The HDR debug pattern and the scopes need the final SDR image, so they keep the separate HDR pass.
-        const bool mergeHdrOutput =
-            shouldAppendHdrOutput && pLogicalSwapchain->autoHdrActive && srcCsm == ColorSpaceMode::SDR_SRGB
-            && getColorSpaceMode(pLogicalSwapchain->destFormat, pLogicalSwapchain->destColorSpace)
-                   == ColorSpaceMode::HDR10_PQ
-            && !effectStrings.empty() && effectSupportsHdrOutput(effectStrings.back()) && !g_hdrDebugToolActive.load()
-            && !(g_frameAnalyzerRequested.load() && scopesActivelyViewed())
-            && pConfig->getOption<bool>("hdrMergeOutput", true);
+        // A pool of one slice was sized for merging. Stick to that even if the scopes were opened since, the separate pass
+        // would index past the pool.
+        const bool singleSlicePool =
+            effectStrings.size() == 1 && pLogicalSwapchain->fakeImages.size() < pLogicalSwapchain->imageCount * 2;
+        const bool mergeHdrOutput = shouldAppendHdrOutput
+                                    && (canMergeHdrOutput(pConfig, pLogicalSwapchain, effectStrings)
+                                        || (singleSlicePool && !effectSupportsInPlace(effectStrings[0])));
         Effect* mergedHdrEffect = nullptr;
 
         if (!bypassedAndReclaimed) {
@@ -660,7 +686,7 @@ namespace vkBasalt
         bool hdrOutputNeeded = isHdrOutputNeeded(pConfig, pLogicalSwapchain);
 
         uint32_t requiredSlices = getRequiredFakeSlices(
-            pLogicalDevice, pLogicalSwapchain->format, effectStrings, hdrOutputNeeded, bypassedAndReclaimed);
+            pLogicalDevice, pConfig, pLogicalSwapchain, effectStrings, hdrOutputNeeded, bypassedAndReclaimed);
         uint32_t requiredFakeImageCount = pLogicalSwapchain->imageCount * requiredSlices;
 
         // If the fake image pool is empty (e.g., passthrough mode reclaimed VRAM), Can't build any command buffers. Force a swapchain rebuild to reallocate the pool.
