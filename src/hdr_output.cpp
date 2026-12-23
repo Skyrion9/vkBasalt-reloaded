@@ -15,6 +15,13 @@
 
 namespace vkBasalt
 {
+    // ST 2084 encode, 1.0 = 100 nits
+    static float linearToPq(float c)
+    {
+        const float l = std::pow(std::clamp(c / 100.0f, 0.0f, 1.0f), 0.1593017578125f);
+        return std::pow((0.8359375f + 18.8515625f * l) / (1.0f + 18.6875f * l), 78.84375f);
+    }
+
     VkFormat HdrOutput::analysisViewFormat(VkFormat format, VkColorSpaceKHR colorSpace, bool autoHdrActive)
     {
         // CreateSwapchainKHR guarantees the _SRGB format in the images' view list under Auto HDR. Formats without an sRGB
@@ -174,8 +181,12 @@ namespace vkBasalt
         const float white = m_pConfig->getOption<float>("sdrWhitePointNits", fallbackWhite) * 0.01f;
         const float peak  = m_pConfig->getOption<float>("hdrPeakNits", fallbackPeak) * 0.01f;
         const float highlight = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) * std::max(peak - white, 0.0f);
-        // Same layout as the metrics the reduce shader writes; [5] unused, [6] fastCompression, [7] highlightGain.
-        const float values[8] = {white, peak, 1.0f, 0.0f, 0.0f, 0.0f, white * white / (4.0f * peak), highlight};
+        // Without the analyzer the game's peak is unknown, 1000 nits is the most common mastering peak. It only matters when
+        // the display is dimmer than that. 203 nits is the reference white the calibration gain is relative to.
+        const float contentPeak = std::max(10.0f, peak) * white / 2.03f;
+        // Same layout as the metrics the reduce shader writes; [5] contentPeakPq, [6] fastCompression, [7] highlightGain.
+        const float values[8] = {
+            white, peak, 1.0f, 0.0f, 0.0f, linearToPq(contentPeak), white * white / (4.0f * peak), highlight};
         pLogicalDevice->vkd.CmdUpdateBuffer(commandBuffer, m_fixedBuffer, 0, 32, values);
 
         VkBufferMemoryBarrier initBarrier = {};

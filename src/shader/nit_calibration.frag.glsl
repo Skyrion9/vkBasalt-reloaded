@@ -9,6 +9,7 @@ layout(constant_id = 0) const float sdrWhitePoint = 203.0;
 layout(constant_id = 1) const float hdrPeakNits   = 1000.0;
 layout(constant_id = 2) const int autoHdrEnabled  = 0;
 layout(constant_id = 3) const int applyGain       = 1; // 0=passthrough (game calibrated), 1=apply manual/auto gain
+layout(constant_id = 5) const int highlightClip   = 0; // native HDR above the display peak: 0=BT.2390 roll off, 1=clip
 layout(constant_id = 4) const int hardwareDecoded = 0; // 1 = the input view is _SRGB, texels arrive linear
 
 // Shifted down to avoid collision with colorSpaceMode (65535) from color_space.h
@@ -58,20 +59,23 @@ vec3 maxRgbPeakClamp(vec3 c, float peakLinear)
     return max(c * scale, vec3(0.0));
 }
 
-vec3 achromaticGamutClip(vec3 c, float mappedLuma, float peakLinear)
+// Highlight roll off of ITU-R BT.2390 (the EETF without black level lift): unchanged up to a knee, then a Hermite spline
+// that ends at the display's peak where the game's peak was. Works on the brightest channel in PQ and scales the color, so
+// hue and saturation stay.
+vec3 bt2390RollOff(vec3 c, float displayPeak)
 {
-    float minC = min(c.r, min(c.g, c.b));
-    float maxC = max(c.r, max(c.g, c.b));
+    float maxC     = max(c.r, max(c.g, c.b));
+    float sourcePq = metrics.contentPeakPq;
+    float maxLum   = linear_to_pq(vec3(displayPeak)).r / sourcePq;
+    float knee     = 1.5 * maxLum - 0.5;
+    float e        = linear_to_pq(vec3(maxC)).r / sourcePq;
+    if (maxLum >= 1.0 || e <= knee) return maxRgbPeakClamp(c, displayPeak);
 
-    // Distance to peak: naturally >= 1.0 if in gamut, < 1.0 if out of gamut.
-    float distToMax = (peakLinear - mappedLuma) / max(maxC - mappedLuma, 0.0001);
-    // Distance to zero: naturally >= 1.0 if in gamut, < 1.0 if out of gamut.
-    float distToMin = mappedLuma / max(mappedLuma - minC, 0.0001);
-    // Take the most restrictive constraint and clamp to [0, 1]. If both distances are >= 1.0, clipFactor becomes 1.0 and the color is unchanged.
-    float clipFactor = clamp(min(distToMax, distToMin), 0.0, 1.0);
-
-    vec3 chroma = c - mappedLuma;
-    return mappedLuma + chroma * clipFactor;
+    float t      = min((e - knee) / (1.0 - knee), 1.0);
+    float t2     = t * t;
+    float t3     = t2 * t;
+    float mapped = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) + (3.0 * t2 - 2.0 * t3) * maxLum;
+    return max(c * (pq_to_linear(vec3(mapped * sourcePq)).r / maxC), vec3(0.0));
 }
 
 void main()
@@ -97,32 +101,18 @@ void main()
             linear = MAT_2020_TO_709 * linear;
     }
 
-    float luma       = dot(linear, getLumaCoeffs(destColorSpace));
-    float mappedLuma = luma;
-
     if (autoHdrEnabled == 1 && sourceColorSpace == CSP_SDR_SRGB) {
-        linear = expandSdr(linear, luma);
+        linear = expandSdr(linear, dot(linear, getLumaCoeffs(destColorSpace)));
     } else {
         // Native HDR path (HDR -> HDR)
         if (applyGain == 1) {
-            // Manual Calibration: Apply gain and scene-adaptive clipping
-            float gain = metrics.targetWhite / SDR_WHITE_LINEAR;
-            linear *= gain;
-            mappedLuma = luma * gain;
-
-            float peakLinear = metrics.targetPeak;
-
-            if (hdrToneMapperMode == HDR_TM_QUALITY) {
-                linear = achromaticGamutClip(linear, mappedLuma, peakLinear);
-            } else {
-                linear = maxRgbPeakClamp(linear, peakLinear);
-            }
+            // Manual Calibration: apply the gain, then fit highlights to the display
+            linear *= metrics.targetWhite / SDR_WHITE_LINEAR;
+            float displayPeak = hdrPeakNits * 0.01;
+            linear = (highlightClip == 0) ? bt2390RollOff(linear, displayPeak) : maxRgbPeakClamp(linear, displayPeak);
         } else {
-            // Passthrough (Scene Analysis Only) The game is already calibrated. Don't do scene adaptive clipping,
-            // as clipping to the scene's P99 would crush highlights to grayscale. Only apply a hard safety clamp to the display's physical peak.
-            float physicalPeak = hdrPeakNits * 0.01; // Convert nits to linear space (1.0 = 100 nits)
-            linear             = maxRgbPeakClamp(linear, physicalPeak);
-            mappedLuma         = luma;
+            // Passthrough (Scene Analysis Only): the game is already calibrated, only a safety clamp to the display's peak.
+            linear = maxRgbPeakClamp(linear, hdrPeakNits * 0.01);
         }
     }
 

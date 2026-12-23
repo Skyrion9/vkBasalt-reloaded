@@ -16,7 +16,7 @@ layout(set = HDR_METRICS_SET, binding = 0) readonly buffer AdaptiveMetrics
     float intensity;     // [2] For tone mapper
     float measuredWhite; // [3] For UI (unused in shader)
     float measuredPeak;  // [4] For UI (unused in shader)
-    float padding1;
+    float contentPeakPq;    // [5] For the native HDR roll off, the game's peak after the calibration gain, PQ encoded
     float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
     float highlightGain;    // [7] Extra gain of SDR white over targetWhite
 }

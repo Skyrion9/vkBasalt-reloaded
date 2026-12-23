@@ -436,7 +436,8 @@ namespace vkBasalt
             DisplayHdrInfo paramFallback    = detectDisplayHdrCalibration(m_pConfig, uiMonitorNameParams);
 
             for (const auto& p : calibParams) {
-                if (p.key == "hdrToneMapper" && gameIsHDR) continue; // converts SDR games only
+                if (p.key == "hdrToneMapper" && gameIsHDR) continue;        // converts SDR games only
+                if (p.key == "hdrHighlightRollOff" && !gameIsHDR) continue; // native HDR games only
                 ImGui::PushID(p.key.c_str());
                 bool changed = false;
                 switch (p.type) {

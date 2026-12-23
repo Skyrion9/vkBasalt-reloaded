@@ -10,7 +10,7 @@ layout(set = 0, binding = 1) buffer TemporalBuffer
 {
     float smoothedP99;
     float smoothedAvg;
-    float padding1;
+    float contentPeak; // brightest level the native HDR game showed, 1.0 = 100 nits
     float padding2;
 }
 temporal;
@@ -21,7 +21,7 @@ layout(set = 0, binding = 2) buffer MetricsBuffer
     float intensity;     // [2] For tone mapper / UI
     float measuredWhite; // [3] For UI (actual scene average)
     float measuredPeak;  // [4] For UI (actual scene peak)
-    float padding1;
+    float contentPeakPq;    // [5] For the native HDR roll off, contentPeak after the calibration gain, PQ encoded
     float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
     float highlightGain;    // [7] For tone mapper, extra gain of SDR white over targetWhite
 }
@@ -35,6 +35,7 @@ layout(constant_id = 14) const float midtoneRange    = 0.05;
 layout(constant_id = 15) const int calibrationMode   = 0; // 0=adaptive expansion, 1=passthrough (measure only)
 layout(constant_id = 16) const int sdrSource         = 1; // measured luma: 1 = 1.0 is SDR white, 0 = 1.0 is 100 nits
 layout(constant_id = 17) const float highlightStrength = 0.4;
+layout(constant_id = 18) const int trackContentPeak    = 0; // native HDR game with roll off
 
 const float MID_GREY = 0.18; // average luminance of a normally exposed scene, relative to white
 
@@ -55,6 +56,25 @@ float binToLinear(uint bin)
 {
     float mapped = (float(bin) + 0.5) / 256.0;
     return mapped / (1.0 - mapped);
+}
+
+float linearToPq(float c) // 1.0 = 100 nits
+{
+    float L = pow(clamp(c / 100.0, 0.0, 1.0), 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * L) / (1.0 + 18.6875 * L), 78.84375);
+}
+
+// Brightest level that at least 0.01 % of the samples reach, so single stray pixels don't count.
+float measuredPeak(uint totalPixels)
+{
+    uint threshold = max(totalPixels / 10000, 8);
+    uint running   = 0;
+    for (uint bin = 255; bin > 0; bin--) {
+        running += bins[bin];
+        // Upper edge of the bin. The last one is open ended, 10000 nits is all PQ can hold.
+        if (running >= threshold) return (bin == 255) ? 100.0 : min(float(bin + 1) / float(255 - bin), 100.0);
+    }
+    return 0.0;
 }
 
 void main()
@@ -143,23 +163,32 @@ void main()
             float stops          = log2(max(avgLinear / targetWhite, 1e-5) / MID_GREY);
             float midtoneBias    = 1.0 + midtoneRange * (2.0 - smoothstep(-2.0, 0.0, stops));
 
-            // Normalize P99 relative to targetPeak to determine scene intensity
-            float peakRatio      = clamp(p99Linear / targetPeak, 0.0, 1.0);
-            float sceneIntensity = mix(1.0, 0.2, smoothstep(0.5, 1.0, peakRatio));
-            float finalIntensity = mix(sceneIntensity, 1.0, peakScale);
-
-            metrics.targetWhite = targetWhite * midtoneBias;
-            metrics.targetPeak  = mix(targetWhite, targetPeak, finalIntensity);
-            metrics.intensity   = finalIntensity;
-
             // SDR highlights expand toward the peak. Scenes that are bright all over (two stops above mid grey) get a
             // quarter of it, which avoids glare without making anything darker. peakScale 1 turns that reduction off.
-            float sceneExpansion  = mix(mix(1.0, 0.25, smoothstep(0.0, 2.0, stops)), 1.0, peakScale);
+            float sceneExpansion =
+                (sdrSource == 1) ? mix(mix(1.0, 0.25, smoothstep(0.0, 2.0, stops)), 1.0, peakScale) : 1.0;
+
+            metrics.targetWhite   = targetWhite * midtoneBias;
+            metrics.targetPeak    = targetPeak;
+            metrics.intensity     = sceneExpansion;
             metrics.highlightGain = highlightStrength * sceneExpansion * max(targetPeak - metrics.targetWhite, 0.0);
 
             // Measured values for UI, in units of 100 nits
             metrics.measuredWhite = avgLinear;
             metrics.measuredPeak  = p99Linear;
+        }
+        if (trackContentPeak == 1) {
+            // Learn how bright the game gets: rise within a fraction of a second, forget over minutes. The roll off then
+            // stands still after the first few bright scenes. Below the display's peak it does nothing.
+            float peak = max(measuredPeak(totalPixels), targetPeak);
+            if (!(temporal.contentPeak >= targetPeak && temporal.contentPeak <= 100.0)) {
+                temporal.contentPeak = targetPeak;
+            }
+            float rate = (peak > temporal.contentPeak) ? 4.0 : 1.0 / 120.0;
+            temporal.contentPeak += (1.0 - exp(-frame.deltaTime * rate)) * (peak - temporal.contentPeak);
+
+            const float HDR_REFERENCE_WHITE = 2.03; // SDR_WHITE_LINEAR in nit_calibration.frag.glsl
+            metrics.contentPeakPq           = linearToPq(temporal.contentPeak * metrics.targetWhite / HDR_REFERENCE_WHITE);
         }
         // Same for every pixel of the frame, so the tone mapper reads them instead of deriving them per pixel.
         metrics.fastCompression  = metrics.targetWhite * metrics.targetWhite / (4.0 * metrics.targetPeak);

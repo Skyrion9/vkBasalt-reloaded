@@ -91,7 +91,11 @@ namespace vkBasalt
                 kAdaptiveMidtoneRange.minVal, kAdaptiveMidtoneRange.maxVal),
             .calibrationMode   = calibrationMode,
             .sdrSource         = (sourceColorSpace == static_cast<int32_t>(ColorSpaceMode::SDR_SRGB)) ? 1 : 0,
-            .highlightStrength = readHighlightStrength(pConfig)};
+            .highlightStrength = readHighlightStrength(pConfig),
+            .trackContentPeak  = (sourceColorSpace != static_cast<int32_t>(ColorSpaceMode::SDR_SRGB)
+                                  && calibrationMode == 0 && !readHighlightClip(pConfig))
+                                     ? 1
+                                     : 0};
         m_redSpecMapEntries = {
             {.constantID = 10, .offset = offsetof(ReduceSpecData, adaptationSpeed), .size = sizeof(float)},
             {.constantID = 11, .offset = offsetof(ReduceSpecData, targetWhite), .size = sizeof(float)},
@@ -100,7 +104,8 @@ namespace vkBasalt
             {.constantID = 14, .offset = offsetof(ReduceSpecData, midtoneRange), .size = sizeof(float)},
             {.constantID = 15, .offset = offsetof(ReduceSpecData, calibrationMode), .size = sizeof(int32_t)},
             {.constantID = 16, .offset = offsetof(ReduceSpecData, sdrSource), .size = sizeof(int32_t)},
-            {.constantID = 17, .offset = offsetof(ReduceSpecData, highlightStrength), .size = sizeof(float)}};
+            {.constantID = 17, .offset = offsetof(ReduceSpecData, highlightStrength), .size = sizeof(float)},
+            {.constantID = 18, .offset = offsetof(ReduceSpecData, trackContentPeak), .size = sizeof(int32_t)}};
         m_redSpecInfo = {
             .mapEntryCount = static_cast<uint32_t>(m_redSpecMapEntries.size()),
             .pMapEntries   = m_redSpecMapEntries.data(),
@@ -424,6 +429,11 @@ namespace vkBasalt
         return std::clamp(
             pConfig->getOption<float>("hdrHighlightStrength", kHighlightStrength.defaultVal), kHighlightStrength.minVal,
             kHighlightStrength.maxVal);
+    }
+
+    bool AutoHdrAnalyzer::readHighlightClip(Config* pConfig)
+    {
+        return pConfig->getOption<std::string>("hdrHighlightRollOff", "rolloff") == "clip";
     }
 
     void AutoHdrAnalyzer::readbackMetrics(uint32_t imageIndex)

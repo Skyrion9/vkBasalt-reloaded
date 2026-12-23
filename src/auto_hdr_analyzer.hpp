@@ -49,6 +49,8 @@ namespace vkBasalt
         // for its adaptation step. Call before submitting imageIndex.
         void updateFrameSlot(uint32_t imageIndex);
         static float readHighlightStrength(Config* pConfig);
+        // Highlights of native HDR games above the display's peak: true = cut off, false = BT.2390 roll off.
+        static bool readHighlightClip(Config* pConfig);
         void getCurrentMetrics(float& outWhite, float& outPeak, float& outIntensity) const;
         void getTargetMetrics(float& outWhite, float& outPeak) const;
         bool getUpdatedMetadata(float& outPeak, float& outWhite);
@@ -84,6 +86,7 @@ namespace vkBasalt
             int32_t calibrationMode;
             int32_t sdrSource;
             float highlightStrength;
+            int32_t trackContentPeak;
         };
 
         AccumulateSpecData m_accSpecData{};

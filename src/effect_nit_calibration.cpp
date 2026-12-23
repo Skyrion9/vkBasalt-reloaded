@@ -37,6 +37,21 @@ namespace vkBasalt
                              "fast: Cheapest, for handhelds and integrated GPUs. Compresses bright tones, less exact.",
              SPEC(65532, toneMapperMode)},
 
+            {.key          = "hdrHighlightRollOff",
+             .label        = "Bright Highlights",
+             .type         = ParamType::Combo,
+             .defaultVal   = 0.0,
+             .minVal       = 0.0,
+             .maxVal       = 1.0,
+             .step         = 1.0,
+             .comboOptions = {"rolloff", "clip"},
+             .category     = "Display Calibration",
+             .tooltip = "What happens to parts of an HDR game that are brighter than your display.\n"
+                        "rolloff: Compresses only the highlights (BT.2390), so clouds and explosions keep detail.\n"
+                        "It learns the game's brightest level while you play (default).\n"
+                        "clip: Cuts them off at your display's peak.",
+             SPEC(5, highlightClip)},
+
             {.key        = "sdrWhitePointNits",
              .label      = "SDR White Point (nits)",
              .type       = ParamType::Float,
