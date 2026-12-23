@@ -95,7 +95,7 @@ STDERR_LOG="$OUT/vkcube_stderr.log"
 STDOUT_LOG="$OUT/vkcube_stdout.log"
 STAGE_LOG="$OUT/validation_stages.log"
 
-rm -f "$VAL_LOG" "$STDERR_LOG" "$STDOUT_LOG" "$STAGE_LOG"
+rm -f "$VAL_LOG" "$STDERR_LOG" "$STDOUT_LOG" "$STAGE_LOG" "$OUT"/extra_*
 touch "$VAL_LOG" "$STDERR_LOG" "$STAGE_LOG"
 
 VK_PID=""
@@ -247,10 +247,10 @@ check() { # $1 = description, rest = command that has to succeed
     fi
 }
 
-# True once a layer log line after line $1 matches $2, false after 15 s.
+# True once a layer log line after line $1 matches $2, false after 30 s.
 wait_for_log() {
     local _
-    for _ in $(seq 150); do
+    for _ in $(seq 300); do
         if tail -n +"$(($1 + 1))" "$STDERR_LOG" | grep -E "$2" > /dev/null; then return 0; fi
         kill -0 "$VK_PID" 2>/dev/null || return 1
         sleep 0.1
@@ -277,6 +277,35 @@ press_keys() {
 # True when directory $1 holds $2 screenshots, none of them (nearly) empty.
 has_screenshots() {
     [ "$(find "$1" -type f -size +1k | wc -l)" -eq "$2" ]
+}
+
+# Replaces the running vkcube with a new one, for tests that need another environment. $1 names its logs, the rest are
+# environment variables. It runs at the display's refresh rate and at a size where the FP16 test may start.
+start_extra_vkcube() {
+    local name="$1"
+    shift
+    kill -TERM "$VK_PID" 2>/dev/null || true
+    wait "$VK_PID" 2>/dev/null || true
+    rm -f "$PER_GAME_CONF" "$VKBASALT_RELOAD_TRIGGER"
+    # A new process truncates the validation log, so each one gets its own files.
+    STDERR_LOG="$OUT/extra_${name}_stderr.log"
+    VAL_LOG="$OUT/extra_${name}_validation.log"
+    : > "$VAL_LOG"
+    sed "s|log_filename = .*|log_filename = $VAL_LOG|" "$VK_LAYER_SETTINGS_PATH" > "$OUT/extra_${name}_settings.txt"
+    # shellcheck disable=SC2086 # plain option list
+    env VK_LAYER_SETTINGS_PATH="$OUT/extra_${name}_settings.txt" "$@" timeout --signal=TERM --kill-after=5 60 \
+        vkcube $VKCUBE_WSI_ARGS --width 1280 --height 720 > "$OUT/extra_${name}_stdout.log" 2> "$STDERR_LOG" &
+    VK_PID=$!
+}
+
+# The shader variant CAS was last created with
+cas_variant() {
+    grep -oE 'shader variant: fp[0-9]+ for cas$' "$STDERR_LOG" | tail -1 | grep -oE 'fp[0-9]+'
+}
+
+# Compares the verdicts in the FP16 result file, oldest first, with $1.
+fp16_results_are() {
+    [ "$(awk '!/^#/ { print ($6 < $5) ? "faster" : "slower" }' "$FP16_RESULTS" | xargs)" = "$1" ]
 }
 
 run_stage() {
@@ -471,21 +500,9 @@ fi
 
 echo "=== Scenario 15: Native HDR10 Game ==="
 if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
-    kill -TERM "$VK_PID" 2>/dev/null || true
-    wait "$VK_PID" 2>/dev/null || true
-    rm -f "$PER_GAME_CONF" "$VKBASALT_RELOAD_TRIGGER"
-    # A new process truncates the validation log, so this one gets its own files.
-    STDERR_LOG="$OUT/native_hdr_stderr.log"
-    VAL_LOG="$OUT/native_hdr_validation.log"
-    : > "$VAL_LOG"
-    sed "s|log_filename = .*|log_filename = $VAL_LOG|" "$VK_LAYER_SETTINGS_PATH" > "$OUT/native_hdr_settings.txt"
     printf 'effects=cas\nautoHdr=false\nhdrCalibrationMode=manual\nscreenshotPath=%s\nenableOnLaunch=true\n' "$SHOTS" > "$CONFIG_PATH"
     ${CC:-cc} -shared -fPIC "$(dirname "${BASH_SOURCE[0]}")/tools/vkcube_hdr10_shim.c" -o "$TEST_HOME/shim.so" -ldl
-    # shellcheck disable=SC2086 # plain option lists
-    LD_PRELOAD="$TEST_HOME/shim.so" VK_LAYER_SETTINGS_PATH="$OUT/native_hdr_settings.txt" \
-        VKBASALT_SCREENSHOT_AT_FRAME=60 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=120 \
-        timeout --signal=TERM --kill-after=5 60 vkcube $VKCUBE_WSI_ARGS $VKCUBE_PRESENT_ARGS > "$OUT/native_hdr_stdout.log" 2> "$STDERR_LOG" &
-    VK_PID=$!
+    start_extra_vkcube native_hdr LD_PRELOAD="$TEST_HOME/shim.so" VKBASALT_SCREENSHOT_AT_FRAME=60 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=120
     echo "=== Stage: Native HDR10 ===" >> "$STAGE_LOG"
     check "Native HDR10: screenshot saved" wait_for_log 0 "Screenshot saved"
     check "Native HDR10: screenshot was written" has_screenshots "$SHOTS" 1
@@ -497,6 +514,60 @@ if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
     check_validation 0
 else
     echo "  [SKIP] needs the private Wayland server"
+fi
+
+echo "=== Scenario 16: FP16 Test ==="
+# Software drivers would need minutes for it, and vkcube has to run at a known speed to rebuild the swapchain in the middle.
+if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ] && [ -z "${VK_ICD_FILENAMES:-}" ]; then
+    FP16_RESULTS="$CONFIG_DIR/fp16_test_results"
+    echo "=== Stage: FP16 test ===" >> "$STAGE_LOG"
+    check "FP16: no result yet" [ ! -e "$FP16_RESULTS" ]
+    printf 'effects=cas\nautoHdr=true\nenableOnLaunch=true\n' > "$CONFIG_PATH"
+    start_extra_vkcube fp16_first
+    check "FP16: test starts by itself" wait_for_log 0 "FP16 benchmark: CrystalClear"
+    # From one merged effect to two effects: needs a second image per frame, so the swapchain is recreated.
+    from=$(get_stderr_log_lines)
+    printf 'effects=fxaa:cas\nautoHdr=true\nenableOnLaunch=true\n' > "$CONFIG_PATH"
+    touch "$VKBASALT_RELOAD_TRIGGER"
+    check "FP16: test survives a swapchain rebuild" wait_for_log "$from" "FP16 test: saved the result"
+    check "FP16: the rebuild happened during the test" \
+        awk '/FP16 benchmark: CrystalClear/ { t = 1 } /CreateSwapchainKHR RESULT/ && t { s = 1 } /FP16 test: saved/ { exit !s }' "$STDERR_LOG"
+    check_validation 0
+
+    # Without effects the game gets its own images back (passthrough), a test on request still has to run.
+    printf 'effects=\nautoHdr=false\nenableOnLaunch=true\n' > "$CONFIG_PATH"
+    start_extra_vkcube fp16_passthrough VKBASALT_TEST_FP16_BENCH_AT_FRAME=30
+    check "FP16: saved result is used" wait_for_log 0 "FP16 test: using the saved result"
+    check "FP16: requested test runs in passthrough" wait_for_log 0 "FP16 test: saved the result"
+    check "FP16: that was passthrough" [ "$(chain_state 0)" = passthrough ]
+    check_validation 0
+
+    # The same GPU with another driver version, as in the key of the pipeline cache, where FP16 was clearly faster. The first
+    # run then claims the opposite, the others don't.
+    sed -i 's/^\([0-9a-f]*_[0-9a-f]*\)_[0-9]* .*/\1_1 1 1280 720 1.0 0.8/' "$FP16_RESULTS"
+    printf 'effects=cas\nautoHdr=false\nenableOnLaunch=true\n' > "$CONFIG_PATH"
+    start_extra_vkcube fp16_noise VKBASALT_TEST_FP16_SCALE=3:0.3:0.3
+    check "FP16: tests again with another driver, unexpected result is repeated" wait_for_log 0 "FP16 test: unexpected result"
+    check "FP16: repeated test finishes" wait_for_log 0 "FP16 test: saved the result"
+    check "FP16: a single bad run is outvoted" fp16_results_are "faster faster"
+    check "FP16: effects keep FP16" [ "$(cas_variant)" = fp16 ]
+
+    start_extra_vkcube fp16_slower VKBASALT_TEST_FP16_SCALE=3:3:3 VKBASALT_TEST_FP16_BENCH_AT_FRAME=30
+    check "FP16: confirmed change is saved" wait_for_log 0 "FP16 test: saved the result"
+    check "FP16: a real change is accepted" fp16_results_are "faster slower"
+    check "FP16: it took three runs" [ "$(grep -c 'FP16 benchmark: CrystalClear' "$STDERR_LOG")" = 3 ]
+    check "FP16: running effects switch to FP32" wait_for_log 0 "shader variant: fp32 for cas"
+    sleep "$SETTLE"
+    check_validation 0
+
+    start_extra_vkcube fp16_saved_slower
+    check "FP16: the next game starts with FP32" wait_for_log 0 "shader variant: fp32 for cas"
+    printf 'effects=cas\nautoHdr=false\nenableOnLaunch=true\nshaderFp16=on\n' > "$CONFIG_PATH"
+    touch "$VKBASALT_RELOAD_TRIGGER"
+    check "FP16: an explicit choice wins over the test" wait_for_log 0 "shader variant: fp16 for cas"
+    check_validation 0
+else
+    echo "  [SKIP] needs the private Wayland server and a GPU"
 fi
 
 # --- Verification ---
@@ -527,7 +598,7 @@ COMBINED_LOG=$(mktemp)
 # VK_LOADER_DEBUG output is the only place the loader prints the layer name, and it goes to
 # vkcube's stdout, not stderr. Without this the guard below fails on a perfectly clean run.
 cat "$OUT"/validation_errors.log "$OUT"/vkcube_*.log > "$COMBINED_LOG"
-if [ "$STDERR_LOG" != "$OUT/vkcube_stderr.log" ]; then cat "$OUT"/native_hdr_*.log >> "$COMBINED_LOG"; fi
+find "$OUT" -maxdepth 1 -name 'extra_*.log' -exec cat {} + >> "$COMBINED_LOG"
 
 if ! grep -qi "khronos_validation" "$COMBINED_LOG"; then
   echo "WARNING: No evidence the Khronos validation layer loaded."
