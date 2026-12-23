@@ -87,6 +87,7 @@ namespace vkBasalt
         void sampleEffectTimings();
         void drawFp16EffectControl(Effect* effect);
         void drawFp16Settings();
+        void drawFastPqSetting();
         void drawChainPanel();
         void drawEffectParamsPanel();
         void drawParamWidget(const EffectParamDesc* p, Effect* selectedEffect);

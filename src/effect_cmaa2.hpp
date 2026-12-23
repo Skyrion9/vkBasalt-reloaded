@@ -131,6 +131,7 @@ namespace vkBasalt
             float armRatio;
             int32_t colorSpaceMode;
             int32_t edgeDetectionMode;
+            int32_t hdrFastPq;
         };
 
         Cmaa2SpecData specData{};

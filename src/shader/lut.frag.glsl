@@ -1,5 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : enable
+// One decode per pixel, so the fast decode would trade color accuracy for almost nothing.
+#define PQ_ALWAYS_EXACT
 #include "color_space.h"
 
 layout(set = 0, binding = 0) uniform sampler2D img;

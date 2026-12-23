@@ -10,6 +10,8 @@
 #define CSP_DISPLAY_P3_NONLINEAR  6
 
 layout(constant_id = 65535) const int colorSpaceMode = CSP_SDR_SRGB;
+layout(constant_id = 65530) const
+    int hdrFastPq = 0; // 1 = approximate PQ decode in the spatial filters. PQ_ALWAYS_EXACT ignores it
 
 const bool isHDR = (colorSpaceMode != CSP_SDR_SRGB && colorSpaceMode != CSP_DISPLAY_P3_NONLINEAR);
 
@@ -42,6 +44,30 @@ vec3 linear_to_pq(vec3 c)
 {
     vec3 L = pow(max(c / 100.0, vec3(0.0)), vec3(PQ_M1));
     return pow((PQ_C1 + PQ_C2 * L) / (vec3(1.0) + PQ_C3 * L), vec3(PQ_M2));
+}
+
+// Approximate PQ decode, only used when hdrFastPq is set: the square of a rational minimax fit. One reciprocal per channel,
+// where the exact curve needs five quarter rate operations. Off by at most 0.03 of a 10 bit code value, monotonic.
+// Only valid for 0 to 1 (wantsFastPq keeps it off for float formats). Channel by channel, so fewer intermediate values are
+// alive at once than with vectors.
+float pq_to_linear_fast(float c)
+{
+    float p = 75.6077423;
+    p       = p * c + 28.553669;
+    p       = p * c + 309.879272;
+    p       = p * c + 121.159752;
+    p       = p * c + 0.68395704;
+    p       = p * c + 2.24972518e-05;
+    float q = 110.523521;
+    q       = q * c - 362.738708;
+    q       = q * c + 304.81076;
+    q       = q * c + 1.0;
+    float r = p / q;
+    return r * r;
+}
+vec3 pq_to_linear_fast(vec3 c)
+{
+    return vec3(pq_to_linear_fast(c.r), pq_to_linear_fast(c.g), pq_to_linear_fast(c.b));
 }
 
 // Encode of c = nits / 10000, which must not be negative: degree 7 minimax polynomial in log2 of the luminance, instead of
@@ -101,7 +127,12 @@ vec3 encodeFromLinear(vec3 c)
 // Forcing them into linear light is wasteful, HDR still decodes to linear nits (hdrNorm scales the thresholds accordingly).
 vec3 decodeToSpatial(vec3 c)
 {
-    if (colorSpaceMode == CSP_HDR10_PQ) return pq_to_linear(c);
+    if (colorSpaceMode == CSP_HDR10_PQ) {
+#ifndef PQ_ALWAYS_EXACT
+        if (hdrFastPq != 0) return pq_to_linear_fast(c);
+#endif
+        return pq_to_linear(c);
+    }
     if (colorSpaceMode == CSP_HDR_HLG) return hlg_to_linear(c);
     // SDR sRGB and Display P3 Nonlinear stay in gamma space, scRGB/BT2020/P3 Linear are already linear nits.
     return c;
@@ -109,7 +140,7 @@ vec3 decodeToSpatial(vec3 c)
 
 vec3 encodeFromSpatial(vec3 c)
 {
-    if (colorSpaceMode == CSP_HDR10_PQ) return linear_to_pq(c);
+    if (colorSpaceMode == CSP_HDR10_PQ) return linear_to_pq(c); // once per pixel, so exact even with hdrFastPq
     if (colorSpaceMode == CSP_HDR_HLG) return linear_to_hlg(c);
     // SDR stays in gamma space. No OETF encode needed.
     return c;

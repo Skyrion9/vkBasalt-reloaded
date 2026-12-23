@@ -3,6 +3,7 @@
 #include "imgui_overlay.hpp"
 
 #include "config.hpp"
+#include "format.hpp"
 #include "layer_globals.hpp"
 #include "logical_device.hpp"
 #include "logical_swapchain.hpp"
@@ -265,6 +266,34 @@ namespace vkBasalt
             }
             ImGui::SameLine();
             ImGui::TextDisabled("%s %s", e, isOn(v) ? "FP16" : "FP32");
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+    }
+
+    void ImGuiOverlay::drawFastPqSetting()
+    {
+        bool fastPq = m_pConfig->getOption<bool>("hdrFastPq", true);
+        if (ImGui::Checkbox("Fast HDR10 decode", &fastPq)) {
+            setConfigImmediate("hdrFastPq", fastPq ? "true" : "false", false);
+            // Baked into the pipelines as a specialization constant
+            g_triggerSoftReload = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Approximates the HDR10 (PQ) curve when effects read the image of a native HDR10 game.\n"
+                "Clearly cheaper for cas, dls, clarity, deband and fxaa, a bit cheaper for crystalclear, smaa and "
+                "cmaa2.\n"
+                "The curve is accurate to 0.03 of one 10 bit step, but filters can amplify that in single pixels.\n"
+                "Turn off for the exact curve, which lut always uses. No effect in SDR games, with or without Auto "
+                "HDR.");
+        }
+        const bool isHdr10 = m_pSwapchain
+                             && getColorSpaceMode(m_pSwapchain->sourceFormat, m_pSwapchain->sourceColorSpace)
+                                    == ColorSpaceMode::HDR10_PQ;
+        if (!isHdr10) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(no effect here: this game does not output HDR10)");
         }
         ImGui::Spacing();
         ImGui::Separator();

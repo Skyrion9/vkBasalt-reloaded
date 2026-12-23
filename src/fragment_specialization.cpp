@@ -1,9 +1,17 @@
 #include "fragment_specialization.hpp"
 
+#include "config.hpp"
+#include "format.hpp"
 #include "hdr_output.hpp"
 
 namespace vkBasalt
 {
+    bool wantsFastPq(Config* pConfig, VkFormat format)
+    {
+        if (isFloatFormat(format)) return false;
+        return !pConfig || pConfig->getOption<bool>("hdrFastPq", true);
+    }
+
     void FragmentSpecialization::addUnlessPresent(uint32_t id, const void* value, size_t size)
     {
         for (const VkSpecializationMapEntry& e : m_entries) {
@@ -15,7 +23,11 @@ namespace vkBasalt
     }
 
     VkSpecializationInfo* FragmentSpecialization::extend(
-        const VkSpecializationInfo* pInfo, VkExtent2D imageExtent, const HdrOutput* hdrOutput)
+        const VkSpecializationInfo* pInfo,
+        VkFormat format,
+        VkExtent2D imageExtent,
+        Config* pConfig,
+        const HdrOutput* hdrOutput)
     {
         if (pInfo) {
             const auto* data = static_cast<const uint8_t*>(pInfo->pData);
@@ -25,8 +37,10 @@ namespace vkBasalt
 
         const float pixelWidth  = 1.0f / static_cast<float>(imageExtent.width);
         const float pixelHeight = 1.0f / static_cast<float>(imageExtent.height);
+        const int32_t fastPq    = wantsFastPq(pConfig, format) ? 1 : 0;
         addUnlessPresent(65528, &pixelWidth, sizeof(pixelWidth));
         addUnlessPresent(65529, &pixelHeight, sizeof(pixelHeight));
+        addUnlessPresent(65530, &fastPq, sizeof(fastPq));
 
         if (hdrOutput) {
             const int32_t toneMapper = hdrOutput->toneMapperMode();

@@ -154,7 +154,7 @@ namespace vkBasalt
         }
         FragmentSpecialization fragmentSpecialization;
         pFragmentSpecInfo =
-            fragmentSpecialization.extend(pFragmentSpecInfo, imageExtent, hdrOutput.get());
+            fragmentSpecialization.extend(pFragmentSpecInfo, format, imageExtent, pConfig, hdrOutput.get());
 
         // Pass the dynamic pushConstantSize to the layout creator
         pipelineLayout = createGraphicsPipelineLayout(pLogicalDevice, descriptorSetLayouts, this->pushConstantSize);

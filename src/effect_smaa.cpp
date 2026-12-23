@@ -234,7 +234,7 @@ namespace vkBasalt
 
         FragmentSpecialization fragmentSpecialization;
         VkSpecializationInfo* pFragmentSpecInfo =
-            fragmentSpecialization.extend(&specializationInfo, imageExtent, hdrOutput.get());
+            fragmentSpecialization.extend(&specializationInfo, format, imageExtent, pConfig, hdrOutput.get());
 
         edgePipeline = createGraphicsPipeline(
             pLogicalDevice, vertexModule, nullptr, "main", edgeFragmentModule, pFragmentSpecInfo, "main", imageExtent,
