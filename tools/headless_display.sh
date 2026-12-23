@@ -43,6 +43,7 @@ HEADLESS_SIZE=""
 HEADLESS_X_DISPLAY=""
 HEADLESS_WATCHDOG_PID=""
 HEADLESS_SHARED_PID=""
+# shellcheck disable=SC2034 # used by the scripts that source this file
 VKCUBE_WSI_ARGS=""
 
 headless_wsi_list() {
