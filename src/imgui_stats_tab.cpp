@@ -22,6 +22,15 @@
 
 namespace vkBasalt
 {
+    // Name of effects[index] for display. An effect that also does the SDR to HDR conversion says so, otherwise the
+    // conversion would seem to be missing from the chain.
+    static std::string effectLabel(const LogicalSwapchain& swapchain, size_t index)
+    {
+        const Effect* effect = swapchain.effects[index].get();
+        std::string label    = effect->getName();
+        if (effect == swapchain.nitCalibrationEffect && label != "nitcalibration") label += " + HDR (merged)";
+        return label;
+    }
 
     void ImGuiOverlay::drawStatsTab()
     {
@@ -127,7 +136,7 @@ namespace vkBasalt
                 std::string effectNames;
                 for (size_t i = 0; i < m_pSwapchain->effects.size(); i++) {
                     if (i > 0) effectNames += " -> ";
-                    effectNames += m_pSwapchain->effects[i]->getName();
+                    effectNames += effectLabel(*m_pSwapchain, i);
                 }
                 statRow("Chain Order", effectNames.empty() ? "None" : effectNames.c_str());
 
@@ -276,7 +285,11 @@ namespace vkBasalt
         for (size_t i = 0; i < t.slots.size(); i++) {
             const TimingSlot& s = t.slots[i];
             slotSum += s.gpuMs;
-            ImGui::Text("%02d %s", static_cast<int>(i), s.name.c_str());
+            // Slot names stay the plain effect names, the FP16 comparison looks effects up by them. Only the main chain's
+            // slots map to the effect list, followed by the compute passes.
+            const bool isEffect     = mainActive && i < m_pSwapchain->effects.size();
+            const std::string label = isEffect ? effectLabel(*m_pSwapchain, i) : s.name;
+            ImGui::Text("%02d %s", static_cast<int>(i), label.c_str());
             ImGui::SameLine(260);
             ImGui::Text("%.3f", s.gpuMs);
             ImGui::SameLine(350);
