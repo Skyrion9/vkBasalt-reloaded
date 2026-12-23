@@ -48,6 +48,7 @@
 #include "hooks_image.hpp"
 #include "hooks_surface.hpp"
 #include "test_hooks.hpp"
+#include "hdr_detect.hpp"
 
 #define VKBASALT_NAME "VK_LAYER_VKBASALT_RELOADED_post_processing"
 
@@ -1339,7 +1340,7 @@ namespace vkBasalt
                 auto path           = pConfig->getOption<std::string>("screenshotPath", "");
                 auto fmt            = pConfig->getOption<std::string>("screenshotFormat", "png");
                 int quality         = pConfig->getOption<int>("screenshotQuality", 95);
-                float whitePoint    = pConfig->getOption<float>("sdrWhitePointNits", 203.0f);
+                float whitePoint    = pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits);
                 captureScreenshot(
                     pLogicalDevice.get(), pLogicalSwapchain, index, beforeAfter, path, fmt, quality, whitePoint);
             }

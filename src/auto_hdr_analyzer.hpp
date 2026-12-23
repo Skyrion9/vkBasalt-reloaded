@@ -18,11 +18,14 @@ namespace vkBasalt
             float maxVal;
         };
 
-        // Defaults are max adaptation at fastest rate, full scene based peak reduction, full midtone bias.
+        // Speed is a rate per second (3x faster toward bright scenes). The default settles in about a second, so short flashes
+        // don't make the image pump.
         // peakScale is inverted: 1.0 means fixed display peak (no adaptation), 0.0 means full.
-        static constexpr AdaptiveRange kAdaptiveSpeed{15.0f, 0.05f, 15.0f};
+        static constexpr AdaptiveRange kAdaptiveSpeed{3.0f, 0.05f, 15.0f};
         static constexpr AdaptiveRange kAdaptivePeakScale{0.0f, 0.0f, 1.0f};
-        static constexpr AdaptiveRange kAdaptiveMidtoneRange{0.2f, 0.0f, 0.2f};
+        static constexpr AdaptiveRange kAdaptiveMidtoneRange{0.2f, 0.0f, 0.5f};
+        // Share of the way from SDR white to the display peak that white is expanded by. 0 = off.
+        static constexpr AdaptiveRange kHighlightStrength{0.4f, 0.0f, 1.0f};
 
         AutoHdrAnalyzer(
             LogicalDevice* pDevice,
@@ -45,6 +48,7 @@ namespace vkBasalt
         // Decides whether imageIndex's next submission measures the scene and stores the time since the last measurement
         // for its adaptation step. Call before submitting imageIndex.
         void updateFrameSlot(uint32_t imageIndex);
+        static float readHighlightStrength(Config* pConfig);
         void getCurrentMetrics(float& outWhite, float& outPeak, float& outIntensity) const;
         void getTargetMetrics(float& outWhite, float& outPeak) const;
         bool getUpdatedMetadata(float& outPeak, float& outWhite);
@@ -78,6 +82,8 @@ namespace vkBasalt
             float peakScale;
             float midtoneRange;
             int32_t calibrationMode;
+            int32_t sdrSource;
+            float highlightStrength;
         };
 
         AccumulateSpecData m_accSpecData{};

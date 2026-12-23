@@ -112,7 +112,7 @@ void main()
 
             float peakLinear = metrics.targetPeak;
 
-            if (hdrToneMapperMode == HDR_TM_QUALITY || hdrToneMapperMode == HDR_TM_HERMITE) {
+            if (hdrToneMapperMode == HDR_TM_QUALITY) {
                 linear = achromaticGamutClip(linear, mappedLuma, peakLinear);
             } else {
                 linear = maxRgbPeakClamp(linear, peakLinear);

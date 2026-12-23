@@ -362,6 +362,19 @@ namespace vkBasalt
 
             ImGui::Spacing();
 
+            // Auto HDR only: a native HDR game brings its own highlights
+            ImGui::BeginDisabled(gameIsHDR);
+            drawAdaptiveSlider(
+                "hdrHighlightStrength", "Highlight Expansion", "hdrHighlightStrength",
+                AutoHdrAnalyzer::kHighlightStrength.defaultVal, AutoHdrAnalyzer::kHighlightStrength.minVal,
+                AutoHdrAnalyzer::kHighlightStrength.maxVal, "%.2f",
+                "How far bright tones of SDR games are pushed toward your display's peak brightness.\n"
+                "Midtones keep their brightness.\n"
+                "0.0 = off, 0.4 = balanced (default), 1.0 = pure white reaches the peak.\n"
+                "White menus and subtitles get brighter too, lower it if they are too bright.",
+                perGameCalib);
+            ImGui::EndDisabled();
+
             // Adaptive Scene Analysis toggle
             {
                 ImGui::PushID("hdrAdaptive");
@@ -374,7 +387,7 @@ namespace vkBasalt
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
                     ImGui::SetTooltip(
                         "Analyzes scene luminance per-frame to dynamically adjust HDR expansion.\n"
-                        "Prevents highlight blowout in bright scenes and boosts midtones in dark scenes.\n"
+                        "Brightens dark scenes and eases highlights in very bright scenes to avoid glare.\n"
                         "Adds ~0.05ms GPU compute overhead.");
                 }
                 ImGui::PopID();
@@ -388,26 +401,26 @@ namespace vkBasalt
                     AutoHdrAnalyzer::kAdaptiveSpeed.defaultVal, AutoHdrAnalyzer::kAdaptiveSpeed.minVal,
                     AutoHdrAnalyzer::kAdaptiveSpeed.maxVal, "%.2f",
                     "How quickly the adaptation responds to scene changes.\n"
-                    "0.05 = very slow (~20s, cinematic), 0.5 = moderate (~2s), 3.0 = fast (~0.3s),\n"
-                    "15.0 = instant (default).\n"
+                    "0.05 = very slow (~20s, cinematic), 0.5 = moderate (~2s), 3.0 = fast (~0.3s, default),\n"
+                    "15.0 = instant.\n"
                     "Lower values prevent visible 'brightness pumping' but respond slower to scene transitions.",
                     perGameCalib);
                 drawAdaptiveSlider(
                     "hdrAdaptivePeakScale", "Peak Stability", "hdrAdaptivePeakScale",
                     AutoHdrAnalyzer::kAdaptivePeakScale.defaultVal, AutoHdrAnalyzer::kAdaptivePeakScale.minVal,
                     AutoHdrAnalyzer::kAdaptivePeakScale.maxVal, "%.2f",
-                    "1.0 = fixed display peak (no 'eye adaptation').\n"
-                    "0.0 = aggressive scene-based peak reduction (default, causes visible adaptation).\n"
-                    "Intermediate values blend between the two.",
+                    "How steady highlights stay when the whole scene gets bright.\n"
+                    "1.0 = always the full highlight brightness.\n"
+                    "0.0 = highlights ease off in very bright scenes, which avoids glare (default).",
                     perGameCalib);
                 drawAdaptiveSlider(
                     "hdrAdaptiveMidtoneRange", "Midtone Bias Range", "hdrAdaptiveMidtoneRange",
                     AutoHdrAnalyzer::kAdaptiveMidtoneRange.defaultVal, AutoHdrAnalyzer::kAdaptiveMidtoneRange.minVal,
                     AutoHdrAnalyzer::kAdaptiveMidtoneRange.maxVal, "%.3f",
-                    "How much midtones are biased based on scene brightness.\n"
-                    "0.0 = no bias (fixed white point).\n"
-                    "0.05 = subtle +/-5%% bias.\n"
-                    "0.2 = aggressive +/-20%% bias (default).",
+                    "Brightness lift of the whole image over your white point.\n"
+                    "Normal and bright scenes get this much, dark scenes up to twice as much.\n"
+                    "0.0 = off (fixed white point).\n"
+                    "0.2 = +20%%, up to +40%% in dark scenes (default).",
                     perGameCalib);
                 ImGui::Unindent(kIndentWidth);
             }
@@ -423,6 +436,7 @@ namespace vkBasalt
             DisplayHdrInfo paramFallback    = detectDisplayHdrCalibration(m_pConfig, uiMonitorNameParams);
 
             for (const auto& p : calibParams) {
+                if (p.key == "hdrToneMapper" && gameIsHDR) continue; // converts SDR games only
                 ImGui::PushID(p.key.c_str());
                 bool changed = false;
                 switch (p.type) {

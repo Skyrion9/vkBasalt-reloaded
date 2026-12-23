@@ -7,6 +7,7 @@
 
 #include "shader_sources.hpp"
 #include "logger.hpp"
+#include "format.hpp"
 #include "hdr_detect.hpp"
 
 namespace vkBasalt
@@ -70,13 +71,13 @@ namespace vkBasalt
 
         // Fetch system detected display values to use as intelligent fallbacks
         DisplayHdrInfo detected = detectDisplayHdrCalibration(pConfig, monitorName);
-        float fallbackWhite =
-            (detected.detected && detected.sdrWhitePointNits > 0.0f) ? detected.sdrWhitePointNits : 203.0f;
+        float fallbackWhite     = (detected.detected && detected.sdrWhitePointNits > 0.0f) ? detected.sdrWhitePointNits
+                                                                                           : kDefaultSdrWhiteNits;
         float fallbackPeak =
             (detected.detected && detected.peakBrightnessNits > 0.0f) ? detected.peakBrightnessNits : 1000.0f;
 
         m_redSpecData = {
-            // adaptationSpeed acts as the rate (1/tau). 15.0 is effectively instant.
+            // adaptationSpeed acts as the rate (1/tau) per second.
             .adaptationSpeed = std::clamp(
                 pConfig->getOption<float>("hdrAdaptiveSpeed", kAdaptiveSpeed.defaultVal), kAdaptiveSpeed.minVal,
                 kAdaptiveSpeed.maxVal),
@@ -88,14 +89,18 @@ namespace vkBasalt
             .midtoneRange = std::clamp(
                 pConfig->getOption<float>("hdrAdaptiveMidtoneRange", kAdaptiveMidtoneRange.defaultVal),
                 kAdaptiveMidtoneRange.minVal, kAdaptiveMidtoneRange.maxVal),
-            .calibrationMode = calibrationMode};
+            .calibrationMode   = calibrationMode,
+            .sdrSource         = (sourceColorSpace == static_cast<int32_t>(ColorSpaceMode::SDR_SRGB)) ? 1 : 0,
+            .highlightStrength = readHighlightStrength(pConfig)};
         m_redSpecMapEntries = {
             {.constantID = 10, .offset = offsetof(ReduceSpecData, adaptationSpeed), .size = sizeof(float)},
             {.constantID = 11, .offset = offsetof(ReduceSpecData, targetWhite), .size = sizeof(float)},
             {.constantID = 12, .offset = offsetof(ReduceSpecData, targetPeak), .size = sizeof(float)},
             {.constantID = 13, .offset = offsetof(ReduceSpecData, peakScale), .size = sizeof(float)},
             {.constantID = 14, .offset = offsetof(ReduceSpecData, midtoneRange), .size = sizeof(float)},
-            {.constantID = 15, .offset = offsetof(ReduceSpecData, calibrationMode), .size = sizeof(int32_t)}};
+            {.constantID = 15, .offset = offsetof(ReduceSpecData, calibrationMode), .size = sizeof(int32_t)},
+            {.constantID = 16, .offset = offsetof(ReduceSpecData, sdrSource), .size = sizeof(int32_t)},
+            {.constantID = 17, .offset = offsetof(ReduceSpecData, highlightStrength), .size = sizeof(float)}};
         m_redSpecInfo = {
             .mapEntryCount = static_cast<uint32_t>(m_redSpecMapEntries.size()),
             .pMapEntries   = m_redSpecMapEntries.data(),
@@ -412,6 +417,13 @@ namespace vkBasalt
             pLogicalDevice->device, pLogicalDevice->pipelineCache, 1, &redCpInfo, nullptr, &m_reducePipeline);
 
         Logger::debug("AutoHdrAnalyzer initialized");
+    }
+
+    float AutoHdrAnalyzer::readHighlightStrength(Config* pConfig)
+    {
+        return std::clamp(
+            pConfig->getOption<float>("hdrHighlightStrength", kHighlightStrength.defaultVal), kHighlightStrength.minVal,
+            kHighlightStrength.maxVal);
     }
 
     void AutoHdrAnalyzer::readbackMetrics(uint32_t imageIndex)

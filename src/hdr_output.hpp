@@ -49,6 +49,7 @@ namespace vkBasalt
 
         [[nodiscard]] VkFormat destFormat() const { return m_destFormat; }
         [[nodiscard]] int32_t toneMapperMode() const { return m_toneMapperMode; }
+        [[nodiscard]] bool expandsHighlights() const { return m_expandsHighlights; }
         [[nodiscard]] VkDescriptorSetLayout metricsSetLayout() const;
         [[nodiscard]] VkDescriptorSet metricsSet(uint32_t imageIndex) const;
         [[nodiscard]] AutoHdrAnalyzer* analyzer() const { return m_analyzer.get(); }
@@ -66,6 +67,7 @@ namespace vkBasalt
         std::string m_monitorName;
         VkFormat m_destFormat;
         int32_t m_toneMapperMode;
+        bool m_expandsHighlights = true;
 
         std::unique_ptr<AutoHdrAnalyzer> m_analyzer;
         std::vector<VkImageView> m_analysisViews;
@@ -79,7 +81,8 @@ namespace vkBasalt
         bool m_fixedInitialized = false;
     };
 
-    // An effect's fragment specialization constants plus the tone mapper (65532), unless the effect sets that itself.
+    // An effect's fragment specialization constants plus those of hdr_output.h (tone mapper, highlight expansion),
+    // unless the effect sets them itself.
     // Must outlive the pipeline creation.
     class HdrSpecialization
     {

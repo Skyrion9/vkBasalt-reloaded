@@ -24,24 +24,23 @@ namespace vkBasalt
     {
         static const std::vector<EffectParamDesc> params = {
             {.key          = "hdrToneMapper",
-             .label        = "Tone Mapper",
+             .label        = "SDR to HDR Conversion",
              .type         = ParamType::Combo,
-             .defaultVal   = 2.0,
+             .defaultVal   = 0.0,
              .minVal       = 0.0,
-             .maxVal       = 2.0,
+             .maxVal       = 1.0,
              .step         = 1.0,
-             .comboOptions = {"quality", "fast", "hermite"},
+             .comboOptions = {"quality", "fast"},
              .category     = "Display Calibration",
-             .tooltip      = "Look and cost of the SDR to HDR conversion.\n"
-                             "quality: Straight linear scale to the white point, exact PQ encode.\n"
-                             "hermite: Lifts midtones slightly with a smooth curve, near exact encode (default).\n"
+             .tooltip      = "How SDR games are converted to HDR.\n"
+                             "quality: Keeps the game's contrast and colors, only highlights expand (default).\n"
                              "fast: Cheapest, for handhelds and integrated GPUs. Compresses bright tones, less exact.",
              SPEC(65532, toneMapperMode)},
 
             {.key        = "sdrWhitePointNits",
              .label      = "SDR White Point (nits)",
              .type       = ParamType::Float,
-             .defaultVal = 203.0,
+             .defaultVal = kDefaultSdrWhiteNits,
              .minVal     = 80.0,
              .maxVal     = 400.0,
              .step       = 1.0,
@@ -49,6 +48,7 @@ namespace vkBasalt
              .tooltip    = "Reference white luminance for SDR content.\n"
                            "100 = ITU-R BT.709 reference\n"
                            "203 = HDR10 standard SDR white\n"
+                           "220 = default\n"
                            "80-120 = dim room viewing",
              SPEC(0, sdrWhitePoint)},
 

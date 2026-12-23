@@ -21,9 +21,9 @@ layout(set = 0, binding = 2) buffer MetricsBuffer
     float intensity;     // [2] For tone mapper / UI
     float measuredWhite; // [3] For UI (actual scene average)
     float measuredPeak;  // [4] For UI (actual scene peak)
-    float chromaticCeiling; // [5] For tone mapper, peak of fully chromatic pixels
-    float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
     float padding1;
+    float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
+    float highlightGain;    // [7] For tone mapper, extra gain of SDR white over targetWhite
 }
 metrics;
 
@@ -33,6 +33,10 @@ layout(constant_id = 12) const float targetPeak      = 10.0;
 layout(constant_id = 13) const float peakScale       = 1.0;
 layout(constant_id = 14) const float midtoneRange    = 0.05;
 layout(constant_id = 15) const int calibrationMode   = 0; // 0=adaptive expansion, 1=passthrough (measure only)
+layout(constant_id = 16) const int sdrSource         = 1; // measured luma: 1 = 1.0 is SDR white, 0 = 1.0 is 100 nits
+layout(constant_id = 17) const float highlightStrength = 0.4;
+
+const float MID_GREY = 0.18; // average luminance of a normally exposed scene, relative to white
 
 // Written by the CPU before every submit: command buffers are prerecorded, so a push constant could not change per frame.
 layout(set = 0, binding = 3) readonly buffer FrameSlot
@@ -130,11 +134,17 @@ void main()
             metrics.measuredPeak  = temporal.smoothedP99;
         } else {
             // Adaptive: Modulate gain based on scene brightness
-            float avgRatio    = clamp(temporal.smoothedAvg / targetWhite, 0.0, 2.0);
-            float midtoneBias = mix(1.0 + midtoneRange, 1.0 - midtoneRange, smoothstep(0.5, 1.5, avgRatio));
+            // The scene average is compared with mid grey in stops, because perceived brightness is logarithmic and real
+            // averages stay far below white. Adaptation only ever adds light: midtoneRange is the lift of normal and bright
+            // scenes, and scenes two stops darker get twice that.
+            float relativeToNits = (sdrSource == 1) ? targetWhite : 1.0;
+            float avgLinear      = temporal.smoothedAvg * relativeToNits;
+            float p99Linear      = temporal.smoothedP99 * relativeToNits;
+            float stops          = log2(max(avgLinear / targetWhite, 1e-5) / MID_GREY);
+            float midtoneBias    = 1.0 + midtoneRange * (2.0 - smoothstep(-2.0, 0.0, stops));
 
             // Normalize P99 relative to targetPeak to determine scene intensity
-            float peakRatio      = clamp(temporal.smoothedP99 / targetPeak, 0.0, 1.0);
+            float peakRatio      = clamp(p99Linear / targetPeak, 0.0, 1.0);
             float sceneIntensity = mix(1.0, 0.2, smoothstep(0.5, 1.0, peakRatio));
             float finalIntensity = mix(sceneIntensity, 1.0, peakScale);
 
@@ -142,12 +152,16 @@ void main()
             metrics.targetPeak  = mix(targetWhite, targetPeak, finalIntensity);
             metrics.intensity   = finalIntensity;
 
-            // Measured values for UI: scale relative linear luma by targetWhite to get absolute nits
-            metrics.measuredWhite = temporal.smoothedAvg * targetWhite;
-            metrics.measuredPeak  = temporal.smoothedP99 * targetWhite;
+            // SDR highlights expand toward the peak. Scenes that are bright all over (two stops above mid grey) get a
+            // quarter of it, which avoids glare without making anything darker. peakScale 1 turns that reduction off.
+            float sceneExpansion  = mix(mix(1.0, 0.25, smoothstep(0.0, 2.0, stops)), 1.0, peakScale);
+            metrics.highlightGain = highlightStrength * sceneExpansion * max(targetPeak - metrics.targetWhite, 0.0);
+
+            // Measured values for UI, in units of 100 nits
+            metrics.measuredWhite = avgLinear;
+            metrics.measuredPeak  = p99Linear;
         }
         // Same for every pixel of the frame, so the tone mapper reads them instead of deriving them per pixel.
-        metrics.chromaticCeiling = min(metrics.targetWhite * 3.0, metrics.targetPeak);
         metrics.fastCompression  = metrics.targetWhite * metrics.targetWhite / (4.0 * metrics.targetPeak);
     }
 }

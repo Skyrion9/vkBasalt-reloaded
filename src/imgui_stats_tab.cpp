@@ -18,6 +18,7 @@
 #include "config.hpp"
 #include "format.hpp"
 #include "keyboard_input.hpp"
+#include "hdr_detect.hpp"
 
 namespace vkBasalt
 {
@@ -161,7 +162,9 @@ namespace vkBasalt
                 // Auto HDR & Metadata
                 if (m_pSwapchain->autoHdrActive) {
                     statRow("Auto HDR", "Active (SDR->HDR)");
-                    float targetWhite = m_pConfig ? m_pConfig->getOption<float>("sdrWhitePointNits", 203.0f) : 203.0f;
+                    float targetWhite = m_pConfig
+                                            ? m_pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits)
+                                            : kDefaultSdrWhiteNits;
                     float targetPeak  = m_pConfig ? m_pConfig->getOption<float>("hdrPeakNits", 1000.0f) : 1000.0f;
                     char hdrBuf[64];
                     snprintf(hdrBuf, sizeof(hdrBuf), "White: %.0f nits | Peak: %.0f nits", targetWhite, targetPeak);

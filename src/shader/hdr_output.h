@@ -16,18 +16,18 @@ layout(set = HDR_METRICS_SET, binding = 0) readonly buffer AdaptiveMetrics
     float intensity;     // [2] For tone mapper
     float measuredWhite; // [3] For UI (unused in shader)
     float measuredPeak;  // [4] For UI (unused in shader)
-    float chromaticCeiling; // [5] For tone mapper, min(3 * targetWhite, targetPeak)
-    float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
     float padding1;
+    float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
+    float highlightGain;    // [7] Extra gain of SDR white over targetWhite
 }
 metrics;
 
 #define HDR_TM_QUALITY 0
 #define HDR_TM_FAST    1
-#define HDR_TM_HERMITE 2
 
 // Shifted down to avoid collision with colorSpaceMode (65535) from color_space.h
-layout(constant_id = 65532) const int hdrToneMapperMode = HDR_TM_HERMITE;
+layout(constant_id = 65532) const int hdrToneMapperMode = HDR_TM_QUALITY;
+layout(constant_id = 65531) const int hdrHighlights     = 1; // 0 compiles the highlight expansion out
 
 const mat3 MAT_709_TO_2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956);
 
@@ -70,46 +70,41 @@ vec3 linear_to_pq_fastest(vec3 c)
 
 vec3 encodeAutoHdrPq(vec3 c)
 {
-    if (hdrToneMapperMode == HDR_TM_QUALITY) return linear_to_pq(c);
     return (hdrToneMapperMode == HDR_TM_FAST) ? linear_to_pq_fastest(c) : linear_to_pq_fast(c);
+}
+
+// Highlight expansion: extra gain that starts at HIGHLIGHT_START (sRGB code 124, so midtones and faces keep their
+// brightness) and grows with the square up to metrics.highlightGain at white, without a visible kink.
+const float HIGHLIGHT_START = 0.2;
+float highlightExpansion(float luma)
+{
+    if (hdrHighlights == 0) return 0.0;
+    float t = max(luma - HIGHLIGHT_START, 0.0) / (1.0 - HIGHLIGHT_START);
+    return metrics.highlightGain * t * t;
+}
+
+// Caps the gain where the brightest channel reaches the display peak. Lowering the brightness keeps hue and saturation;
+// fading to grey instead turned bright skies white as soon as the white point came close to the peak.
+float limitToPeak(float gain, vec3 linear)
+{
+    return min(gain, metrics.targetPeak / max(max(linear.r, max(linear.g, linear.b)), 0.0001));
 }
 
 // linear: SDR color in the destination primaries, 1.0 = SDR white. luma: its luminance.
 vec3 expandSdr(vec3 linear, float luma)
 {
-    float mappedLuma;
     // AutoHDR path (SDR -> HDR). Source is SDR. 1.0 in linear space = SDR white.
     float targetWhite = metrics.targetWhite;
-    float targetPeak  = metrics.targetPeak;
 
     // SDR input keeps luma within 0 to 1, so every curve is luma times a gain that needs no division, and scaling the
     // color by that gain keeps its hue and saturation.
-    if (hdrToneMapperMode == HDR_TM_QUALITY || hdrToneMapperMode == HDR_TM_HERMITE) {
-        float gain = targetWhite;
-
-        if (hdrToneMapperMode == HDR_TM_HERMITE) {
-            // Hermite spline from (0, 0) to (1, targetWhite), start slope targetWhite, end slope
-            // targetWhite * (peak - targetWhite) / peak, divided by luma. Achromatic pixels (light sources) use the
-            // full peak, chromatic pixels (surfaces) a lower ceiling.
-            float chromaRatio   = length(linear - vec3(luma)) / max(luma, 0.0001);
-            float achromWeight  = 1.0 - clamp(chromaRatio, 0.0, 1.0);
-            float effectivePeak = mix(metrics.chromaticCeiling, targetPeak, achromWeight);
-            gain += luma * (1.0 - luma) * targetWhite * targetWhite / max(effectivePeak, 0.0001);
-        }
-
-        mappedLuma = luma * gain;
-        linear *= gain;
-
-        // Gamut clip toward the achromatic axis. All channels are positive here, so only the peak can be exceeded.
-        float maxC       = max(linear.r, max(linear.g, linear.b));
-        float clipFactor = clamp((targetPeak - mappedLuma) / max(maxC - mappedLuma, 0.0001), 0.0, 1.0);
-        linear           = mappedLuma + (linear - mappedLuma) * clipFactor;
+    if (hdrToneMapperMode == HDR_TM_FAST) {
+        float gain = targetWhite - luma * metrics.fastCompression + highlightExpansion(luma);
+        gain       = limitToPeak(gain, linear);
+        linear     = mix(vec3(luma * gain), linear * gain, 1.0 - 0.10 * (luma * luma));
     } else {
-        // HDR_TM_FAST
-        float gain = targetWhite - luma * metrics.fastCompression;
-        mappedLuma = luma * gain;
-        linear     = mix(vec3(mappedLuma), linear * gain, 1.0 - 0.10 * (luma * luma));
-        linear     = min(linear, vec3(targetPeak));
+        // Midtones stay proportional to the game's image, so contrast and edges around bright objects are preserved.
+        linear *= limitToPeak(targetWhite + highlightExpansion(luma), linear);
     }
     return linear;
 }

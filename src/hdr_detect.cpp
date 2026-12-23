@@ -131,7 +131,7 @@ namespace vkBasalt
                                         info.sdrWhitePointNits = extractJsonFloat(block, "\"sdrBrightness\"");
 
                                         if (info.peakBrightnessNits <= 0) info.peakBrightnessNits = 1000.0f;
-                                        if (info.sdrWhitePointNits <= 0) info.sdrWhitePointNits = 203.0f;
+                                        if (info.sdrWhitePointNits <= 0) info.sdrWhitePointNits = kDefaultSdrWhiteNits;
 
                                         info.detected = true;
                                         info.source   = "kde";
@@ -183,7 +183,7 @@ namespace vkBasalt
                         DisplayHdrInfo info;
                         info.name               = "kwinrc_default";
                         info.peakBrightnessNits = peak > 0 ? peak : 1000.0f;
-                        info.sdrWhitePointNits  = white > 0 ? white : 203.0f;
+                        info.sdrWhitePointNits  = white > 0 ? white : kDefaultSdrWhiteNits;
                         info.detected           = true;
                         info.source             = "kde";
                         displays.push_back(info);

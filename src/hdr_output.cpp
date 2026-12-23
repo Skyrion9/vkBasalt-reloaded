@@ -33,6 +33,7 @@ namespace vkBasalt
             }
         }
 
+        m_expandsHighlights         = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) > 0.0f;
         const auto imageCount       = static_cast<uint32_t>(info.inputImages.size());
         const ColorSpaceMode srcCsm = getColorSpaceMode(info.sourceFormat, info.sourceColorSpace);
         const bool adaptive         = m_pConfig->getOption<bool>("hdrAdaptive", true)
@@ -165,16 +166,16 @@ namespace vkBasalt
     void HdrOutput::recordFixedMetrics(VkCommandBuffer commandBuffer)
     {
         DisplayHdrInfo detected = detectDisplayHdrCalibration(m_pConfig, m_monitorName);
-        float fallbackWhite =
-            (detected.detected && detected.sdrWhitePointNits > 0.0f) ? detected.sdrWhitePointNits : 203.0f;
+        float fallbackWhite     = (detected.detected && detected.sdrWhitePointNits > 0.0f) ? detected.sdrWhitePointNits
+                                                                                           : kDefaultSdrWhiteNits;
         float fallbackPeak =
             (detected.detected && detected.peakBrightnessNits > 0.0f) ? detected.peakBrightnessNits : 1000.0f;
 
         const float white = m_pConfig->getOption<float>("sdrWhitePointNits", fallbackWhite) * 0.01f;
         const float peak  = m_pConfig->getOption<float>("hdrPeakNits", fallbackPeak) * 0.01f;
-        // Same layout as the metrics the reduce shader writes; [5] is chromaticCeiling, [6] fastCompression.
-        const float values[8] = {
-            white, peak, 1.0f, 0.0f, 0.0f, std::min(white * 3.0f, peak), white * white / (4.0f * peak), 0.0f};
+        const float highlight = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) * std::max(peak - white, 0.0f);
+        // Same layout as the metrics the reduce shader writes; [5] unused, [6] fastCompression, [7] highlightGain.
+        const float values[8] = {white, peak, 1.0f, 0.0f, 0.0f, 0.0f, white * white / (4.0f * peak), highlight};
         pLogicalDevice->vkd.CmdUpdateBuffer(commandBuffer, m_fixedBuffer, 0, 32, values);
 
         VkBufferMemoryBarrier initBarrier = {};
@@ -263,23 +264,24 @@ namespace vkBasalt
 
     VkSpecializationInfo* HdrSpecialization::extend(const VkSpecializationInfo* pInfo, const HdrOutput& hdrOutput)
     {
-        constexpr uint32_t kToneMapperConstant = 65532; // hdrToneMapperMode in hdr_output.h
-
         if (pInfo) {
             const auto* data = static_cast<const uint8_t*>(pInfo->pData);
             m_data.assign(data, data + pInfo->dataSize);
             m_entries.assign(pInfo->pMapEntries, pInfo->pMapEntries + pInfo->mapEntryCount);
         }
-        const bool present = std::any_of(m_entries.begin(), m_entries.end(), [](const VkSpecializationMapEntry& e) {
-            return e.constantID == kToneMapperConstant;
-        });
-        if (!present) {
-            const int32_t mode = hdrOutput.toneMapperMode();
-            const auto offset  = static_cast<uint32_t>(m_data.size());
-            m_entries.push_back({.constantID = kToneMapperConstant, .offset = offset, .size = sizeof(mode)});
-            const auto* bytes = reinterpret_cast<const uint8_t*>(&mode);
-            m_data.insert(m_data.end(), bytes, bytes + sizeof(mode));
-        }
+        const auto addUnlessPresent = [this](uint32_t id, int32_t value) {
+            for (const VkSpecializationMapEntry& e : m_entries) {
+                if (e.constantID == id) return;
+            }
+            m_entries.push_back(
+                {.constantID = id, .offset = static_cast<uint32_t>(m_data.size()), .size = sizeof(value)});
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
+            m_data.insert(m_data.end(), bytes, bytes + sizeof(value));
+        };
+        // Constants of hdr_output.h
+        addUnlessPresent(65532, hdrOutput.toneMapperMode());
+        addUnlessPresent(65531, hdrOutput.expandsHighlights() ? 1 : 0);
+
         m_info = {
             .mapEntryCount = static_cast<uint32_t>(m_entries.size()),
             .pMapEntries   = m_entries.data(),
