@@ -73,7 +73,19 @@ headless_display_start() {
         return
     fi
     _headless_use_shared "$wsi" "$size" && return
-    if [ "$wsi" = wayland ]; then _headless_start_kwin "$size"; else _headless_start_xvfb "$size"; fi || return
+    # A free display name is only taken once its server runs, so scripts that start at the same moment take turns.
+    # The server must not inherit the lock, it would hold it until it ends.
+    local status=0
+    HEADLESS_LOCK_FD=""
+    if command -v flock >/dev/null 2>&1; then
+        exec {HEADLESS_LOCK_FD}> "/tmp/vkbasalt_display_start.$(id -u).lock"
+        flock "$HEADLESS_LOCK_FD"
+    else
+        exec {HEADLESS_LOCK_FD}> /dev/null
+    fi
+    if [ "$wsi" = wayland ]; then _headless_start_kwin "$size"; else _headless_start_xvfb "$size"; fi || status=$?
+    exec {HEADLESS_LOCK_FD}>&-
+    [ "$status" -eq 0 ] || return "$status"
     _headless_start_watchdog
 }
 
@@ -214,7 +226,7 @@ _headless_start_xvfb() {
     done
     local log="/tmp/vkbasalt_xvfb_$n.$$.log"
     HEADLESS_SERVER_LOG="$log"
-    Xvfb ":$n" -screen 0 "${size}x24" -nolisten tcp > "$log" 2>&1 &
+    Xvfb ":$n" -screen 0 "${size}x24" -nolisten tcp > "$log" 2>&1 {HEADLESS_LOCK_FD}>&- &
     HEADLESS_SERVER_PID=$!
     if ! _headless_wait_for "/tmp/.X11-unix/X$n"; then
         echo "Xvfb :$n failed to start:" >&2
@@ -278,7 +290,7 @@ BUSCONF
         XDG_CONFIG_HOME="$HEADLESS_SERVER_HOME/config" XDG_DATA_HOME="$HEADLESS_SERVER_HOME/data" \
         XDG_CACHE_HOME="$HEADLESS_SERVER_HOME/cache" XDG_STATE_HOME="$HEADLESS_SERVER_HOME/state" \
         setsid dbus-run-session --config-file="$HEADLESS_SERVER_HOME/bus.conf" -- kwin_wayland --virtual --width "${size%x*}" --height "${size#*x}" \
-        --socket "$socket" > "$log" 2>&1 &
+        --socket "$socket" > "$log" 2>&1 {HEADLESS_LOCK_FD}>&- &
     HEADLESS_SERVER_PID=$!
     if ! _headless_wait_for "$runtime/$socket"; then
         echo "kwin_wayland --virtual failed to start:" >&2
