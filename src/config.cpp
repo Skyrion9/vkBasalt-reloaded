@@ -168,7 +168,8 @@ namespace vkBasalt
         out << "screenshotKey = Delete\n";
         out << "autoHdrToggleKey = Pause\n";
         out << "# HDR Calibration\n";
-        out << "# White of SDR games matches the desktop. Set a value in nits to override it, 0 = automatic.\n";
+        out << "# White of SDR games matches the desktop. Override it with a percentage of that (120%) or with\n";
+        out << "# nits (250), 0 = automatic.\n";
         out << "# sdrWhitePointOverride = 0\n";
         out << "# Peak brightness is detected from the display. Set a value in nits to override it, 0 = automatic.\n";
         out << "# hdrPeakOverride = 0\n";

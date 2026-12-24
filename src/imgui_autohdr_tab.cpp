@@ -25,6 +25,12 @@
 
 namespace vkBasalt
 {
+    namespace
+    {
+        // Range of the SDR white point slider, in percent of the automatic white point
+        constexpr float kMinWhitePercent = 50.0f;
+        constexpr float kMaxWhitePercent = 200.0f;
+    } // namespace
 
     void ImGuiOverlay::drawAutoHdrTab()
     {
@@ -347,10 +353,12 @@ namespace vkBasalt
                 if (perGameCalib) {
                     for (const auto& p : calibParams) {
                         std::string val;
-                        if (p.type == ParamType::Float) {
+                        if (p.key == kWhitePointKey) {
+                            // A value from an older version stays, and so does the unit
+                            val = m_pConfig->getOption<std::string>(
+                                p.key, gameIsHDR ? doubleToConfigString(resolveWhiteNits(m_pConfig, true)) : "0");
+                        } else if (p.type == ParamType::Float) {
                             auto defaultVal = static_cast<float>(p.defaultVal);
-                            // Keeps a value from an older version
-                            if (p.key == kWhitePointKey && gameIsHDR) defaultVal = resolveWhiteNits(m_pConfig, true);
                             val = doubleToConfigString(m_pConfig->getOption<float>(p.key, defaultVal));
                         } else if (p.type == ParamType::Combo) {
                             val = m_pConfig->getOption<std::string>(
@@ -490,9 +498,7 @@ namespace vkBasalt
                 bool automatic            = m_pConfig->getOption<float>(kWhitePointKey, 0.0f) <= 0.0f;
                 if (ImGui::Checkbox("Automatic SDR white point", &automatic)) {
                     // Manual starts at the automatic value, so switching over changes nothing by itself
-                    setConfigImmediate(
-                        kWhitePointKey, automatic ? "0" : doubleToConfigString(std::round(automaticNits)),
-                        perGameCalib);
+                    setConfigImmediate(kWhitePointKey, automatic ? "0" : whitePercentToConfig(100.0f), perGameCalib);
                     g_triggerSoftReload = true;
                 }
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
@@ -508,9 +514,9 @@ namespace vkBasalt
                 }
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.6f, 0.2f, 1.0f));
                 ImGui::TextWrapped(
-                    "Manual white point (automatic: %.0f nits). Calibrating HDR in your desktop's display settings "
-                    "may be the better option: it applies to all games and automatic follows it.",
-                    automaticNits);
+                    "Manual white point: %.0f nits (automatic: %.0f). Calibrating HDR in your desktop's display "
+                    "settings may be the better option: it applies to all games and automatic follows it.",
+                    resolveWhiteNits(m_pConfig, false), automaticNits);
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip(
@@ -520,12 +526,45 @@ namespace vkBasalt
                 return true;
             };
 
+            // SDR games: relative to the desktop. A value in nits from the config is shown as the percentage it amounts to.
+            const auto drawWhitePercent = [&](const EffectParamDesc& p) {
+                ImGui::PushID(p.key.c_str());
+                float percent = resolveWhiteNits(m_pConfig, false) / automaticWhiteNits(false) * 100.0f;
+                ImGui::PushItemWidth(kSliderWidth);
+                if (dragFloatWithArrowKeys(
+                        "SDR White Point", percent, (kMaxWhitePercent - kMinWhitePercent) / kDragSpeedDivisor,
+                        kMinWhitePercent, kMaxWhitePercent, 1.0f, "%.0f%% of desktop white")) {
+                    setConfigDebounced(p.key, whitePercentToConfig(percent), perGameCalib);
+                }
+                ImGui::PopItemWidth();
+                if (ImGui::BeginPopupContextItem()) {
+                    if (ImGui::MenuItem("Reset to Default")) {
+                        resetParamToConfig(p, perGameCalib);
+                        invalidateScopeTextures();
+                        g_triggerSoftReload = true;
+                    }
+                    ImGui::EndPopup();
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
+                    ImGui::SetTooltip(
+                        "Brightness of plain white, 100%% = as bright as white in your other windows.\n"
+                        "It keeps following the brightness and the HDR calibration of your desktop.\n"
+                        "Midtone Bias Range and Highlight Expansion add to it.");
+                }
+                ImGui::Spacing();
+                ImGui::PopID();
+            };
+
             // Render calibration params from the declarative params
             for (const auto& p : calibParams) {
                 if (p.key == "hdrToneMapper" && gameIsHDR) continue;        // converts SDR games only
                 if (p.key == "hdrHighlightRollOff" && !gameIsHDR) continue; // native HDR games only
                 const bool isWhitePoint = p.key == kWhitePointKey;
                 if (isWhitePoint && !gameIsHDR && !drawAutomaticWhite()) continue;
+                if (isWhitePoint && !gameIsHDR) {
+                    drawWhitePercent(p);
+                    continue;
+                }
                 ImGui::BeginDisabled(!showManualSliders && p.key != "hdrHighlightRollOff");
                 ImGui::PushID(p.key.c_str());
                 bool changed = false;
@@ -564,12 +603,10 @@ namespace vkBasalt
                         break;
                     }
                     case ParamType::Float: {
-                        auto val = isWhitePoint ? resolveWhiteNits(m_pConfig, gameIsHDR)
+                        auto val = isWhitePoint ? resolveWhiteNits(m_pConfig, true)
                                                 : m_pConfig->getOption<float>(p.key, static_cast<float>(p.defaultVal));
                         float step      = (p.step > 0) ? static_cast<float>(p.step) : 1.0f;
                         auto maxVal     = static_cast<float>(p.maxVal);
-                        // KDE's calibration can be brighter than the slider normally goes
-                        if (isWhitePoint) maxVal = std::max(maxVal, std::round(automaticWhiteNits(gameIsHDR)));
                         auto range      = maxVal - static_cast<float>(p.minVal);
                         float dragSpeed = range / kDragSpeedDivisor;
 

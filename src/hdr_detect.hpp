@@ -8,7 +8,8 @@
 namespace vkBasalt
 {
 
-    // Config key of the manual SDR white point. Missing or 0 = automatic.
+    // Config key of the manual SDR white point: nits, or with a % sign relative to the automatic one ("120%"), so it keeps
+    // following the desktop. Missing or 0 = automatic.
     inline constexpr const char* kWhitePointKey = "sdrWhitePointOverride";
     // Its key in older versions, which also wrote their default there. Only native HDR games still use it, see
     // resolveWhiteNits.
@@ -61,6 +62,8 @@ namespace vkBasalt
     float automaticWhiteNits(bool nativeHdr);
     // The user's value, or the automatic one
     float resolveWhiteNits(Config* pConfig, bool nativeHdr);
+    // The config value for a white point of percent of the automatic one
+    std::string whitePercentToConfig(float percent);
 
     // Returns a list of all detected HDR displays for the UI dropdown
     const std::vector<DisplayHdrInfo>& getAllDetectedHdrDisplays();

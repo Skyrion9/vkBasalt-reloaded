@@ -124,6 +124,9 @@ REFERENCE=180 WHITE=180 picture white_calibrated sdr8 display 577 "$WHITE_AUTO"
 REFERENCE=none WHITE=203 picture white_not_calibrated sdr8 pq 650.6 "$WHITE_AUTO"
 REFERENCE=180 WHITE=300 picture white_manual sdr8 display 577 "${WHITE_AUTO}sdrWhitePointOverride=300\n"
 REFERENCE=180 WHITE=180 picture white_zero sdr8 display 577 "${WHITE_AUTO}sdrWhitePointOverride=0\n"
+# Relative to the automatic one, so it follows the calibration: 150 % of 180
+REFERENCE=180 WHITE=270 picture white_percent sdr8 display 577 "${WHITE_AUTO}sdrWhitePointOverride=150%\n"
+REFERENCE=none WHITE=101.5 picture white_percent_not_calibrated sdr8 pq 650.6 "${WHITE_AUTO}sdrWhitePointOverride=50%\n"
 # Values of older versions only count in native HDR games: 203 / 203 is no gain, 220 would be the default
 REFERENCE=180 WHITE=180 picture white_old_value sdr8 display 577 "${WHITE_AUTO}sdrWhitePointNits=300\n"
 picture white_old_value_native pq display $PEAK \

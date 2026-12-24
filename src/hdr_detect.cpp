@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -277,7 +278,14 @@ namespace vkBasalt
         float manual = pConfig->getOption<float>(kWhitePointKey, -1.0f);
         // An old value would hide the automatic one in SDR games. In native HDR games nothing is detected, so it stays.
         if (manual < 0.0f && nativeHdr) manual = pConfig->getOption<float>(kOldWhitePointKey, 0.0f);
+        if (manual > 0.0f && pConfig->getOption<std::string>(kWhitePointKey, "").ends_with('%'))
+            return automaticWhiteNits(nativeHdr) * manual * 0.01f;
         return manual > 0.0f ? manual : automaticWhiteNits(nativeHdr);
+    }
+
+    std::string whitePercentToConfig(float percent)
+    {
+        return std::to_string(std::lround(percent)) + "%";
     }
 
     const char* hdrPeakSourceName(HdrPeak::Source source)

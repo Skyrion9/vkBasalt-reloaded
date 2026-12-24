@@ -60,9 +60,8 @@ namespace vkBasalt
              .maxVal     = 400.0,
              .step       = 1.0,
              .category   = "Display Calibration",
-             .tooltip    = "Brightness of plain white. Relative to your desktop: it follows the desktop's brightness.\n"
-                           "SDR games: the automatic value is as bright as white in your other windows.\n"
-                           "HDR games: brightness of the whole image, 203 = unchanged. Default: 220.\n"
+             .tooltip    = "Brightness of the whole image, 203 = unchanged. Default: 220.\n"
+                           "Relative to your desktop: it follows the desktop's brightness.\n"
                            "Midtone Bias Range and Highlight Expansion add to it.",
              SPEC(0, sdrWhitePoint)},
         };
