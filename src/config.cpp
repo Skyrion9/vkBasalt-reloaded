@@ -38,6 +38,9 @@ namespace vkBasalt
         return root + "/.config/vkBasalt-reloaded";
     }
 
+    // What every game gets until the user picks something else
+    static constexpr const char* kDefaultEffects = "crystalclear";
+
     static bool writeConfigFile(
         const std::string& path, const std::string& header, const std::unordered_map<std::string, std::string>& data)
     {
@@ -127,6 +130,8 @@ namespace vkBasalt
             Logger::info("config file (global): " + m_globalPath);
             readConfigFile(f, m_global);
         }
+        // Also for configs that never mention the key. An empty one stays empty, that is how all effects are turned off.
+        m_global.try_emplace("effects", kDefaultEffects);
     }
 
     void Config::loadPerGame()
@@ -157,7 +162,7 @@ namespace vkBasalt
         out << "# Effects (colon-separated): cas, fxaa, smaa, deband, lut, dls,\n";
         out << "#   clarity, clarityrcas, crystalclear, or a ReShade .fx shader name.\n";
         out << "# Empty = no effects until you enable some in the overlay.\n";
-        out << "effects =\n\n";
+        out << "effects = " << kDefaultEffects << "\n\n";
         out << "# Enable effects on launch (on/off)\n";
         out << "enableOnLaunch=true\n\n";
         out << "# Keybinds\n";
