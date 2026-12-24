@@ -87,6 +87,14 @@ namespace vkBasalt
             Logger::info("Ignoring hdrPeakNits from an older version, set hdrPeakOverride to use a fixed peak");
         }
 
+        const auto has = [&](const char* key) { return m_global.contains(key) || m_game.contains(key); };
+        if (has(kOldWhitePointKey) && !has(kWhitePointKey)) {
+            Logger::info(
+                "Ignoring sdrWhitePointNits from an older version in SDR games, set sdrWhitePointOverride to use a "
+                "fixed "
+                "white point");
+        }
+
         Logger::debug("Config global:  " + m_globalPath);
         Logger::debug("Config pergame: " + m_gamePath);
     }
@@ -160,7 +168,8 @@ namespace vkBasalt
         out << "screenshotKey = Delete\n";
         out << "autoHdrToggleKey = Pause\n";
         out << "# HDR Calibration\n";
-        out << "# sdrWhitePointNits = " << std::to_string(static_cast<int>(kDefaultSdrWhiteNits)) << "\n";
+        out << "# White of SDR games matches the desktop. Set a value in nits to override it, 0 = automatic.\n";
+        out << "# sdrWhitePointOverride = 0\n";
         out << "# Peak brightness is detected from the display. Set a value in nits to override it, 0 = automatic.\n";
         out << "# hdrPeakOverride = 0\n";
         out << "# HDR on KDE: lets Wine games use the whole brightness range of the display, also when the desktop is "

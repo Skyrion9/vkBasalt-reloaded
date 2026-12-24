@@ -52,18 +52,18 @@ namespace vkBasalt
                         "clip: Cuts them off at your display's peak.",
              SPEC(65525, highlightClip)},
 
-            {.key        = "sdrWhitePointNits",
+            {.key        = kWhitePointKey,
              .label      = "SDR White Point (nits)",
              .type       = ParamType::Float,
-             .defaultVal = kDefaultSdrWhiteNits,
+             .defaultVal = 0.0, // automatic, see resolveWhiteNits
              .minVal     = 80.0,
              .maxVal     = 400.0,
              .step       = 1.0,
              .category   = "Display Calibration",
-             .tooltip    = "Brightness of plain white in SDR games.\n"
-                           "On most desktops 203 looks as bright as white in your other windows, whatever the\n"
-                           "SDR brightness of the display is set to.\n"
-                           "Default: 250 in SDR games, 220 in HDR games.",
+             .tooltip    = "Brightness of plain white. Relative to your desktop: it follows the desktop's brightness.\n"
+                           "SDR games: the automatic value is as bright as white in your other windows.\n"
+                           "HDR games: brightness of the whole image, 203 = unchanged. Default: 220.\n"
+                           "Midtone Bias Range and Highlight Expansion add to it.",
              SPEC(0, sdrWhitePoint)},
         };
         return params;

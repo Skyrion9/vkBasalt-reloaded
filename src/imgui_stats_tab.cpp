@@ -171,9 +171,7 @@ namespace vkBasalt
                 // Auto HDR & Metadata
                 if (m_pSwapchain->autoHdrActive) {
                     statRow("Auto HDR", "Active (SDR->HDR)");
-                    float targetWhite = m_pConfig
-                                            ? m_pConfig->getOption<float>("sdrWhitePointNits", kDefaultSdrWhiteNits)
-                                            : kDefaultSdrWhiteNits;
+                    float targetWhite = resolveWhiteNits(m_pConfig, false);
                     float targetPeak  = m_pSwapchain->hdrPeak.nits;
                     char hdrBuf[64];
                     snprintf(hdrBuf, sizeof(hdrBuf), "White: %.0f nits | Peak: %.0f nits", targetWhite, targetPeak);

@@ -38,7 +38,9 @@ run_game() {
     DIR="$OUT/$name"
     rm -rf "$DIR"
     mkdir -p "$DIR/home/.config/vkBasalt-reloaded" "$DIR/shot"
-    printf '[Windows_HDR]\nMaxLuminance=250\nReference=250\n' > "$DIR/home/.config/kwinrc"
+    # REFERENCE: white of KDE's HDR calibration, "none" for a desktop that was never calibrated
+    [ "${REFERENCE:-250}" = none ] \
+        || printf '[Windows_HDR]\nMaxLuminance=250\nReference=%s\n' "${REFERENCE:-250}" > "$DIR/home/.config/kwinrc"
     printf 'enableOnLaunch=true\nfp16AutoTest=off\nautoHdr=on\nhdrAdaptive=false\nscreenshotFormat=exr\nscreenshotPath=%s\n%b' \
         "$DIR/shot" "$config" > "$DIR/home/.config/vkBasalt-reloaded/vkBasalt-reloaded.conf"
     printf 'khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG\nkhronos_validation.report_flags = error,warn\nkhronos_validation.log_filename = %s\n' \
@@ -97,7 +99,7 @@ picture() {
     report "$name" "$problem"
 }
 
-BASE="hdrPeakOverride=$PEAK\nsdrWhitePointNits=$WHITE\nhdrAdaptiveMidtoneRange=0\nhdrHighlightRollOff=clip\n"
+BASE="hdrPeakOverride=$PEAK\nsdrWhitePointOverride=$WHITE\nhdrAdaptiveMidtoneRange=0\nhdrHighlightRollOff=clip\n"
 NORMAL="${BASE}hdrDisplayFormat=false\n"
 
 echo "=== SDR to HDR ==="
@@ -115,11 +117,23 @@ picture sdr8_to_hlg sdr8 hlg $PEAK "${NORMAL}effects=cas\n" 1000104010
 picture sdr8_to_bt2020linear sdr8 bt2020linear $PEAK "${NORMAL}effects=cas\n" 1000104007
 picture sdr8_to_p3linear sdr8 p3linear $PEAK "${NORMAL}effects=cas\n" 1000104003
 
+echo "=== Automatic white point ==="
+# The reference white of KDE's calibration, 203 without one. Peak in the image's nits: 250 / 78 * reference.
+WHITE_AUTO="hdrAdaptiveMidtoneRange=0\neffects=cas\n"
+REFERENCE=180 WHITE=180 picture white_calibrated sdr8 display 577 "$WHITE_AUTO"
+REFERENCE=none WHITE=203 picture white_not_calibrated sdr8 pq 650.6 "$WHITE_AUTO"
+REFERENCE=180 WHITE=300 picture white_manual sdr8 display 577 "${WHITE_AUTO}sdrWhitePointOverride=300\n"
+REFERENCE=180 WHITE=180 picture white_zero sdr8 display 577 "${WHITE_AUTO}sdrWhitePointOverride=0\n"
+# Values of older versions only count in native HDR games: 203 / 203 is no gain, 220 would be the default
+REFERENCE=180 WHITE=180 picture white_old_value sdr8 display 577 "${WHITE_AUTO}sdrWhitePointNits=300\n"
+picture white_old_value_native pq display $PEAK \
+    "hdrPeakOverride=$PEAK\nhdrHighlightRollOff=clip\n${WHITE_AUTO}hdrCalibrationMode=manual\nsdrWhitePointNits=203\n"
+
 echo "=== Native HDR ==="
 for source in pq scrgb; do
     for mode in passthrough manual off; do
         # 203 is no gain, so all modes have to show the same levels
-        config="${BASE}effects=\nhdrCalibrationMode=$mode\nsdrWhitePointNits=203\n"
+        config="${BASE}effects=\nhdrCalibrationMode=$mode\nsdrWhitePointOverride=203\n"
         picture "${source}_to_display_$mode" $source display $PEAK "$config"
     done
     picture "${source}_to_display_effect" $source display $PEAK "${BASE}effects=cas\n"
@@ -176,7 +190,7 @@ report "changes, not encoded for the display" "$(run_problem)"
 
 echo "=== The display changes while the game runs ==="
 # The layer waits until a change is stable for half a second. The peak is automatic here, reference 250 is SDR white.
-AUTO="sdrWhitePointNits=$WHITE\nhdrAdaptiveMidtoneRange=0\nhdrHighlightRollOff=clip\neffects=cas\n"
+AUTO="sdrWhitePointOverride=$WHITE\nhdrAdaptiveMidtoneRange=0\nhdrHighlightRollOff=clip\neffects=cas\n"
 for source in sdr8 scrgb pq; do
     # Brighter desktop: 250 / 125 * 250. Then a dimmer one: 250 / 50 * 250
     FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,125@25" picture "brighter_$source" $source display 500 "$AUTO"

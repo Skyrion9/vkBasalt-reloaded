@@ -1355,7 +1355,7 @@ namespace vkBasalt
                     pConfig->getOption<std::string>("screenshotPath", ""),
                     pConfig->getOption<std::string>("screenshotFormat", "png"),
                     pConfig->getOption<int>("screenshotQuality", 95),
-                    pConfig->getOption<float>("sdrWhitePointNits", defaultWhiteNits(!pSwapchain->autoHdrActive)))) {
+                    resolveWhiteNits(pConfig.get(), !pSwapchain->autoHdrActive))) {
                 presentSemaphore = freeSemaphore;
             }
             g_overlayManager.reopenAfterScreenshot();

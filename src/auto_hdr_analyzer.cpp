@@ -75,7 +75,7 @@ namespace vkBasalt
             .adaptationSpeed = std::clamp(
                 pConfig->getOption<float>("hdrAdaptiveSpeed", nativeHdr ? kNativeHdrSpeed : kAdaptiveSpeed.defaultVal),
                 kAdaptiveSpeed.minVal, kAdaptiveSpeed.maxVal),
-            .targetWhite = pConfig->getOption<float>("sdrWhitePointNits", defaultWhiteNits(nativeHdr)) * 0.01f,
+            .targetWhite = resolveWhiteNits(pConfig, nativeHdr) * 0.01f,
             .targetPeak  = peakNits * 0.01f,
             .peakScale   = std::clamp(
                 pConfig->getOption<float>("hdrAdaptivePeakScale", kAdaptivePeakScale.defaultVal),

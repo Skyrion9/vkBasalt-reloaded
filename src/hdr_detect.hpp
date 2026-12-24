@@ -8,15 +8,14 @@
 namespace vkBasalt
 {
 
-    // SDR white under Auto HDR when the config doesn't say otherwise. Brighter than the 203 nits of ITU-R BT.2408, which looks
-    // dim next to HDR highlights in games.
-    inline constexpr float kDefaultSdrWhiteNits = 250.0f;
-    // The same setting in a native HDR game, where it is a gain on an image that is bright already (203 = unchanged).
+    // Config key of the manual SDR white point. Missing or 0 = automatic.
+    inline constexpr const char* kWhitePointKey = "sdrWhitePointOverride";
+    // Its key in older versions, which also wrote their default there. Only native HDR games still use it, see
+    // resolveWhiteNits.
+    inline constexpr const char* kOldWhitePointKey = "sdrWhitePointNits";
+    // Automatic in a native HDR game with Manual Calibration, where it is a gain on an image that is bright already (203 =
+    // unchanged). The game doesn't tell its own white, so there is nothing to match.
     inline constexpr float kDefaultNativeHdrWhiteNits = 220.0f;
-    constexpr float defaultWhiteNits(bool nativeHdr)
-    {
-        return nativeHdr ? kDefaultNativeHdrWhiteNits : kDefaultSdrWhiteNits;
-    }
     // Peak when nothing reports one. Too low only costs some highlight brightness, too high clips.
     inline constexpr float kFallbackPeakNits = 400.0f;
     // Config key of the manual peak. Missing or 0 = automatic.
@@ -56,6 +55,12 @@ namespace vkBasalt
     // Whether KWin would cut off levels that the display can show
     bool kdeLimitCostsHighlights(const SurfaceLuminance& luminance);
     const char* hdrPeakSourceName(HdrPeak::Source source);
+
+    // White of SDR games that looks as bright as white in the desktop's other windows: the level the compositor takes for the
+    // reference white of our image. It follows the desktop's brightness by itself, only KDE's HDR calibration changes it.
+    float automaticWhiteNits(bool nativeHdr);
+    // The user's value, or the automatic one
+    float resolveWhiteNits(Config* pConfig, bool nativeHdr);
 
     // Returns a list of all detected HDR displays for the UI dropdown
     const std::vector<DisplayHdrInfo>& getAllDetectedHdrDisplays();

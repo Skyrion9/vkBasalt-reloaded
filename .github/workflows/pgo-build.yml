@@ -203,7 +203,7 @@ jobs:
           scopesEnabled=true
           autoHdr=true
           hdrCalibrationMode=manual
-          sdrWhitePointNits=203
+          sdrWhitePointOverride=203
           hdrPeakOverride=1000
           casSharpness=0.5
           clarityStrength=0.6
@@ -244,7 +244,7 @@ jobs:
           scopesEnabled=true
           autoHdr=false
           hdrCalibrationMode=off
-          sdrWhitePointNits=203
+          sdrWhitePointOverride=203
           hdrPeakOverride=1000
           casSharpness=0.5
           clarityStrength=0.6

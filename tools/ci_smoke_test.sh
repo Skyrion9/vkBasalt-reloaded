@@ -66,7 +66,7 @@ autoHdr=false"
 VKBASALT_FORCE_HDR_PGO=1 smoke "All effects, HDR and scopes" 5 "$ALL_EFFECTS
 autoHdr=true
 hdrCalibrationMode=manual
-sdrWhitePointNits=203
+sdrWhitePointOverride=203
 hdrPeakOverride=1000"
 smoke "All effects, SDR" 5 "$ALL_EFFECTS
 autoHdr=false

@@ -421,7 +421,7 @@ for effect in fxaa cas deband smaa lut dls clarity clarityrcas crystalclear cmaa
 done
 
 echo "=== Scenario 7: HDR Calibration Modes ==="
-run_stage "Manual Calibration" "effects=cas\nautoHdr=true\nhdrCalibrationMode=manual\nsdrWhitePointNits=150\nhdrPeakOverride=800\nenableOnLaunch=true" "cas"
+run_stage "Manual Calibration" "effects=cas\nautoHdr=true\nhdrCalibrationMode=manual\nsdrWhitePointOverride=150\nhdrPeakOverride=800\nenableOnLaunch=true" "cas"
 run_stage "Passthrough Mode" "effects=cas\nautoHdr=true\nhdrCalibrationMode=passthrough\nenableOnLaunch=true" "cas"
 run_stage "Calibration Off" "effects=cas\nautoHdr=true\nhdrCalibrationMode=off\nenableOnLaunch=true" "cas"
 

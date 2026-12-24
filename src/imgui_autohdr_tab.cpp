@@ -335,14 +335,7 @@ namespace vkBasalt
             }
 
             // Per-game calibration toggle
-            static const std::vector<EffectParamDesc> nativeHdrParams = [] {
-                std::vector<EffectParamDesc> params = NitCalibrationEffect::getCalibrationParams();
-                for (auto& p : params) {
-                    if (p.key == "sdrWhitePointNits") p.defaultVal = defaultWhiteNits(true);
-                }
-                return params;
-            }();
-            const auto& calibParams = gameIsHDR ? nativeHdrParams : NitCalibrationEffect::getCalibrationParams();
+            const auto& calibParams = NitCalibrationEffect::getCalibrationParams();
             bool perGameCalib       = m_pConfig->hasPerGameOption(kPeakOverrideKey);
             for (const auto& p : calibParams) {
                 if (m_pConfig->hasPerGameOption(p.key)) {
@@ -355,8 +348,10 @@ namespace vkBasalt
                     for (const auto& p : calibParams) {
                         std::string val;
                         if (p.type == ParamType::Float) {
-                            val = doubleToConfigString(
-                                m_pConfig->getOption<float>(p.key, static_cast<float>(p.defaultVal)));
+                            auto defaultVal = static_cast<float>(p.defaultVal);
+                            // Keeps a value from an older version
+                            if (p.key == kWhitePointKey && gameIsHDR) defaultVal = resolveWhiteNits(m_pConfig, true);
+                            val = doubleToConfigString(m_pConfig->getOption<float>(p.key, defaultVal));
                         } else if (p.type == ParamType::Combo) {
                             val = m_pConfig->getOption<std::string>(
                                 p.key, p.comboOptions.empty() ? "" : p.comboOptions[static_cast<int>(p.defaultVal)]);
@@ -489,10 +484,48 @@ namespace vkBasalt
             // The roll off also works in "Scene Analysis Only" mode, the other settings are disabled there
             ImGui::BeginDisabled(!isCalibrationActive);
 
+            // Only for SDR games, the white of an HDR game is unknown. Returns whether the white point is set manually.
+            const auto drawAutomaticWhite = [&]() -> bool {
+                const float automaticNits = automaticWhiteNits(false);
+                bool automatic            = m_pConfig->getOption<float>(kWhitePointKey, 0.0f) <= 0.0f;
+                if (ImGui::Checkbox("Automatic SDR white point", &automatic)) {
+                    // Manual starts at the automatic value, so switching over changes nothing by itself
+                    setConfigImmediate(
+                        kWhitePointKey, automatic ? "0" : doubleToConfigString(std::round(automaticNits)),
+                        perGameCalib);
+                    g_triggerSoftReload = true;
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
+                    ImGui::SetTooltip(
+                        "White in SDR games is as bright as white in your other windows.\n"
+                        "Use the brightness settings of your desktop to change both.\n"
+                        "Midtone Bias Range and Highlight Expansion add to it.");
+                }
+                if (automatic) {
+                    ImGui::TextDisabled("SDR white: %.0f nits (matches the desktop)", automaticNits);
+                    ImGui::Spacing();
+                    return false;
+                }
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.6f, 0.2f, 1.0f));
+                ImGui::TextWrapped(
+                    "Manual white point (automatic: %.0f nits). Calibrating HDR in your desktop's display settings "
+                    "may be the better option: it applies to all games and automatic follows it.",
+                    automaticNits);
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(
+                        "On KDE Plasma: the HDR calibration in the display settings.\n"
+                        "Restart the game afterwards and turn the automatic white point on.");
+                }
+                return true;
+            };
+
             // Render calibration params from the declarative params
             for (const auto& p : calibParams) {
                 if (p.key == "hdrToneMapper" && gameIsHDR) continue;        // converts SDR games only
                 if (p.key == "hdrHighlightRollOff" && !gameIsHDR) continue; // native HDR games only
+                const bool isWhitePoint = p.key == kWhitePointKey;
+                if (isWhitePoint && !gameIsHDR && !drawAutomaticWhite()) continue;
                 ImGui::BeginDisabled(!showManualSliders && p.key != "hdrHighlightRollOff");
                 ImGui::PushID(p.key.c_str());
                 bool changed = false;
@@ -531,15 +564,18 @@ namespace vkBasalt
                         break;
                     }
                     case ParamType::Float: {
-                        auto val        = m_pConfig->getOption<float>(p.key, static_cast<float>(p.defaultVal));
+                        auto val = isWhitePoint ? resolveWhiteNits(m_pConfig, gameIsHDR)
+                                                : m_pConfig->getOption<float>(p.key, static_cast<float>(p.defaultVal));
                         float step      = (p.step > 0) ? static_cast<float>(p.step) : 1.0f;
-                        auto range      = static_cast<float>(p.maxVal - p.minVal);
+                        auto maxVal     = static_cast<float>(p.maxVal);
+                        // KDE's calibration can be brighter than the slider normally goes
+                        if (isWhitePoint) maxVal = std::max(maxVal, std::round(automaticWhiteNits(gameIsHDR)));
+                        auto range      = maxVal - static_cast<float>(p.minVal);
                         float dragSpeed = range / kDragSpeedDivisor;
 
                         ImGui::PushItemWidth(kSliderWidth);
                         changed = dragFloatWithArrowKeys(
-                            p.label.c_str(), val, dragSpeed, static_cast<float>(p.minVal), static_cast<float>(p.maxVal),
-                            step, "%.0f");
+                            p.label.c_str(), val, dragSpeed, static_cast<float>(p.minVal), maxVal, step, "%.0f");
                         ImGui::PopItemWidth();
 
                         if (changed) {

@@ -266,6 +266,20 @@ namespace vkBasalt
         return displayContentPeak(luminance) > contentRange().maxNits * 1.05f;
     }
 
+    float automaticWhiteNits(bool nativeHdr)
+    {
+        return nativeHdr ? kDefaultNativeHdrWhiteNits : contentRange().referenceNits;
+    }
+
+    float resolveWhiteNits(Config* pConfig, bool nativeHdr)
+    {
+        if (!pConfig) return automaticWhiteNits(nativeHdr);
+        float manual = pConfig->getOption<float>(kWhitePointKey, -1.0f);
+        // An old value would hide the automatic one in SDR games. In native HDR games nothing is detected, so it stays.
+        if (manual < 0.0f && nativeHdr) manual = pConfig->getOption<float>(kOldWhitePointKey, 0.0f);
+        return manual > 0.0f ? manual : automaticWhiteNits(nativeHdr);
+    }
+
     const char* hdrPeakSourceName(HdrPeak::Source source)
     {
         switch (source) {

@@ -191,7 +191,7 @@ namespace vkBasalt
 
     void HdrOutput::recordFixedMetrics(VkCommandBuffer commandBuffer)
     {
-        const float white     = m_pConfig->getOption<float>("sdrWhitePointNits", defaultWhiteNits(m_nativeHdr)) * 0.01f;
+        const float white     = resolveWhiteNits(m_pConfig, m_nativeHdr) * 0.01f;
         const float peak      = m_peakNits * 0.01f;
         const float highlight = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) * std::max(peak - white, 0.0f);
         // Without the analyzer the game's peak is unknown, 1000 nits is the most common mastering peak. It only matters when
