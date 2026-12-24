@@ -29,7 +29,8 @@ if [ -x "$BUILD_DIR/tools/vkbasalt-hdr-client" ] && [ "${VKBASALT_TEST_WSI:-auto
     ${VKBASALT_TEST_OUT:+env VKBASALT_TEST_OUT="$VKBASALT_TEST_OUT/hdr_formats"} ./test_hdr_formats.sh "$BUILD_DIR" \
         > "$LAYER_DIR/formats.txt" 2>&1 &
     formats=$!
-    trap 'kill -TERM "$formats" 2> /dev/null; wait; rm -rf "$LAYER_DIR"' EXIT
+    # It has usually ended by then. Without "true", set -e would end the trap there and report a failure.
+    trap 'kill -TERM "$formats" 2> /dev/null || true; wait; rm -rf "$LAYER_DIR"' EXIT
     trap 'exit 130' INT TERM
 fi
 if [ -x "$BUILD_DIR/tools/vkbasalt-test-picture" ]; then
