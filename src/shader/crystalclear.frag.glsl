@@ -916,8 +916,8 @@ void main()
             float min_c    = min(finalColor.r, min(finalColor.g, finalColor.b));
             float chroma   = max_spec - min_c;
             if (chroma > 0.0001) {
-                // Brightness gate: only very bright pixels (raised from 0.85 to 0.95)
-                float spec_mask = smoothRamp(0.95, 2.0, max_spec * invHdrNorm);
+                // Brightness gate: only very bright pixels. SDR ends at 1.0.
+                float spec_mask = (isHDR) ? smoothRamp(0.95, 2.0, max_spec * invHdrNorm) : smoothRamp(0.85, 1.0, max_spec);
                 // Localization gate: specular highlights stand out from neighbors (high local contrast). Flat bright surfaces have low local contrast and are skipped.
                 float localization = smoothRamp(0.08, 0.25, lcN);
                 spec_mask *= localization;
