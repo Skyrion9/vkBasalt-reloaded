@@ -845,8 +845,10 @@ void main()
             float shapedLuma = mix(lumaT, sCurveLuma, contrast * inRange);
 
             // Shadow chroma crush: 0 at black (pure gray), 1 at midtones (preserve color), modeling real world shadow desaturation and hides color bleed.
-            // Threshold 0.08 = bottom 8% of luminance range (where CAS bleed is visible).
-            float crushFactor = smoothRamp(0.0, 0.08, lumaT);
+            // Threshold 0.08 = bottom 8% of luminance range (where CAS bleed is visible). Fades in up to a contrast of 0.1, so that
+            // the slider does not jump when it leaves 0.
+            float crushAmount = min(abs(contrast) * 10.0, 1.0);
+            float crushFactor = 1.0 - crushAmount * (1.0 - smoothRamp(0.0, 0.08, lumaT));
 
             // Luma-scaled color (to preserve hue)
             vec3 lumaScaled = t * (shapedLuma / max(lumaT, 0.0001));
