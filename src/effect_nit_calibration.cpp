@@ -80,7 +80,7 @@ namespace vkBasalt
         VkColorSpaceKHR sourceColorSpace,
         VkColorSpaceKHR destColorSpace,
         bool autoHdrActive,
-        float peakNits)
+        HdrPeak peak)
     {
         Logger::debug("Creating HDR Output Effect");
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
@@ -91,14 +91,18 @@ namespace vkBasalt
         // Read config, apply defaults, clamp, write to specData by offset, and build mapEntries
         NitCalibrationSpecData specData = {};
         std::vector<VkSpecializationMapEntry> mapEntries;
-        mapEntries.reserve(getParamDescs().size() + 6); // +6 for the constants added below
+        mapEntries.reserve(getParamDescs().size() + 7); // +7 for the constants added below
         const auto& params = getParamDescs();
 
         loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, [](const EffectParamDesc& p) {
             return p.defaultVal;
         });
 
-        specData.hdrPeakNits = peakNits;
+        if (!autoHdrActive && HdrOutput::calibrationOff(pConfig)) specData.highlightClip = 1;
+        specData.hdrPeakNits     = peak.nits;
+        specData.displayCodeNits = peak.codeNits;
+        mapEntries.push_back(
+            {.constantID = 65524, .offset = offsetof(NitCalibrationSpecData, displayCodeNits), .size = sizeof(float)});
         mapEntries.push_back(
             {.constantID = 65527, .offset = offsetof(NitCalibrationSpecData, hdrPeakNits), .size = sizeof(float)});
 
@@ -124,7 +128,9 @@ namespace vkBasalt
              .offset     = offsetof(NitCalibrationSpecData, sourceColorSpace),
              .size       = sizeof(int32_t)});
 
-        specData.destColorSpace = static_cast<int32_t>(getColorSpaceMode(destFormat, destColorSpace));
+        specData.destColorSpace = static_cast<int32_t>(
+            peak.codeNits > 0.0f ? getDisplayEncodedMode(destFormat, destColorSpace)
+                                 : getColorSpaceMode(destFormat, destColorSpace));
         mapEntries.push_back(
             {.constantID = 65534, .offset = offsetof(NitCalibrationSpecData, destColorSpace), .size = sizeof(int32_t)});
 
@@ -148,7 +154,7 @@ namespace vkBasalt
             .imageExtent      = imageExtent,
             .inputImages      = inputImages,
             .autoHdrActive    = autoHdrActive,
-            .peakNits         = peakNits});
+            .peak             = peak});
 
         inputViewFormatOverride = inputViewFormat;
         // Init with destFormat so renderpass/framebuffers match the real HDR swapchain

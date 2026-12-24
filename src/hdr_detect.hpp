@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include "surface_color.hpp"
+
 namespace vkBasalt
 {
 
@@ -37,6 +39,8 @@ namespace vkBasalt
         enum class Source : uint8_t { Override, Compositor, Kde, KdeCalibration, Edid, Fallback };
         float nits    = kFallbackPeakNits;
         Source source = Source::Fallback;
+        // Level a code of 1.0 stands for in an image encoded for the display (LogicalSwapchain::displayEncoded), 0 = HDR10
+        float codeNits = 0.0f;
     };
 
     class Config; // Forward declaration
@@ -44,6 +48,13 @@ namespace vkBasalt
     // surfaceKey: the VkSurfaceKHR of the swapchain. allowOverride = false ignores the user's value.
     HdrPeak
     resolveHdrPeak(Config* pConfig, uint64_t surfaceKey, const std::string& monitorName, bool allowOverride = true);
+    // The same for a swapchain with displayEncoded, where only the display itself limits the image. shown is what the
+    // image description in use says.
+    HdrPeak resolveDisplayEncodedPeak(Config* pConfig, const SurfaceLuminance& shown, bool allowOverride = true);
+    // Whether KWin applies the limits of KDE's HDR calibration to this process
+    bool kdeLimitsThisProcess();
+    // Whether KWin would cut off levels that the display can show
+    bool kdeLimitCostsHighlights(const SurfaceLuminance& luminance);
     const char* hdrPeakSourceName(HdrPeak::Source source);
 
     // Returns a list of all detected HDR displays for the UI dropdown

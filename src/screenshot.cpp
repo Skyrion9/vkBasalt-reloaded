@@ -45,6 +45,7 @@ namespace vkBasalt
             std::string format;
             int quality              = 95;
             float sdrWhitePointNits  = 203.0f;
+            float displayCodeNits    = 0.0f; // of the image after the effects, see HdrPeak::codeNits
             VkFormat vkFormatAfter   = VK_FORMAT_UNDEFINED;
             ColorSpaceMode csmAfter  = ColorSpaceMode::SDR_SRGB;
             VkFormat vkFormatBefore  = VK_FORMAT_UNDEFINED;
@@ -66,6 +67,7 @@ namespace vkBasalt
             VkFormat vkFormat;
             ColorSpaceMode csm;
             float sdrWhitePointNits = 203.0f;
+            float displayCodeNits   = 0.0f;
         };
 
         std::string formatToExtension(const std::string& format)
@@ -103,7 +105,8 @@ namespace vkBasalt
             int quality,
             VkFormat vkFormat,
             ColorSpaceMode csm,
-            float sdrWhitePointNits)
+            float sdrWhitePointNits,
+            float displayCodeNits)
         {
             size_t pixelCount         = static_cast<size_t>(width) * height;
             constexpr int dstChannels = 3;
@@ -118,6 +121,11 @@ namespace vkBasalt
                 rgbPixels.resize(pixelCount * dstChannels);
             }
 
+            const auto decode = [&](float c) {
+                if (csm != ColorSpaceMode::DISPLAY_GAMMA22) return decodeColor(c, csm);
+                return std::pow(c, 2.2f) * displayCodeNits * 0.01f;
+            };
+
             // Unified pixel unpacker: always decodes to linear light
             auto unpackPixel = [&](size_t i, float& r, float& g, float& b) {
                 switch (vkFormat) {
@@ -129,9 +137,9 @@ namespace vkBasalt
                         r                  = isA2R10 ? ((p >> 20) & 0x3FF) / 1023.0f : ((p >> 0) & 0x3FF) / 1023.0f;
                         g                  = ((p >> 10) & 0x3FF) / 1023.0f;
                         b                  = isA2R10 ? ((p >> 0) & 0x3FF) / 1023.0f : ((p >> 20) & 0x3FF) / 1023.0f;
-                        r                  = decodeColor(r, csm);
-                        g                  = decodeColor(g, csm);
-                        b                  = decodeColor(b, csm);
+                        r                  = decode(r);
+                        g                  = decode(g);
+                        b                  = decode(b);
                         break;
                     }
                     case VK_FORMAT_R16G16B16A16_SFLOAT:
@@ -152,9 +160,9 @@ namespace vkBasalt
                             g                   = halfToFloat(fpixels[i * channels + 1]);
                             b                   = halfToFloat(fpixels[i * channels + 2]);
                         }
-                        r = decodeColor(r, csm);
-                        g = decodeColor(g, csm);
-                        b = decodeColor(b, csm);
+                        r = decode(r);
+                        g = decode(g);
+                        b = decode(b);
                         break;
                     }
                     default: {
@@ -170,9 +178,9 @@ namespace vkBasalt
                             g8 = pixels[i * stride + 1];
                             b8 = pixels[i * stride + 2];
                         }
-                        r = decodeColor(r8 / 255.0f, csm);
-                        g = decodeColor(g8 / 255.0f, csm);
-                        b = decodeColor(b8 / 255.0f, csm);
+                        r = decode(r8 / 255.0f);
+                        g = decode(g8 / 255.0f);
+                        b = decode(b8 / 255.0f);
                         break;
                     }
                 }
@@ -325,7 +333,7 @@ namespace vkBasalt
             for (auto& task : tasks) {
                 if (writeImage(
                         task.path, task.width, task.height, task.pixels, task.format, task.quality, task.vkFormat,
-                        task.csm, task.sdrWhitePointNits)) {
+                        task.csm, task.sdrWhitePointNits, task.displayCodeNits)) {
                     Logger::info("Screenshot saved: " + task.path);
                 } else {
                     Logger::err("Failed to write screenshot: " + task.path);
@@ -582,7 +590,10 @@ namespace vkBasalt
         // Store separate formats/colorspaces for before/after because the effect chain may convert SDR -> HDR
         g_pending.sdrWhitePointNits = sdrWhitePointNits;
         g_pending.vkFormatAfter     = pSwapchain->format;
-        g_pending.csmAfter          = getColorSpaceMode(pSwapchain->format, pSwapchain->colorSpace);
+        g_pending.displayCodeNits   = pSwapchain->hdrPeak.codeNits;
+        g_pending.csmAfter          = pSwapchain->displayEncoded
+                                          ? getDisplayEncodedMode(pSwapchain->format, pSwapchain->colorSpace)
+                                          : getColorSpaceMode(pSwapchain->format, pSwapchain->colorSpace);
         g_pending.vkFormatBefore    = pSwapchain->sourceFormat;
         g_pending.csmBefore         = getColorSpaceMode(pSwapchain->sourceFormat, pSwapchain->sourceColorSpace);
         g_pending.active            = true;
@@ -626,6 +637,7 @@ namespace vkBasalt
                 task.vkFormat          = vkFormat;
                 task.csm               = csm;
                 task.sdrWhitePointNits = g_pending.sdrWhitePointNits;
+                task.displayCodeNits   = g_pending.displayCodeNits;
                 tasks.push_back(std::move(task));
             } else {
                 Logger::err("Screenshot: Failed to map memory for readback");

@@ -305,6 +305,12 @@ namespace vkBasalt
             return ColorSpaceMode::HDR_SCRGB;
         }
 
+        // The game's side describes the surface itself. Newer Wine Wayland drivers do that for HDR10 and scRGB, so the format
+        // tells which one it is.
+        if (colorSpace == VK_COLOR_SPACE_PASS_THROUGH_EXT && is10BitPackedFormat(format)) {
+            return ColorSpaceMode::HDR10_PQ;
+        }
+
         // 2. Format-based fallbacks (for games that use FP16 with standard sRGB colorspace but expect HDR behavior)
         if (format == VK_FORMAT_R16G16B16A16_SFLOAT || format == VK_FORMAT_R32G32B32A32_SFLOAT
             || format == VK_FORMAT_R16G16B16_SFLOAT || format == VK_FORMAT_R32G32B32_SFLOAT) {
@@ -315,11 +321,18 @@ namespace vkBasalt
         return ColorSpaceMode::SDR_SRGB;
     }
 
+    ColorSpaceMode getDisplayEncodedMode(VkFormat format, VkColorSpaceKHR colorSpace)
+    {
+        if (colorSpace == VK_COLOR_SPACE_PASS_THROUGH_EXT) return ColorSpaceMode::DISPLAY_GAMMA22;
+        return getColorSpaceMode(format, colorSpace);
+    }
+
     ColorPrimaries getPrimaries(ColorSpaceMode csm)
     {
         switch (csm) {
             case ColorSpaceMode::HDR10_PQ:
             case ColorSpaceMode::HDR_HLG:
+            case ColorSpaceMode::DISPLAY_GAMMA22:
             case ColorSpaceMode::HDR_BT2020_LINEAR: return ColorPrimaries::Rec2020;
             case ColorSpaceMode::HDR_DISPLAY_P3_LINEAR:
             case ColorSpaceMode::DISPLAY_P3_NONLINEAR: return ColorPrimaries::DisplayP3;
@@ -334,6 +347,7 @@ namespace vkBasalt
             case ColorSpaceMode::HDR_HLG:
             case ColorSpaceMode::HDR_SCRGB:
             case ColorSpaceMode::HDR_BT2020_LINEAR:
+            case ColorSpaceMode::DISPLAY_GAMMA22:
             case ColorSpaceMode::HDR_DISPLAY_P3_LINEAR: return true;
             default: return false;
         }

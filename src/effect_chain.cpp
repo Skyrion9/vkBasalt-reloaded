@@ -43,9 +43,10 @@ namespace vkBasalt
         if (srcCsm == ColorSpaceMode::SDR_SRGB) {
             return pLogicalSwapchain->autoHdrActive;
         } else {
-            // Native HDR: "off" - no processing, "passthrough" and "manual" both require the effect in the chain.
+            // Native HDR: "off" - no processing, "passthrough" and "manual" both require the effect in the chain. So does
+            // encoding for the display, which "off" keeps because the compositor would cut the image otherwise.
             auto mode = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough");
-            return mode != "off";
+            return mode != "off" || pLogicalSwapchain->displayEncoded;
         }
     }
 
@@ -61,8 +62,22 @@ namespace vkBasalt
 
     static HdrPeak currentHdrPeak(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
     {
-        return resolveHdrPeak(
-            pConfig, reinterpret_cast<uint64_t>(pLogicalSwapchain->surface), pLogicalSwapchain->monitorName);
+        const auto surfaceKey = reinterpret_cast<uint64_t>(pLogicalSwapchain->surface);
+        if (pLogicalSwapchain->displayEncoded) {
+            const auto format    = getDisplayEncoding(surfaceKey);
+            const bool untouched = !pLogicalSwapchain->autoHdrActive && HdrOutput::calibrationOff(pConfig);
+            return format ? resolveDisplayEncodedPeak(pConfig, *format, !untouched) : pLogicalSwapchain->hdrPeak;
+        }
+        return resolveHdrPeak(pConfig, surfaceKey, pLogicalSwapchain->monitorName);
+    }
+
+    bool wantsDisplayEncoding(Config* pConfig, LogicalSwapchain* pLogicalSwapchain)
+    {
+        if (!pLogicalSwapchain->canEncodeForDisplay || !pConfig->getOption<bool>("hdrDisplayFormat", true))
+            return false;
+        const auto format = getDisplayEncoding(reinterpret_cast<uint64_t>(pLogicalSwapchain->surface));
+        // Once in use it stays, or moving the brightness slider could recreate the swapchain back and forth
+        return format && (pLogicalSwapchain->displayEncoded || kdeLimitCostsHighlights(*format));
     }
 
     static void updateHdrPeak(Config* pConfig, LogicalSwapchain* pLogicalSwapchain)
@@ -74,10 +89,13 @@ namespace vkBasalt
                 + hdrPeakSourceName(peak.source));
         }
         pLogicalSwapchain->hdrPeak = peak;
+        // The chain about to be recorded encodes for exactly this description
+        if (pLogicalSwapchain->displayEncoded) describeSurface(reinterpret_cast<uint64_t>(pLogicalSwapchain->surface));
     }
 
     bool hdrPeakOutdated(Config* pConfig, LogicalSwapchain* pLogicalSwapchain)
     {
+        if (wantsDisplayEncoding(pConfig, pLogicalSwapchain) != pLogicalSwapchain->displayEncoded) return true;
         if (!isHdrOutputNeeded(pConfig, pLogicalSwapchain)) return false;
         const float used = pLogicalSwapchain->hdrPeak.nits;
         return std::abs(currentHdrPeak(pConfig, pLogicalSwapchain).nits - used) > used * 0.02f;
@@ -140,7 +158,7 @@ namespace vkBasalt
                 pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->destFormat,
                 pLogicalSwapchain->imageExtent, slice0Images, pLogicalSwapchain->images, pConfig,
                 pLogicalSwapchain->sourceColorSpace, pLogicalSwapchain->destColorSpace,
-                pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak.nits);
+                pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak);
             noEffectChain.push_back(pLogicalSwapchain->defaultHdrEffect);
             Logger::debug("buildDefaultNoEffectChain: HDR output effect included in no-effect chain");
         } else {
@@ -259,10 +277,11 @@ namespace vkBasalt
         bool supported = false;
         switch (source) {
             case ColorSpaceMode::SDR_SRGB:
-                supported = pLogicalSwapchain->autoHdrActive && dest == ColorSpaceMode::HDR10_PQ;
+                supported = pLogicalSwapchain->autoHdrActive
+                            && (pLogicalSwapchain->displayEncoded || dest == ColorSpaceMode::HDR10_PQ);
                 break;
             case ColorSpaceMode::HDR10_PQ:
-            case ColorSpaceMode::HDR_SCRGB: supported = dest == source; break;
+            case ColorSpaceMode::HDR_SCRGB: supported = pLogicalSwapchain->displayEncoded || dest == source; break;
             default: break;
         }
         return supported && !g_hdrDebugToolActive.load() && !(g_frameAnalyzerRequested.load() && scopesActivelyViewed())
@@ -332,8 +351,7 @@ namespace vkBasalt
         bool forceHdrPgo      = (std::getenv("VKBASALT_FORCE_HDR_PGO") != nullptr);
         bool shouldAppendHdrOutput =
             (srcCsm == ColorSpaceMode::SDR_SRGB && (autoHdrEnabled || forceHdrPgo) && pLogicalSwapchain->autoHdrActive)
-            || (srcCsm != ColorSpaceMode::SDR_SRGB
-                && pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough") != "off");
+            || (srcCsm != ColorSpaceMode::SDR_SRGB && isHdrOutputNeeded(pConfig, pLogicalSwapchain));
 
         // Normal effects operate on the fake images, which are always in the source format.
         VkFormat unormFormat = convertToUNORM(pLogicalSwapchain->sourceFormat);
@@ -422,7 +440,7 @@ namespace vkBasalt
                         .imageExtent      = pLogicalSwapchain->imageExtent,
                         .inputImages      = firstImages,
                         .autoHdrActive    = pLogicalSwapchain->autoHdrActive,
-                        .peakNits         = pLogicalSwapchain->hdrPeak.nits});
+                        .peak             = pLogicalSwapchain->hdrPeak});
                 }
 
                 // Dispatch via factory map
@@ -504,7 +522,7 @@ namespace vkBasalt
                 pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->destFormat,
                 pLogicalSwapchain->imageExtent, hdrInputImages, pLogicalSwapchain->images, pConfig,
                 pLogicalSwapchain->sourceColorSpace, pLogicalSwapchain->destColorSpace,
-                pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak.nits);
+                pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak);
 
             pLogicalSwapchain->effects.push_back(hdrEffect);
             pLogicalSwapchain->nitCalibrationEffect = hdrEffect.get();
@@ -535,7 +553,7 @@ namespace vkBasalt
                         pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->destFormat,
                         pLogicalSwapchain->imageExtent, slice0Images, pLogicalSwapchain->images, pConfig,
                         pLogicalSwapchain->sourceColorSpace, pLogicalSwapchain->destColorSpace,
-                        pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak.nits));
+                        pLogicalSwapchain->autoHdrActive, pLogicalSwapchain->hdrPeak));
                 pLogicalSwapchain->nitCalibrationEffect = pLogicalSwapchain->effects.back().get();
                 Logger::warn("Fallback: using NitCalibrationEffect for SDR->HDR conversion.");
             } else {
@@ -701,7 +719,8 @@ namespace vkBasalt
         // impossible (SDR display, X11 surface, no HDR10 format) autoHdrActive stays false and every reload or
         // live preview would otherwise recreate the swapchain.
         const bool autoHdrWantedNow = (srcCsm == ColorSpaceMode::SDR_SRGB) && (autoHdrConfigEnabled || forceHdrPgo);
-        if (autoHdrWantedNow != pLogicalSwapchain->autoHdrWanted) {
+        if (autoHdrWantedNow != pLogicalSwapchain->autoHdrWanted
+            || wantsDisplayEncoding(pConfig, pLogicalSwapchain) != pLogicalSwapchain->displayEncoded) {
             Logger::debug("AutoHDR config changed, forcing swapchain rebuild to apply format change...");
             pLogicalSwapchain->forceSwapchainRebuild = true;
 

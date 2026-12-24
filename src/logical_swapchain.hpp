@@ -45,6 +45,10 @@ namespace vkBasalt
         // format and swapchain colorspace support. The AutoHDR hotkey and checkbox do nothing without it.
         bool autoHdrSupported              = false;
         bool swapchainMutableFormat        = false;
+        // The HDR step (Auto HDR or native HDR) writes the image in the encoding the compositor prefers for this display instead of HDR10, which avoids the
+        // limits KWin assumes for Wine games. See surface_color.hpp.
+        bool displayEncoded                = false;
+        bool canEncodeForDisplay           = false;
         VkImageUsageFlags actualImageUsage = 0; // The actual usage flags the swapchain images were created with
 
         // Keep the format list and pNext chain copies alive for the lifetime of the swapchain.

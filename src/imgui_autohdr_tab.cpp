@@ -88,7 +88,8 @@ namespace vkBasalt
                     colorSpaceName(m_pSwapchain->sourceColorSpace));
                 ImGui::TextDisabled(
                     "Output:  %s / %s", formatName(m_pSwapchain->destFormat),
-                    colorSpaceName(m_pSwapchain->destColorSpace));
+                    m_pSwapchain->displayEncoded ? "Encoded for this display"
+                                                 : colorSpaceName(m_pSwapchain->destColorSpace));
 
                 // Support flags on one line
                 ImGui::TextDisabled(
@@ -265,7 +266,8 @@ namespace vkBasalt
                         "rolled off. Scene luminance is measured to send accurate metadata to your display.\n\n"
                         "Manual Calibration: Apply a custom brightness with the SDR white point.\n"
                         "Use this if the game lacks its own HDR calibration slider.\n\n"
-                        "Off: No processing or metadata updates.\n\n"
+                        "Off: No brightness changes, no measuring. On KDE the image of Wine games is still converted\n"
+                        "for your display, otherwise the desktop can cut off its highlights.\n\n"
                         "The AutoHDR key switches between Manual Calibration and the game's own HDR.\n"
                         "It does nothing in the other two modes.");
                 }
@@ -316,10 +318,14 @@ namespace vkBasalt
             }
 
             // System detection + per-game toggle on one line
-            const HdrPeak autoPeak = m_pSwapchain ? resolveHdrPeak(
-                                                        m_pConfig, reinterpret_cast<uint64_t>(m_pSwapchain->surface),
-                                                        m_pSwapchain->monitorName, false)
-                                                  : HdrPeak{};
+            const auto displayFormat = (m_pSwapchain && m_pSwapchain->displayEncoded)
+                                           ? getDisplayEncoding(reinterpret_cast<uint64_t>(m_pSwapchain->surface))
+                                           : std::nullopt;
+            const HdrPeak autoPeak = displayFormat  ? resolveDisplayEncodedPeak(m_pConfig, *displayFormat, false)
+                                     : m_pSwapchain ? resolveHdrPeak(
+                                                          m_pConfig, reinterpret_cast<uint64_t>(m_pSwapchain->surface),
+                                                          m_pSwapchain->monitorName, false)
+                                                    : HdrPeak{};
             ImGui::TextDisabled("Display peak: %.0f nits (%s)", autoPeak.nits, hdrPeakSourceName(autoPeak.source));
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip(

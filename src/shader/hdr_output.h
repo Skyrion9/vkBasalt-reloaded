@@ -29,6 +29,10 @@ metrics;
 layout(constant_id = 65532) const int hdrToneMapperMode = HDR_TM_QUALITY;
 layout(constant_id = 65531) const int hdrHighlights     = 1; // 0 compiles the highlight expansion out
 
+// 0: the output is HDR10. Otherwise the output is encoded for the display with a 2.2 gamma, and this is the level a code of 1
+// stands for (LogicalSwapchain::displayEncoded).
+layout(constant_id = 65524) const float displayCodeNits = 0.0;
+
 const mat3 MAT_709_TO_2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956);
 
 // For everything that is not decoded in hardware: 10 bit SDR sources and effects that convert to HDR themselves. Fitted for
@@ -52,9 +56,16 @@ vec3 pq_encode_fastest(vec3 c)
     return r;
 }
 
-// c = nits / 10000, not negative
-vec3 encodeAutoHdrPq(vec3 c)
+// Units of 100 nits to what encodeAutoHdr takes
+float autoHdrScale()
 {
+    return (displayCodeNits > 0.0) ? 100.0 / displayCodeNits : 0.01;
+}
+
+// c = nits / 10000 for HDR10, 1 = the brightest code for the display encoding. Not negative.
+vec3 encodeAutoHdr(vec3 c)
+{
+    if (displayCodeNits > 0.0) return pow(min(c, vec3(1.0)), vec3(1.0 / 2.2));
     return (hdrToneMapperMode == HDR_TM_FAST) ? pq_encode_fastest(c) : pq_encode_fast(c);
 }
 
@@ -103,13 +114,13 @@ vec3 expandSdr(vec3 linear, float luma, float scale)
     return linear;
 }
 
-// Gamma encoded SDR color of an effect to HDR10 code values. The clamp is what writing to an 8 bit image did before.
+// Gamma encoded SDR color of an effect to code values of the output. The clamp is what writing to an 8 bit image did before.
 vec3 sdrToHdr10(vec3 c)
 {
     c           = clamp(c, 0.0, 1.0);
     vec3 linear = (hdrToneMapperMode == HDR_TM_FAST) ? srgb_to_linear_fast(c) : srgb_to_linear(c);
     linear      = MAT_709_TO_2020 * linear;
-    return encodeAutoHdrPq(expandSdr(linear, dot(linear, LUMA_REC2020), 0.01));
+    return encodeAutoHdr(expandSdr(linear, dot(linear, LUMA_REC2020), autoHdrScale()));
 }
 
 // Native HDR games: the calibration gain and fitting highlights to the display.
@@ -167,16 +178,20 @@ vec3 fitNativeHdr(vec3 linear)
 // HDR10 code values of a native HDR10 game to the ones of the output.
 vec3 calibrateHdr10(vec3 c)
 {
+    if (displayCodeNits > 0.0) return encodeAutoHdr(max(fitNativeHdr(pq_to_linear(c)) * autoHdrScale(), vec3(0.0)));
+
     // Scene Analysis Only: most pixels need no change, which the PQ code already tells. They skip the decode and the encode,
     // and stay bit exact.
     if (applyGain == 0 && max(c.r, max(c.g, c.b)) <= unchangedUpToPq()) return c;
     return linear_to_pq(fitNativeHdr(pq_to_linear(c)));
 }
 
-// scRGB of a native HDR game to the output, which is scRGB as well.
+// scRGB of a native HDR game to the output, which is scRGB as well or encoded for the display.
 vec3 calibrateScrgb(vec3 c)
 {
     float scale = linearFormatScale(CSP_HDR_SCRGB);
+    if (displayCodeNits > 0.0)
+        return encodeAutoHdr(max(fitNativeHdr(MAT_709_TO_2020 * (c * scale)) * autoHdrScale(), vec3(0.0)));
     return fitNativeHdr(c * scale) / scale;
 }
 

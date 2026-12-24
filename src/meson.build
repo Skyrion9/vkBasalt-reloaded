@@ -35,7 +35,7 @@ vkBasalt_src = [
     'effect_nit_calibration.cpp',
     'auto_hdr_analyzer.cpp',
     'hdr_detect.cpp',
-    'wayland_color_feedback.cpp',
+    'surface_color.cpp',
     'fragment_specialization.cpp',
     'hdr_output.cpp',
     'display_info.cpp',

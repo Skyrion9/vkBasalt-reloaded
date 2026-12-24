@@ -8,6 +8,7 @@
 
 #include "config.hpp"
 #include "format.hpp"
+#include "hdr_detect.hpp"
 
 namespace vkBasalt
 {
@@ -26,7 +27,7 @@ namespace vkBasalt
             VkColorSpaceKHR sourceColorSpace,
             VkColorSpaceKHR destColorSpace,
             bool autoHdrActive,
-            float peakNits);
+            HdrPeak peak);
 
         const std::vector<EffectParamDesc>& getParamDescs() const override { return getCalibrationParams(); }
 
@@ -38,6 +39,7 @@ namespace vkBasalt
         {
             float sdrWhitePoint;
             float hdrPeakNits;
+            float displayCodeNits;
             int32_t autoHdrEnabled;
             int32_t applyGain;
             int32_t hardwareDecoded;

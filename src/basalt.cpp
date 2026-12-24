@@ -24,7 +24,7 @@
 
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
 #include "keyboard_input_wayland.hpp"
-#include "wayland_color_feedback.hpp"
+#include "surface_color.hpp"
 #endif
 
 #include "util.hpp"
@@ -584,6 +584,30 @@ namespace vkBasalt
         return {.format = bestTarget.format, .colorSpace = bestTarget.colorSpace};
     }
 
+    // Swapchains that are encoded for the display use this format whatever the game's is: 10 bits are plenty for a gamma
+    // encoding up to the display's own peak, and it is half the size of a float format.
+    static constexpr VkSurfaceFormatKHR kDisplayEncoding = {
+        .format = VK_FORMAT_A2B10G10R10_UNORM_PACK32, .colorSpace = VK_COLOR_SPACE_PASS_THROUGH_EXT};
+
+    static bool canEncodeForDisplay(LogicalDevice* pLogicalDevice, const VkSwapchainCreateInfoKHR* pCreateInfo)
+    {
+        // With this color space the game's side already describes the surface
+        if (pCreateInfo->imageColorSpace == VK_COLOR_SPACE_PASS_THROUGH_EXT || !pLogicalDevice->supportsMutableFormat
+            || !pLogicalDevice->supportsSwapchainColorspace
+            || !layerMayDescribe(reinterpret_cast<uint64_t>(pCreateInfo->surface)))
+            return false;
+
+        uint32_t count = 0;
+        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
+            pLogicalDevice->physicalDevice, pCreateInfo->surface, &count, nullptr);
+        std::vector<VkSurfaceFormatKHR> formats(count);
+        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
+            pLogicalDevice->physicalDevice, pCreateInfo->surface, &count, formats.data());
+        return std::ranges::any_of(formats, [&](const VkSurfaceFormatKHR& f) {
+            return f.format == kDisplayEncoding.format && f.colorSpace == kDisplayEncoding.colorSpace;
+        });
+    }
+
     VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateSwapchainKHR(
         VkDevice device,
         const VkSwapchainCreateInfoKHR* pCreateInfo,
@@ -717,7 +741,6 @@ namespace vkBasalt
         pLogicalSwapchain->destColorSpace      = pCreateInfo->imageColorSpace;
 
         pLogicalSwapchain->surface = pCreateInfo->surface;
-        pollSurfaceLuminance(); // early, so the first chain may already know the display
 
         // Platform monitor detection: Map surface to physical connector name
         auto surfIt = g_surfaceMap.find(pCreateInfo->surface);
@@ -762,13 +785,15 @@ namespace vkBasalt
 
         // Strictly require the instance extension to be enabled. If it wasn't supported by the driver,
         // We can't mutate the swapchain to HDR10 without triggering validation errors and game crashes.
+        // A surface that the game's side describes itself has to keep its color space.
         if (((srcCsm == ColorSpaceMode::SDR_SRGB && autoHdrEnabled) || forceHdrPgo)
-            && pLogicalSwapchain->autoHdrSupported) {
+            && pCreateInfo->imageColorSpace != VK_COLOR_SPACE_PASS_THROUGH_EXT && pLogicalSwapchain->autoHdrSupported) {
             const VkSurfaceFormatKHR bestTarget = pickAutoHdrSurfaceFormat(pLogicalDevice, pCreateInfo->surface);
 
             if (bestTarget.format != VK_FORMAT_UNDEFINED) {
                 modifiedCreateInfo.imageFormat     = bestTarget.format;
                 modifiedCreateInfo.imageColorSpace = bestTarget.colorSpace;
+                pLogicalSwapchain->autoHdrActive   = true;
                 // Must flag as mutable and add the HDR format to the view list, otherwise the game will crash when creating SDR ImageViews on the HDR swapchain images.
                 modifiedCreateInfo.flags |= VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR;
 
@@ -779,7 +804,6 @@ namespace vkBasalt
 
                 pLogicalSwapchain->destFormat             = modifiedCreateInfo.imageFormat;
                 pLogicalSwapchain->destColorSpace         = modifiedCreateInfo.imageColorSpace;
-                pLogicalSwapchain->autoHdrActive          = true;
                 pLogicalSwapchain->swapchainMutableFormat = true;
 
                 // If mutated to HDR, can't use passthrough mode. Passthrough returns real images to the game.
@@ -790,8 +814,22 @@ namespace vkBasalt
 
                 Logger::info(
                     "Auto HDR: Mutating swapchain to format " + std::to_string(bestTarget.format) + " / colorspace "
-                    + std::to_string(bestTarget.colorSpace) + " (forced passthroughActive=false)");
+                    + std::to_string(modifiedCreateInfo.imageColorSpace) + " (forced passthroughActive=false)");
             }
+        }
+
+        // HDR output for this display instead of a general HDR format, see LogicalSwapchain::displayEncoded
+        const bool nativeHdr = srcCsm == ColorSpaceMode::HDR10_PQ || srcCsm == ColorSpaceMode::HDR_SCRGB;
+        pLogicalSwapchain->canEncodeForDisplay =
+            (pLogicalSwapchain->autoHdrActive || nativeHdr) && canEncodeForDisplay(pLogicalDevice, pCreateInfo);
+        if (wantsDisplayEncoding(pConfig.get(), pLogicalSwapchain.get())) {
+            modifiedCreateInfo.imageFormat     = kDisplayEncoding.format;
+            modifiedCreateInfo.imageColorSpace = kDisplayEncoding.colorSpace;
+            addFormat(kDisplayEncoding.format);
+            pLogicalSwapchain->destFormat     = kDisplayEncoding.format;
+            pLogicalSwapchain->destColorSpace = kDisplayEncoding.colorSpace;
+            pLogicalSwapchain->displayEncoded = true;
+            Logger::info("HDR output is encoded for the display, the compositor's limits for Wine games don't apply");
         }
 
         pLogicalSwapchain->format       = pLogicalSwapchain->destFormat;
@@ -861,6 +899,10 @@ namespace vkBasalt
         // Store the actual usage flags the images will be created with, so that
         // fake image tracker correctly strips STORAGE_BIT for SRGB views on real swapchain images.
         pLogicalSwapchain->actualImageUsage = modifiedCreateInfo.imageUsage;
+
+        // The driver describes the surface again. A display encoded swapchain does it with its first chain, after the driver has
+        // let go of the surface in this call.
+        if (!pLogicalSwapchain->displayEncoded) undescribeSurface(reinterpret_cast<uint64_t>(pCreateInfo->surface));
 
         VkResult result = pLogicalDevice->vkd.CreateSwapchainKHR(device, &modifiedCreateInfo, pAllocator, pSwapchain);
 
@@ -1230,7 +1272,7 @@ namespace vkBasalt
 
                 // The window moved to another monitor, or its brightness settings changed. The config in memory may hold
                 // unsaved changes, so it is not reread.
-                if (pollSurfaceLuminance()) {
+                if (pollSurfaceColors()) {
                     for (auto& [sc, lsc] : swapchainMap)
                         if (hdrPeakOutdated(pConfig.get(), lsc.get())) g_triggerPreviewReload = true;
                 }
@@ -1553,7 +1595,14 @@ namespace vkBasalt
             it->second->rebuildFence = VK_NULL_HANDLE;
         }
         it->second->destroy();
+        const VkSurfaceKHR surface = it->second->surface;
+        const bool displayEncoded  = it->second->displayEncoded;
         swapchainMap.erase(it);
+        if (displayEncoded && std::ranges::none_of(swapchainMap, [&](const auto& entry) {
+                return entry.second->surface == surface && entry.second->displayEncoded;
+            })) {
+            undescribeSurface(reinterpret_cast<uint64_t>(surface));
+        }
 
         // Cleanup Overlay Resources
         g_overlayManager.destroyOverlay(pLogicalDevice, swapchain);

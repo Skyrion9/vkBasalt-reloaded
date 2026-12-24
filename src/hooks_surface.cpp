@@ -1,5 +1,7 @@
 #include "hooks_surface.hpp"
 
+#include <vector>
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -29,9 +31,12 @@
 #include "keyboard_input.hpp"
 #include "keyboard_input_wayland.hpp"
 #include "keyboard_input_x11.hpp"
+#include "config.hpp"
+#include "format.hpp"
+#include "hdr_detect.hpp"
 #include "layer_globals.hpp"
 #include "logger.hpp"
-#include "wayland_color_feedback.hpp"
+#include "surface_color.hpp"
 
 namespace vkBasalt
 {
@@ -121,8 +126,11 @@ namespace vkBasalt
         if (fpCreateWaylandSurfaceKHR) {
             const VkResult result = fpCreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
             if (result == VK_SUCCESS && pCreateInfo) {
-                watchSurfaceLuminance(
-                    reinterpret_cast<uint64_t>(*pSurface), pCreateInfo->display, pCreateInfo->surface);
+                const bool layerMayDescribe =
+                    kdeLimitsThisProcess() && pConfig && pConfig->getOption<bool>("hdrDisplayFormat", true);
+                surfaceCreated(
+                    reinterpret_cast<uint64_t>(*pSurface), pCreateInfo->display, pCreateInfo->surface,
+                    layerMayDescribe);
             }
             return result;
         }
@@ -207,13 +215,44 @@ namespace vkBasalt
 
         // Clean up platform surface tracking to prevent memory leaks and stale handle reuse
         g_surfaceMap.erase(surface);
-        unwatchSurfaceLuminance(reinterpret_cast<uint64_t>(surface));
+        surfaceDestroyed(reinterpret_cast<uint64_t>(surface));
 
         InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
         if (dispatchTable.DestroySurfaceKHR) {
             dispatchTable.DestroySurfaceKHR(instance, surface, pAllocator);
         }
     }
+
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+    // Keeps Wine from describing the surfaces that the layer may describe, see surface_color.hpp
+    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_GetPhysicalDeviceSurfaceFormatsKHR(
+        VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, uint32_t* pCount, VkSurfaceFormatKHR* pFormats)
+    {
+        std::scoped_lock l(globalLock);
+        const auto getFormats = instanceDispatchMap[GetKey(physicalDevice)].GetPhysicalDeviceSurfaceFormatsKHR;
+        if (!layerMayDescribe(reinterpret_cast<uint64_t>(surface)))
+            return getFormats(physicalDevice, surface, pCount, pFormats);
+
+        uint32_t count  = 0;
+        VkResult result = getFormats(physicalDevice, surface, &count, nullptr);
+        if (result != VK_SUCCESS) return result;
+        std::vector<VkSurfaceFormatKHR> formats(count);
+        result = getFormats(physicalDevice, surface, &count, formats.data());
+        if (result < 0) return result;
+        formats.resize(count);
+
+        hideFormatsFromWine(formats);
+
+        const auto available = static_cast<uint32_t>(formats.size());
+        if (!pFormats) {
+            *pCount = available;
+            return VK_SUCCESS;
+        }
+        *pCount = std::min(*pCount, available);
+        std::copy_n(formats.begin(), *pCount, pFormats);
+        return *pCount < available ? VK_INCOMPLETE : VK_SUCCESS;
+    }
+#endif
 
 #define VKBASALT_SURFACE_HOOK(func) \
     if (!std::strcmp(pName, "vk" #func)) return reinterpret_cast<PFN_vkVoidFunction>(&vkBasalt_##func);
@@ -222,6 +261,7 @@ namespace vkBasalt
     {
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
         VKBASALT_SURFACE_HOOK(CreateWaylandSurfaceKHR)
+        VKBASALT_SURFACE_HOOK(GetPhysicalDeviceSurfaceFormatsKHR)
 #endif
 #ifdef VK_USE_PLATFORM_XLIB_KHR
         VKBASALT_SURFACE_HOOK(CreateXlibSurfaceKHR)

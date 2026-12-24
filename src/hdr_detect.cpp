@@ -14,7 +14,7 @@
 #include "config.hpp"
 #include "display_info.hpp"
 #include "logger.hpp"
-#include "wayland_color_feedback.hpp"
+#include "surface_color.hpp"
 
 namespace vkBasalt
 {
@@ -236,6 +236,34 @@ namespace vkBasalt
         if (const float peak = edidPeakNits(monitorName); peak > 0.0f)
             return {.nits = std::clamp(peak, kMinPeakNits, kMaxPeakNits), .source = HdrPeak::Source::Edid};
         return {};
+    }
+
+    static float displayContentPeak(const SurfaceLuminance& luminance)
+    {
+        const float headroom = std::max(luminance.targetPeak / std::max(luminance.referenceWhite, 1.0f), 1.0f);
+        return std::min(headroom * contentRange().referenceNits, kMaxPeakNits);
+    }
+
+    HdrPeak resolveDisplayEncodedPeak(Config* pConfig, const SurfaceLuminance& shown, bool allowOverride)
+    {
+        const float display = displayContentPeak(shown);
+        HdrPeak peak{.nits = display, .source = HdrPeak::Source::Compositor, .codeNits = display};
+        const float manual = allowOverride ? pConfig->getOption<float>(kPeakOverrideKey, 0.0f) : 0.0f;
+        if (manual > 0.0f) {
+            peak.nits   = std::clamp(manual, kMinPeakNits, kMaxPeakNits);
+            peak.source = HdrPeak::Source::Override;
+        }
+        return peak;
+    }
+
+    bool kdeLimitsThisProcess()
+    {
+        return contentRange().maxNits < kMaxPeakNits;
+    }
+
+    bool kdeLimitCostsHighlights(const SurfaceLuminance& luminance)
+    {
+        return displayContentPeak(luminance) > contentRange().maxNits * 1.05f;
     }
 
     const char* hdrPeakSourceName(HdrPeak::Source source)

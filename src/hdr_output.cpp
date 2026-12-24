@@ -22,10 +22,15 @@ namespace vkBasalt
         return std::pow((0.8359375f + 18.8515625f * l) / (1.0f + 18.6875f * l), 78.84375f);
     }
 
+    bool HdrOutput::calibrationOff(Config* pConfig)
+    {
+        return pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough") == "off";
+    }
+
     bool HdrOutput::calibrationPassthrough(Config* pConfig)
     {
         const auto mode = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough");
-        return mode == "passthrough" || (mode == "manual" && g_manualCalibrationPaused.load());
+        return mode == "passthrough" || mode == "off" || (mode == "manual" && g_manualCalibrationPaused.load());
     }
 
     VkFormat HdrOutput::analysisViewFormat(VkFormat format, VkColorSpaceKHR colorSpace, bool autoHdrActive)
@@ -37,7 +42,8 @@ namespace vkBasalt
     }
 
     HdrOutput::HdrOutput(const Info& info) :
-        pLogicalDevice(info.pLogicalDevice), m_pConfig(info.pConfig), m_peakNits(info.peakNits),
+        pLogicalDevice(info.pLogicalDevice), m_pConfig(info.pConfig), m_peakNits(info.peak.nits),
+        m_displayCodeNits(info.peak.codeNits),
         m_passthrough(!info.autoHdrActive && calibrationPassthrough(info.pConfig)), m_destFormat(info.destFormat),
         m_toneMapperMode(0)
     {
@@ -53,7 +59,11 @@ namespace vkBasalt
         const auto imageCount       = static_cast<uint32_t>(info.inputImages.size());
         const ColorSpaceMode srcCsm = getColorSpaceMode(info.sourceFormat, info.sourceColorSpace);
         m_nativeHdr                 = srcCsm != ColorSpaceMode::SDR_SRGB;
-        const bool adaptive = m_pConfig->getOption<bool>("hdrAdaptive", true) && (info.autoHdrActive || m_nativeHdr);
+        // Calibration off: only the encoding changes, levels above the display's peak are cut like the display would
+        const bool untouched = m_nativeHdr && calibrationOff(m_pConfig);
+        if (untouched) m_clipsHighlights = true;
+        const bool adaptive =
+            m_pConfig->getOption<bool>("hdrAdaptive", true) && (info.autoHdrActive || m_nativeHdr) && !untouched;
         if (!adaptive) {
             createFixedMetrics(imageCount);
             return;
@@ -235,7 +245,8 @@ namespace vkBasalt
             m_analyzer->readbackMetrics(imageIndex);
             m_analyzer->updateFrameSlot(imageIndex);
         }
-        if (!pLogicalDevice->supportsHdrMetadata) return;
+        // The metadata describes HDR10 images. An image encoded for the display has its own description.
+        if (!pLogicalDevice->supportsHdrMetadata || m_displayCodeNits > 0.0f) return;
 
         float peak = 0.0f, white = 0.0f;
         bool updated = false;

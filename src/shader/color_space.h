@@ -8,6 +8,7 @@
 #define CSP_HDR_BT2020_LINEAR     4
 #define CSP_HDR_DISPLAY_P3_LINEAR 5
 #define CSP_DISPLAY_P3_NONLINEAR  6
+#define CSP_DISPLAY_GAMMA22       7 // output only: ready for the display, see displayCodeNits in hdr_output.h
 
 layout(constant_id = 65535) const int colorSpaceMode = CSP_SDR_SRGB;
 layout(constant_id = 65530) const
@@ -194,7 +195,8 @@ const int PRIMARIES_P3      = 2;
 
 int getPrimaries(int csm)
 {
-    if (csm == CSP_HDR10_PQ || csm == CSP_HDR_HLG || csm == CSP_HDR_BT2020_LINEAR) return PRIMARIES_REC2020;
+    if (csm == CSP_HDR10_PQ || csm == CSP_HDR_HLG || csm == CSP_HDR_BT2020_LINEAR || csm == CSP_DISPLAY_GAMMA22)
+        return PRIMARIES_REC2020;
     if (csm == CSP_HDR_DISPLAY_P3_LINEAR || csm == CSP_DISPLAY_P3_NONLINEAR) return PRIMARIES_P3;
     return PRIMARIES_REC709; // SDR_SRGB, HDR_SCRGB
 }

@@ -163,6 +163,9 @@ namespace vkBasalt
         out << "# sdrWhitePointNits = " << std::to_string(static_cast<int>(kDefaultSdrWhiteNits)) << "\n";
         out << "# Peak brightness is detected from the display. Set a value in nits to override it, 0 = automatic.\n";
         out << "# hdrPeakOverride = 0\n";
+        out << "# HDR on KDE: lets Wine games use the whole brightness range of the display, also when the desktop is "
+               "dimmed.\n";
+        out << "# hdrDisplayFormat = true\n";
         out << "# Adaptive HDR analysis. The values shown are the defaults for SDR games.\n";
         out << "# hdrAdaptiveSpeed = 4.0\n";
         out << "# hdrAdaptivePeakScale = 0.3\n";

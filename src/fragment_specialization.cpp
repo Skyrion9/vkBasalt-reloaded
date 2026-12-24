@@ -51,6 +51,8 @@ namespace vkBasalt
             const float peakNits        = hdrOutput->peakNits();
             const int32_t applyGain     = hdrOutput->passthrough() ? 0 : 1;
             const int32_t highlightClip = hdrOutput->clipsHighlights() ? 1 : 0;
+            const float displayCodeNits = hdrOutput->displayCodeNits();
+            addUnlessPresent(65524, &displayCodeNits, sizeof(displayCodeNits));
             addUnlessPresent(65527, &peakNits, sizeof(peakNits));
             addUnlessPresent(65526, &applyGain, sizeof(applyGain));
             addUnlessPresent(65525, &highlightClip, sizeof(highlightClip));

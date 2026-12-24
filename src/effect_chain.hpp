@@ -59,6 +59,9 @@ namespace vkBasalt
 
     // True when the chain still runs the separate HDR pass although its last effect could convert to HDR itself, which is the
     // case after the scopes were closed. A rebuild then switches over.
+    // Whether the HDR output should be encoded for the display, see LogicalSwapchain::displayEncoded. hdrDisplayFormat=false
+    // turns it off.
+    bool wantsDisplayEncoding(Config* pConfig, LogicalSwapchain* pLogicalSwapchain);
     bool hdrMergePending(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain);
 
     // Free command buffers, clear effects, and build the default no-effect fallback chain.

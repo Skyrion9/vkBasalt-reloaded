@@ -40,7 +40,8 @@ namespace vkBasalt
         HDR_SCRGB             = 3, // Linear Float (1.0 = 80 nits SDR white)
         HDR_BT2020_LINEAR     = 4, // Linear Float (BT.2020 Primaries, 1.0 = 80 nits SDR white)
         HDR_DISPLAY_P3_LINEAR = 5, // Linear Float (Display P3 Primaries, 1.0 = 80 nits SDR white)
-        DISPLAY_P3_NONLINEAR  = 6  // sRGB/Gamma Float (Display P3 Primaries)
+        DISPLAY_P3_NONLINEAR  = 6, // sRGB/Gamma Float (Display P3 Primaries)
+        DISPLAY_GAMMA22       = 7  // output encoded for the display (BT.2020 primaries, 2.2 gamma)
     };
 
     enum class ColorPrimaries { Rec709, Rec2020, DisplayP3 };
@@ -48,6 +49,8 @@ namespace vkBasalt
 
     ColorPrimaries getPrimaries(ColorSpaceMode csm);
     ColorSpaceMode getColorSpaceMode(VkFormat format, VkColorSpaceKHR colorSpace);
+    // The same for swapchains with LogicalSwapchain::displayEncoded, where VK_COLOR_SPACE_PASS_THROUGH_EXT is DISPLAY_GAMMA22.
+    ColorSpaceMode getDisplayEncodedMode(VkFormat format, VkColorSpaceKHR colorSpace);
 
     // Readable names for Vulkan enums (used by UI tabs)
     const char* formatName(VkFormat format);

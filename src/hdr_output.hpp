@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "auto_hdr_analyzer.hpp"
+#include "hdr_detect.hpp"
 #include "logical_device.hpp"
 #include "vulkan_include.hpp"
 
@@ -29,7 +30,7 @@ namespace vkBasalt
             VkExtent2D imageExtent;
             const std::vector<VkImage>& inputImages; // measured by the analyzer, one per swapchain image
             bool autoHdrActive;
-            float peakNits;   // brightest level the display shows, see HdrPeak
+            HdrPeak peak; // brightest level the display shows
         };
 
         // Tone mapper index as in the hdrToneMapper option
@@ -50,14 +51,17 @@ namespace vkBasalt
         [[nodiscard]] int32_t toneMapperMode() const { return m_toneMapperMode; }
         [[nodiscard]] bool expandsHighlights() const { return m_expandsHighlights; }
         [[nodiscard]] float peakNits() const { return m_peakNits; }
+        [[nodiscard]] float displayCodeNits() const { return m_displayCodeNits; } // see HdrPeak::codeNits
         [[nodiscard]] bool passthrough() const { return m_passthrough; }
         [[nodiscard]] bool clipsHighlights() const { return m_clipsHighlights; }
         [[nodiscard]] VkDescriptorSetLayout metricsSetLayout() const;
         [[nodiscard]] VkDescriptorSet metricsSet(uint32_t imageIndex) const;
         [[nodiscard]] AutoHdrAnalyzer* analyzer() const { return m_analyzer.get(); }
 
-        // Whether native HDR games are shown as they are and only measured: Scene Analysis Only or a paused calibration
+        // Whether native HDR games are shown as they are: calibration off, Scene Analysis Only or a paused calibration
         static bool calibrationPassthrough(Config* pConfig);
+        // The user wants no HDR processing of native HDR games. The image may still be encoded for the display.
+        static bool calibrationOff(Config* pConfig);
 
         // Format that reads format's texels as linear light: its _SRGB twin for SDR images under Auto HDR (hardware
         // decode), otherwise format itself.
@@ -70,6 +74,7 @@ namespace vkBasalt
         LogicalDevice* pLogicalDevice;
         Config* m_pConfig;
         float m_peakNits;
+        float m_displayCodeNits;
         bool m_passthrough;       // native HDR shown as is, only measured
         bool m_nativeHdr = false; // the game itself outputs HDR
         VkFormat m_destFormat;
