@@ -9,7 +9,8 @@
 # Runs headless with a throwaway HOME, on KWin or else on Xvfb (VKBASALT_TEST_WSI=x11|wayland). Needs -Dtools=true.
 # VKBASALT_TEST_OUT=DIR keeps logs and captures. VKBASALT_TEST_EFFECTS="cas smaa" and VKBASALT_TEST_PICTURES="flat_red"
 # limit the run. VKBASALT_TEST_MAX_CODES: allowed difference from the reference build (default 1). CMAA2 is
-# not deterministic, there 0.1 % of the pixels may differ more.
+# not deterministic, there 0.1 % of the pixels may differ more. VKBASALT_TEST_JOBS: how many cases run at once, each on its own
+# display, see tools/test_shards.sh.
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
@@ -20,6 +21,10 @@ DIFF="$BUILD_DIR/tools/vkbasalt-image-diff"
 for f in "$TOOL" "$DIFF"; do
     [ -x "$f" ] || { echo "$f not found, build with -Dtools=true." >&2; exit 1; }
 done
+
+# shellcheck source=tools/test_shards.sh
+source tools/test_shards.sh
+run_shards Pictures ./test_pictures.sh "$BUILD_DIR" ${REFERENCE:+"$REFERENCE"}
 
 WIDTH=640 HEIGHT=360
 WORK="$(mktemp -d)"
@@ -91,10 +96,10 @@ NEUTRAL+="crystalclearEnableDithering=false\ncrystalclearEnableFilmGrain=false\n
 TOLERANCE=1.5
 
 # The format depends on the display server, so ask first
-run new "$OUT/probe" cas sdr ""
-FORMAT="$(sed -nE 's/.*CreateSwapchainKHR RESULT=0 format=([0-9]+) .*/\1/p' "$OUT/probe/log.txt" | tail -1)"
-EXTENT="$(sed -nE 's/.*CreateSwapchainKHR RESULT=0 .*extent=([0-9]+x[0-9]+) .*/\1/p' "$OUT/probe/log.txt" | tail -1)"
-[ -n "$FORMAT" ] || { echo "vkcube did not run with the layer:" >&2; tail -20 "$OUT/probe/log.txt" >&2; exit 1; }
+run new "$OUT/probe$SHARD_INDEX" cas sdr ""
+FORMAT="$(sed -nE 's/.*CreateSwapchainKHR RESULT=0 format=([0-9]+) .*/\1/p' "$OUT/probe$SHARD_INDEX/log.txt" | tail -1)"
+EXTENT="$(sed -nE 's/.*CreateSwapchainKHR RESULT=0 .*extent=([0-9]+x[0-9]+) .*/\1/p' "$OUT/probe$SHARD_INDEX/log.txt" | tail -1)"
+[ -n "$FORMAT" ] || { echo "vkcube did not run with the layer:" >&2; tail -20 "$OUT/probe$SHARD_INDEX/log.txt" >&2; exit 1; }
 echo "Display server: $WSI, format $FORMAT, $EXTENT"
 
 read -ra PICTURES <<< "${VKBASALT_TEST_PICTURES:-$("$TOOL" list | xargs)}"
@@ -111,6 +116,7 @@ PASSED=0 FAILED=0
 for effect in "${EFFECTS[@]}"; do
     for space in sdr pq; do
         for picture in "${PICTURES[@]}"; do
+            my_case || continue
             name="${effect}_${space}_$picture"
             run new "$OUT/new/$name" "$effect" "$space" "$WORK/${space}_$picture"
             problem="$(run_problem "$OUT/new/$name" "$effect")"
@@ -137,9 +143,4 @@ for effect in "${EFFECTS[@]}"; do
     echo "  $effect done"
 done
 
-echo ""
-if [ "$FAILED" -gt 0 ]; then
-    echo "❌ Pictures: $FAILED of $((PASSED + FAILED)) failed"
-    exit 1
-fi
-echo "✅ Pictures: all $PASSED passed"
+finish_cases Pictures

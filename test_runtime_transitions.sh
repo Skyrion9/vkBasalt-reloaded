@@ -3,7 +3,8 @@ set -euo pipefail
 
 # vkcube runs on a private headless display (tools/headless_display.sh). VKBASALT_TEST_WSI selects x11, wayland,
 # both, or auto (default: both when kwin_wayland is installed, else x11). X11 and Wayland exercise different
-# surface and input paths, and only Wayland offers HDR swapchains. Each WSI gets a full, independent pass;
+# surface and input paths, and only Wayland offers HDR swapchains. Each WSI gets a full, independent pass, both
+# at the same time. Some checks depend on timing, so a pass that fails there is repeated alone and that result counts;
 # a single WSI (always the case in CI, which has no KWin) runs in this process.
 #
 # VKBASALT_TEST_OUT      directory for all logs, kept afterwards. With several WSIs each gets a subdirectory.
@@ -25,10 +26,28 @@ if [ -z "${VKBASALT_TEST_WSI_RUN:-}" ]; then
         export VKBASALT_TEST_WSI_RUN="$WSI_LIST"
     else
         overall=0
+        declare -A pids=()
         for wsi in $WSI_LIST; do
+            mkdir -p "$OUT/$wsi"
+            VKBASALT_TEST_WSI_RUN="$wsi" VKBASALT_TEST_OUT="$OUT/$wsi" "$0" "$@" > "$OUT/$wsi.txt" 2>&1 &
+            pids[$wsi]=$!
+        done
+        trap 'kill -TERM "${pids[@]}" 2> /dev/null; wait' EXIT
+        trap 'exit 130' INT TERM
+        repeat=()
+        for wsi in $WSI_LIST; do
+            status=0
+            wait "${pids[$wsi]}" || status=$?
             echo ""
             echo "################ WSI: $wsi ################"
-            VKBASALT_TEST_WSI_RUN="$wsi" VKBASALT_TEST_OUT="$OUT/$wsi" "$0" "$@" || overall=1
+            cat "$OUT/$wsi.txt"
+            [ "$status" -eq 0 ] || repeat+=("$wsi")
+        done
+        trap - EXIT INT TERM
+        for wsi in ${repeat[@]+"${repeat[@]}"}; do
+            echo ""
+            echo "################ WSI: $wsi, failed next to the other one, repeated alone ################"
+            VKBASALT_TEST_WSI_RUN="$wsi" VKBASALT_TEST_OUT="$OUT/${wsi}_alone" "$0" "$@" || overall=1
         done
         echo ""
         if [ "$overall" = 0 ]; then

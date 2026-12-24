@@ -3,12 +3,12 @@
 // It shows known levels in every swapchain format a game can use, switches between formats while it runs and can replace
 // swapchains the way DXVK does. The layer's EXR capture of it can then be checked against calculated levels.
 //
-//   vkbasalt-hdr-client run [--dxvk] [--wine|--wine-fallback] [--size WxH] FORMAT[:FRAMES]...
+//   vkbasalt-hdr-client run [--dxvk] [--wine|--wine-fallback] [--size WxH] [--until FILE] FORMAT[:FRAMES]...
 //     Runs the phases one after another, 120 frames each by default. --dxvk destroys the old swapchain before it creates the
 //     next one, presents from another thread, waits for present fences and present ids and sets HDR metadata.
 //     --wine owns the image description of pq and scrgb itself when the surface offers VK_COLOR_SPACE_PASS_THROUGH_EXT, like
 //     Wine's Wayland driver. --wine-fallback also does it when only VK_COLOR_SPACE_SRGB_NONLINEAR_KHR is left, like Proton-GE
-//     and Proton-CachyOS 11.
+//     and Proton-CachyOS 11. With --until the last phase goes on until FILE exists, however fast frames are shown.
 //     Exit status: 0 all phases done, 3 a wait timed out or the swapchain was replaced over and over, 1 other errors,
 //     77 the display server does not offer a format.
 //   vkbasalt-hdr-client check SOURCE OUTPUT PEAK WHITE FILE.exr
@@ -23,6 +23,7 @@
 #include <tinyexr.h>
 
 #include <poll.h>
+#include <unistd.h>
 
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_wayland.h>
@@ -375,6 +376,7 @@ namespace
     {
         const Format* format;
         int frames;
+        const char* until = nullptr; // goes on until this file exists
     };
 
     enum class Wine { No, Upstream, Fallback };
@@ -396,7 +398,7 @@ namespace
             m_format = phase.format;
             createSwapchain();
             int replaced = 0;
-            for (int frame = 0; frame < phase.frames;) {
+            for (int frame = 0; frame < phase.frames || (phase.until && access(phase.until, F_OK) != 0);) {
                 if (drawFrame()) {
                     frame++;
                     continue;
@@ -853,6 +855,7 @@ namespace
     {
         bool dxvk      = false;
         Wine wine      = Wine::No;
+        const char* until = nullptr;
         unsigned width = 1280, height = 720;
         std::vector<Phase> phases;
         for (int i = 0; i < argc; i++) {
@@ -863,6 +866,8 @@ namespace
                 wine = Wine::Upstream;
             } else if (arg == "--wine-fallback") {
                 wine = Wine::Fallback;
+            } else if (arg == "--until" && i + 1 < argc) {
+                until = argv[++i];
             } else if (arg == "--size" && i + 1 < argc) {
                 if (std::sscanf(argv[++i], "%ux%u", &width, &height) != 2) die("--size WxH");
             } else {
@@ -873,6 +878,7 @@ namespace
             }
         }
         if (phases.empty()) die("no phases");
+        phases.back().until = until;
         Client client(dxvk, wine, width, height);
         for (const Phase& phase : phases)
             client.run(phase);

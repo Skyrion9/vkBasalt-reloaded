@@ -22,12 +22,22 @@ export VK_IMPLICIT_LAYER_PATH="$LAYER_DIR"
 
 ./test_runtime_transitions.sh
 
-# Every SDR and HDR swapchain format against calculated levels. Needs the developer tools and KWin.
+# These two only look at pictures, so they may run at the same time. Both split their cases over several displays.
+status=0 formats=""
 if [ -x "$BUILD_DIR/tools/vkbasalt-hdr-client" ] && [ "${VKBASALT_TEST_WSI:-auto}" != x11 ]; then
-    ${VKBASALT_TEST_OUT:+env VKBASALT_TEST_OUT="$VKBASALT_TEST_OUT/hdr_formats"} ./test_hdr_formats.sh "$BUILD_DIR"
+    # Every SDR and HDR swapchain format against calculated levels. Needs the developer tools and KWin.
+    ${VKBASALT_TEST_OUT:+env VKBASALT_TEST_OUT="$VKBASALT_TEST_OUT/hdr_formats"} ./test_hdr_formats.sh "$BUILD_DIR" \
+        > "$LAYER_DIR/formats.txt" 2>&1 &
+    formats=$!
+    trap 'kill -TERM "$formats" 2> /dev/null; wait; rm -rf "$LAYER_DIR"' EXIT
+    trap 'exit 130' INT TERM
 fi
-
-# Every effect on black, white, saturated and detailed pictures
 if [ -x "$BUILD_DIR/tools/vkbasalt-test-picture" ]; then
-    ${VKBASALT_TEST_OUT:+env VKBASALT_TEST_OUT="$VKBASALT_TEST_OUT/pictures"} ./test_pictures.sh "$BUILD_DIR"
+    # Every effect on black, white, saturated and detailed pictures
+    ${VKBASALT_TEST_OUT:+env VKBASALT_TEST_OUT="$VKBASALT_TEST_OUT/pictures"} ./test_pictures.sh "$BUILD_DIR" || status=1
 fi
+if [ -n "$formats" ]; then
+    wait "$formats" || status=1
+    cat "$LAYER_DIR/formats.txt"
+fi
+exit "$status"

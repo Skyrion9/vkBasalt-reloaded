@@ -4,7 +4,8 @@
 # tools/hdr_client.cpp plays the game: it shows known levels, and the layer's capture is compared with calculated ones. Runs on
 # a private headless KWin with a throwaway HOME. That KWin has no HDR output, so the display is spoofed (VKBASALT_TEST_DISPLAY).
 # The client's copy is named like Wine's loader, because KWin's limits and the way around them only apply to Wine games.
-# Needs a build with -Dtools=true. Takes about three minutes. VKBASALT_TEST_OUT=DIR keeps the logs and captures.
+# Needs a build with -Dtools=true. VKBASALT_TEST_OUT=DIR keeps the logs and captures. VKBASALT_TEST_JOBS: how many cases
+# run at once, each on its own KWin, see tools/test_shards.sh.
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
@@ -12,6 +13,9 @@ BUILD_DIR="$(realpath "${1:-build}")"
 CLIENT="$BUILD_DIR/tools/vkbasalt-hdr-client"
 [ -x "$CLIENT" ] || { echo "$CLIENT not found, build with -Dtools=true." >&2; exit 1; }
 command -v kwin_wayland >/dev/null || { echo "[SKIP] HDR format tests need kwin_wayland"; exit 0; }
+# shellcheck source=tools/test_shards.sh
+source tools/test_shards.sh
+run_shards "HDR formats" ./test_hdr_formats.sh "$BUILD_DIR"
 
 WORK="$(mktemp -d)"
 OUT="${VKBASALT_TEST_OUT:-$WORK/out}"
@@ -76,6 +80,7 @@ run_problem() {
 # picture NAME SOURCE OUTPUT PEAK CONFIG [TARGET] [CLIENT_OPTION]
 picture() {
     local name="$1" source="$2" output="$3" peak="$4" problem shot result encoded
+    my_case || return 0
     run_game "$name" "$5" "${6:-}" ${7:+"$7"} "$source:${FRAMES:-45}"
     problem="$(run_problem)"
     if [ -z "$problem" ]; then
@@ -151,6 +156,7 @@ picture fp16_normal fp16 fp16 $PEAK "${NORMAL}effects=\n"
 picture fp16_normal_effect fp16 fp16 $PEAK "${NORMAL}effects=cas\n"
 picture fp16_normal_off fp16 fp16 10000 "${NORMAL}effects=cas\nhdrCalibrationMode=off\n"
 for source in fp16 sdr10; do
+    my_case || continue
     run_game "${source}_hidden" "${BASE}effects=\n" "" $source:10
     report "${source}_hidden" "$([ "$STATUS" -eq 77 ] || echo "the format is still offered")"
 done
@@ -164,6 +170,7 @@ echo "=== HDR debug pattern ==="
 # It has to show its own nits in every game, whatever the calibration does
 pattern() { # NAME SOURCE OUTPUT PEAK CONFIG
     local problem shot result
+    my_case || return 0
     VKBASALT_TEST_HDR_DEBUG_EVERY=30 SHOT_FRAME=50 run_game "$1" "$5" "" "$2:58"
     problem="$(run_problem)"
     shot="$(find "$DIR/shot" -name '*.exr' | head -1)"
@@ -184,6 +191,7 @@ echo "=== Screenshots before the effects ==="
 # reads it. CMAA2 writes into it, and so does every third effect.
 DIFF="$BUILD_DIR/tools/vkbasalt-image-diff"
 for source in sdr8 pq scrgb; do
+    my_case || continue # all four together, they are compared with each other
     reference=""
     for effects in cas cmaa2 cas:cmaa2 cas:fxaa:cas; do
         name="before_${source}_${effects//:/_}"
@@ -218,11 +226,13 @@ ALL="sdr8:14 scrgb:14 sdr10r:14 pq:14 sdr8srgb:14 hlg:14 scrgb:14 bt2020linear:1
 for mode in passthrough off; do
     for effects in "" cas cmaa2:cas; do
         for client in "" --dxvk; do
+            my_case || continue
             # shellcheck disable=SC2086 # option lists
             run_game "changes_${mode}_${effects/:/_}${client#--}" "effects=$effects\nhdrCalibrationMode=$mode\nhdrAdaptive=true\n" "" $client $ALL
             report "changes, $mode, effects '$effects'${client:+, like DXVK}" "$(run_problem)"
         done
         for wine in --wine --wine-fallback; do
+            my_case || continue
             run_game "changes_${mode}_${effects/:/_}$wine" "effects=$effects\nhdrCalibrationMode=$mode\nhdrAdaptive=true\n" "" \
                 --dxvk $wine sdr8:14 scrgb:14 sdr8:14 pq:14 scrgb:14 sdr10r:14
             report "changes, $mode, effects '$effects', $wine" "$(run_problem)"
@@ -230,8 +240,10 @@ for mode in passthrough off; do
     done
 done
 
-run_game changes_normal "effects=cas\nhdrDisplayFormat=false\n" "" --dxvk sdr8:14 fp16:14 scrgb:14 fp16:14 pq:14 sdr8:14
-report "changes, not encoded for the display" "$(run_problem)"
+if my_case; then
+    run_game changes_normal "effects=cas\nhdrDisplayFormat=false\n" "" --dxvk sdr8:14 fp16:14 scrgb:14 fp16:14 pq:14 sdr8:14
+    report "changes, not encoded for the display" "$(run_problem)"
+fi
 
 echo "=== The display changes while the game runs ==="
 # The layer waits until a change is stable for half a second. The peak is automatic here, reference 250 is SDR white.
@@ -250,10 +262,11 @@ done
 echo "=== Options change while the game runs ==="
 for client in --dxvk --wine --wine-fallback; do
     for first in true false; do
+        my_case || continue
         name="options_${client#--}_$first"
         [ $client = --dxvk ] && extra="" || extra="--dxvk"
         # shellcheck disable=SC2086 # option list
-        run_game "$name" "effects=cas\nhdrDisplayFormat=$first\n" "" $client $extra ${SOURCE:-scrgb}:400 &
+        run_game "$name" "effects=cas\nhdrDisplayFormat=$first\n" "" --until "$OUT/$name/changed" $client $extra ${SOURCE:-scrgb}:30 &
         game=$!
         DIR="$OUT/$name"
         for change in "hdrDisplayFormat=false" "hdrDisplayFormat=true" "hdrCalibrationMode=off" "hdrCalibrationMode=manual" \
@@ -263,6 +276,8 @@ for client in --dxvk --wine --wine-fallback; do
                 > "$DIR/home/.config/vkBasalt-reloaded/vkBasalt-reloaded.conf"
             touch "$DIR/reload"
         done
+        sleep 1 # some frames with the last change
+        touch "$DIR/changed"
         wait $game
         STATUS="$(cat "$DIR/status")"
         problem="$(run_problem)"
@@ -271,9 +286,4 @@ for client in --dxvk --wine --wine-fallback; do
     done
 done
 
-echo ""
-if [ "$FAILED" -gt 0 ]; then
-    echo "❌ HDR formats: $FAILED of $((PASSED + FAILED)) failed"
-    exit 1
-fi
-echo "✅ HDR formats: all $PASSED passed"
+finish_cases "HDR formats"
