@@ -19,6 +19,7 @@ namespace vkBasalt
     //   VKBASALT_TEST_HDR_DEBUG_EVERY=N       toggle the HDR debug pattern every N frames, like its checkbox
     //   VKBASALT_TEST_COUNT_SUBMITS=1         log the layer's own queue submits every 30 frames (countSubmitsForTest)
     //   VKBASALT_TEST_PICTURE=FILE            replace the game's image before the first effect (recordTestPicture)
+    //   VKBASALT_TEST_LOG_WIDGETS=1           log where overlay widgets are, so scripts can click them (logTestWidget)
     // Each variable is read once; unset ones cost one compare per frame.
     void processTestHooks(uint64_t frameNumber, OverlayManager& overlayManager);
 
@@ -38,6 +39,10 @@ namespace vkBasalt
     VkImageUsageFlags testPictureUsage();
     // Before the device is destroyed
     void destroyTestPicture(LogicalDevice* pLogicalDevice);
+
+    // Test only: with VKBASALT_TEST_LOG_WIDGETS set, logs the center of the ImGui item submitted last whenever it moves or shows up again, and
+    // whether it is scrolled into view.
+    void logTestWidget(const char* name);
 
     // Test only: factor for the FP16 time of the FP16 test's run number run (from 0), 0 without the hook.
     float testFp16Scale(size_t run);

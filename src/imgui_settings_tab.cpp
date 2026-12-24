@@ -13,6 +13,7 @@
 #include "screenshot.hpp"
 #include "config.hpp"
 #include "format.hpp"
+#include "test_hooks.hpp"
 
 namespace vkBasalt
 {
@@ -321,6 +322,7 @@ namespace vkBasalt
             m_reopenAfterScreenshot = true;
             g_triggerScreenshot     = true;
         }
+        logTestWidget("Take Screenshot");
         ImGui::SameLine();
         ImGui::TextDisabled("(saved as %s)", ssFmt.c_str());
 

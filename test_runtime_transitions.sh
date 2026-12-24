@@ -77,6 +77,8 @@ export VK_LAYER_VALIDATE_SYNC="${VK_LAYER_VALIDATE_SYNC:-1}"
 export VKBASALT_LOG_LEVEL=trace
 # Logs how often the layer submits on its own, see check_submits
 export VKBASALT_TEST_COUNT_SUBMITS=1
+# Logs where the overlay's buttons are, see click_widget
+export VKBASALT_TEST_LOG_WIDGETS=1
 # Private reload trigger. Every process running the layer (a game or launcher on the desktop) polls and consumes
 # the default /tmp/vkbasalt_reload_trigger, which steals stage reloads at random and reloads those apps as well.
 export VKBASALT_RELOAD_TRIGGER="/tmp/vkbasalt_reload_trigger.test.$$"
@@ -270,6 +272,48 @@ press_keys() {
     for key in "$@"; do xdotool keydown "$key"; done
     check "$name: layer logs '$expected'" wait_for_log "$start_stderr" "$expected"
     for key in "$@"; do xdotool keyup "$key"; done
+    sleep "$SETTLE"
+    check "$name: vkcube still runs" kill -0 "$VK_PID"
+    check_validation "$start_val"
+    echo "" >> "$STAGE_LOG"
+}
+
+# Moves the pointer to $1 $2 in vkcube's window. The layer logs the pointer on the screen and in the window.
+move_pointer() {
+    local offset root_x root_y local_x local_y
+    offset="$(grep -oE 'root=[0-9-]+,[0-9-]+ local=[0-9-]+,[0-9-]+' "$STDERR_LOG" | tail -1 | tr -c '0-9\n-' ' ')"
+    read -r root_x root_y local_x local_y <<< "$offset"
+    xdotool mousemove $(($1 + root_x - local_x)) $(($2 + root_y - local_y))
+    sleep "$SETTLE"
+}
+
+# Where the layer drew the overlay widget $1 last and whether it is scrolled into view: "x y visible" or "x y hidden"
+widget_position() {
+    grep -oE "Test widget: $1 at [0-9-]+ [0-9-]+ (visible|hidden)" "$STDERR_LOG" | tail -1 | sed 's/.* at //'
+}
+
+# Scrolls the overlay to the widget $1, which has to be on the open tab, and clicks it. Then the layer has to log $2.
+click_widget() {
+    local name="$1" expected="$2" from start_val x y state step
+    start_val=$(get_val_log_lines)
+    echo "=== Click: $name ===" >> "$STAGE_LOG"
+    check "$name: is drawn" wait_for_log 0 "Test widget: $name at"
+    for step in $(seq 60); do
+        read -r x y state <<< "$(widget_position "$name")"
+        [ "$state" = hidden ] || break
+        [ "$step" -gt 1 ] || move_pointer "$x" 200 # the wheel scrolls what is under the pointer
+        xdotool click 5
+        sleep 0.1
+    done
+    check "$name: is in view" [ "$state" = visible ]
+    sleep "$SETTLE" # the last steps of the wheel may still move it
+    read -r x y state <<< "$(widget_position "$name")"
+    from=$(get_stderr_log_lines)
+    move_pointer "$x" "$y"
+    xdotool mousedown 1
+    sleep "$SETTLE"
+    xdotool mouseup 1
+    check "$name: layer logs '$expected'" wait_for_log "$from" "$expected"
     sleep "$SETTLE"
     check "$name: vkcube still runs" kill -0 "$VK_PID"
     check_validation "$start_val"
@@ -501,6 +545,11 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     press_keys "Overlay open" "Overlay state is now: OPEN" Home
     check_submits "Overlay open" 60
     press_keys "Auto HDR tab starts the scopes" "created compute passes" shift Right
+    # The layer logs where the button is, so no position is fixed here
+    click_widget "Settings tab" "Test widget: Take Screenshot at"
+    click_widget "Take Screenshot" "Screenshot saved"
+    check "Screenshot button: picture was written" has_screenshots "$SHOTS" 2
+    check_submits "Screenshot button, overlay came back" 60
     press_keys "Overlay closed" "Overlay state is now: CLOSED" Home
     check_submits "Overlay closed again" 30
     press_keys "Reload" "config reloaded successfully" End
@@ -508,7 +557,7 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     rm -f "$PER_GAME_CONF" # the overlay and the Auto HDR key may have saved one
     run_stage "Interactive Empty" "effects=\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" ""
     press_keys "Screenshot without effects" "Screenshot saved" Delete
-    check "Screenshot without effects was written" has_screenshots "$SHOTS" 2
+    check "Screenshot without effects was written" has_screenshots "$SHOTS" 3
     press_keys "Overlay open without effects" "Overlay state is now: OPEN" Home
     press_keys "Overlay closed without effects" "Overlay state is now: CLOSED" Home
     check_submits "Passthrough after the overlay closed" 0

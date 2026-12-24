@@ -14,6 +14,7 @@
 #include "logical_swapchain.hpp"
 #include "config.hpp"
 #include "logger.hpp"
+#include "test_hooks.hpp"
 #include "effect.hpp"
 #include "effect_nit_calibration.hpp"
 #include "overlay_manager.hpp"
@@ -719,8 +720,10 @@ namespace vkBasalt
                 drawStatsTab();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem(
-                    "Settings", nullptr, (pendingTab == 3) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None)) {
+            const bool settingsOpen = ImGui::BeginTabItem(
+                "Settings", nullptr, (pendingTab == 3) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
+            logTestWidget("Settings tab");
+            if (settingsOpen) {
                 m_activeTab = 3;
                 drawSettingsTab();
                 ImGui::EndTabItem();

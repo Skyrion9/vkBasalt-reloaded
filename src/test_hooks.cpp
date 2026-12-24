@@ -7,10 +7,12 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "buffer.hpp"
 #include "format.hpp"
+#include "imgui.h"
 #include "layer_globals.hpp"
 #include "logger.hpp"
 #include "logical_device.hpp"
@@ -193,6 +195,34 @@ namespace vkBasalt
         if (s_picture.buffer) pLogicalDevice->vkd.DestroyBuffer(pLogicalDevice->device, s_picture.buffer, nullptr);
         if (s_picture.memory) pLogicalDevice->vkd.FreeMemory(pLogicalDevice->device, s_picture.memory, nullptr);
         s_picture = {};
+    }
+
+    void logTestWidget(const char* name)
+    {
+        static const bool s_enabled = std::getenv("VKBASALT_TEST_LOG_WIDGETS") != nullptr;
+        if (!s_enabled) return;
+        const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+        // Clicks need the middle of it, a widget half scrolled in counts as hidden
+        const ImVec2 center((low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f);
+        const ImVec2 clipLow   = ImGui::GetWindowDrawList()->GetClipRectMin();
+        const ImVec2 clipHigh  = ImGui::GetWindowDrawList()->GetClipRectMax();
+        const bool visible     = low.y >= clipLow.y && high.y <= clipHigh.y;
+        const std::string line = std::string("Test widget: ") + name + " at "
+                                 + std::to_string(static_cast<int>(center.x)) + " "
+                                 + std::to_string(static_cast<int>(center.y)) + (visible ? " visible" : " hidden");
+        struct Logged
+        {
+            std::string line;
+            int frame = -1;
+        };
+        static std::unordered_map<std::string, Logged> s_logged;
+        Logged& last          = s_logged[name];
+        const int frame       = ImGui::GetFrameCount();
+        const bool reappeared = frame > last.frame + 1; // for example its tab was opened again
+        last.frame            = frame;
+        if (line == last.line && !reappeared) return;
+        last.line = line;
+        Logger::debug(line);
     }
 
     float testFp16Scale(size_t run)
