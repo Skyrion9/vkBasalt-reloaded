@@ -630,7 +630,10 @@ void main()
         vec2 perpOffset = isHorizontal ? vec2(0.0, pixelSize_y) : vec2(pixelSize_x, 0.0);
         vec2 finalUV    = posM + finalShift * perpOffset;
 
-        aaColor       = decodeToSpatial(textureLod(img, finalUV, 0.0).rgb);
+        // The sample blends this pixel with its neighbor, from the image before the source corrections. Add them back with the
+        // weight this pixel has in it, or FXAA would undo the despeckle and the other corrections.
+        aaColor       = decodeToSpatial(textureLod(img, finalUV, 0.0).rgb) + (e - eCenter) * (1.0 - abs(finalShift));
+        aaColor       = max(aaColor, vec3(0.0));
         lumaAA        = getLuma(aaColor);
         neutralLumaAA = getNeutralLuma(aaColor);
     }
