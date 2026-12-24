@@ -4,6 +4,6 @@
 void main()
 {
     effectMain();
-    fragColor.rgb = sdrToHdr10(fragColor.rgb);
+    fragColor.rgb = effectToHdrOutput(fragColor.rgb);
 }
 #endif

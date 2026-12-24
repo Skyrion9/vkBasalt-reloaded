@@ -1,8 +1,8 @@
 #ifndef HDR_OUTPUT_GLSL
 #define HDR_OUTPUT_GLSL
 
-// Auto HDR conversion of an SDR color to HDR10, shared by the separate HDR pass (nit_calibration) and the effects that
-// convert in their own shader when they run last (VKB_HDR_OUTPUT variants, see hdr_output_begin.h).
+// Auto HDR conversion of an SDR color to HDR10 and the calibration of native HDR games, shared by the separate HDR pass
+// (nit_calibration) and the effects that do it in their own shader when they run last (VKB_HDR_OUTPUT variants, see hdr_output_begin.h).
 
 // Descriptor set of the metrics, the one after the effect's own sets.
 #ifndef HDR_METRICS_SET
@@ -110,6 +110,83 @@ vec3 sdrToHdr10(vec3 c)
     vec3 linear = (hdrToneMapperMode == HDR_TM_FAST) ? srgb_to_linear_fast(c) : srgb_to_linear(c);
     linear      = MAT_709_TO_2020 * linear;
     return encodeAutoHdrPq(expandSdr(linear, dot(linear, LUMA_REC2020), 0.01));
+}
+
+// Native HDR games: the calibration gain and fitting highlights to the display.
+layout(constant_id = 65527) const float hdrPeakNits = 1000.0;
+layout(constant_id = 65526) const int applyGain     = 1; // 0=passthrough (game calibrated), 1=apply manual gain
+layout(constant_id = 65525) const int highlightClip = 0; // above the display peak: 0=BT.2390 roll off, 1=clip
+
+const float SDR_WHITE_LINEAR = 2.03; // 203 nits / 100
+
+vec3 maxRgbPeakClamp(vec3 c, float peakLinear)
+{
+    float maxC  = max(c.r, max(c.g, c.b));
+    float scale = min(peakLinear / max(maxC, 0.0001), 1.0);
+    return max(c * scale, vec3(0.0));
+}
+
+// Highlight roll off of ITU-R BT.2390 (the EETF without black level lift): unchanged up to a knee, then a Hermite spline
+// that ends at the display's peak where the game's peak was. Works on the brightest channel in PQ and scales the color, so
+// hue and saturation stay.
+vec3 bt2390RollOff(vec3 c, float displayPeak)
+{
+    float maxC     = max(c.r, max(c.g, c.b));
+    float sourcePq = metrics.contentPeakPq;
+    float maxLum   = linear_to_pq(vec3(displayPeak)).r / sourcePq;
+    if (maxLum >= 1.0) return maxRgbPeakClamp(c, displayPeak); // the game stays within the display's peak
+    float knee = 1.5 * maxLum - 0.5;
+    float e    = linear_to_pq(vec3(maxC)).r / sourcePq;
+    if (e <= knee) return maxRgbPeakClamp(c, displayPeak);
+
+    float t      = min((e - knee) / (1.0 - knee), 1.0);
+    float t2     = t * t;
+    float t3     = t2 * t;
+    float mapped = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) + (3.0 * t2 - 2.0 * t3) * maxLum;
+    return max(c * (pq_to_linear(vec3(mapped * sourcePq)).r / maxC), vec3(0.0));
+}
+
+// PQ code of the brightest channel up to which a native HDR10 game is shown as it is: the knee of the roll off, or the
+// display's peak when the game stays within it or highlights are clipped.
+float unchangedUpToPq()
+{
+    float peakPq = linear_to_pq(vec3(hdrPeakNits * 0.01)).r;
+    if (highlightClip != 0 || metrics.contentPeakPq <= peakPq) return peakPq;
+    return 1.5 * peakPq - 0.5 * metrics.contentPeakPq;
+}
+
+// Manual Calibration applies its gain. Passthrough (Scene Analysis Only) shows the game as it is. Highlights are then
+// fitted to the display, which changes nothing in a game that stays within the display's peak.
+vec3 fitNativeHdr(vec3 linear)
+{
+    if (applyGain == 1) linear *= metrics.targetWhite / SDR_WHITE_LINEAR;
+    float displayPeak = hdrPeakNits * 0.01;
+    return (highlightClip == 0) ? bt2390RollOff(linear, displayPeak) : maxRgbPeakClamp(linear, displayPeak);
+}
+
+// HDR10 code values of a native HDR10 game to the ones of the output.
+vec3 calibrateHdr10(vec3 c)
+{
+    // Scene Analysis Only: most pixels need no change, which the PQ code already tells. They skip the decode and the encode,
+    // and stay bit exact.
+    if (applyGain == 0 && max(c.r, max(c.g, c.b)) <= unchangedUpToPq()) return c;
+    return linear_to_pq(fitNativeHdr(pq_to_linear(c)));
+}
+
+// scRGB of a native HDR game to the output, which is scRGB as well.
+vec3 calibrateScrgb(vec3 c)
+{
+    float scale = linearFormatScale(CSP_HDR_SCRGB);
+    return fitNativeHdr(c * scale) / scale;
+}
+
+// Output of an effect that runs last to code values of the HDR output. Effects keep their input's color space, so in a native
+// HDR game it is already HDR. The clamp of PQ is what writing to a UNORM image in between did.
+vec3 effectToHdrOutput(vec3 c)
+{
+    if (colorSpaceMode == CSP_HDR10_PQ) return calibrateHdr10(clamp(c, 0.0, 1.0));
+    if (colorSpaceMode == CSP_HDR_SCRGB) return calibrateScrgb(c);
+    return sdrToHdr10(c);
 }
 
 #endif

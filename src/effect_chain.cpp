@@ -245,18 +245,27 @@ namespace vkBasalt
         return true;
     }
 
-    // Whether the last effect converts to HDR in its own shader, which saves writing and reading a full screen image. The HDR
-    // debug pattern and the scopes need the final SDR image, so they keep the separate HDR pass.
+    // Whether the last effect does the HDR output in its own shader, which saves writing and reading a full screen image: the
+    // conversion under Auto HDR, or the calibration of a native HDR10 or scRGB game. The HDR debug pattern and the scopes need
+    // the image before that, so they keep the separate HDR pass.
     static bool canMergeHdrOutput(
         Config* pConfig, const LogicalSwapchain* pLogicalSwapchain, const std::vector<std::string>& effectStrings)
     {
-        return !effectStrings.empty() && effectSupportsHdrOutput(effectStrings.back())
-               && pLogicalSwapchain->autoHdrActive
-               && getColorSpaceMode(pLogicalSwapchain->sourceFormat, pLogicalSwapchain->sourceColorSpace)
-                      == ColorSpaceMode::SDR_SRGB
-               && getColorSpaceMode(pLogicalSwapchain->destFormat, pLogicalSwapchain->destColorSpace)
-                      == ColorSpaceMode::HDR10_PQ
-               && !g_hdrDebugToolActive.load() && !(g_frameAnalyzerRequested.load() && scopesActivelyViewed())
+        if (effectStrings.empty() || !effectSupportsHdrOutput(effectStrings.back())) return false;
+        const ColorSpaceMode source =
+            getColorSpaceMode(pLogicalSwapchain->sourceFormat, pLogicalSwapchain->sourceColorSpace);
+        const ColorSpaceMode dest = getColorSpaceMode(pLogicalSwapchain->destFormat, pLogicalSwapchain->destColorSpace);
+        // What effectToHdrOutput in hdr_output.h can write
+        bool supported = false;
+        switch (source) {
+            case ColorSpaceMode::SDR_SRGB:
+                supported = pLogicalSwapchain->autoHdrActive && dest == ColorSpaceMode::HDR10_PQ;
+                break;
+            case ColorSpaceMode::HDR10_PQ:
+            case ColorSpaceMode::HDR_SCRGB: supported = dest == source; break;
+            default: break;
+        }
+        return supported && !g_hdrDebugToolActive.load() && !(g_frameAnalyzerRequested.load() && scopesActivelyViewed())
                && pConfig->getOption<bool>("hdrMergeOutput", true);
     }
 
@@ -412,8 +421,7 @@ namespace vkBasalt
                         .destFormat       = pLogicalSwapchain->destFormat,
                         .imageExtent      = pLogicalSwapchain->imageExtent,
                         .inputImages      = firstImages,
-                        .autoHdrActive    = true,
-                        .passthrough      = false,
+                        .autoHdrActive    = pLogicalSwapchain->autoHdrActive,
                         .peakNits         = pLogicalSwapchain->hdrPeak.nits});
                 }
 

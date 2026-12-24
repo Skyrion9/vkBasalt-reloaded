@@ -529,6 +529,7 @@ if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
     check "Native HDR10: vkcube still runs" kill -0 "$VK_PID"
     check "Native HDR10: HDR10 swapchain" grep -q "colorSpace=1000104008" "$STDERR_LOG"
     check "Native HDR10: chain is CAS plus HDR output" [ "$(chain_state 0)" = "chain: cas +hdr" ]
+    check "Native HDR10: CAS writes the HDR output itself" grep -q "created cas effect (converts to HDR)" "$STDERR_LOG"
     check_validation 0
 else
     echo "  [SKIP] needs the private Wayland server"

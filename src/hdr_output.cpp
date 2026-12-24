@@ -22,6 +22,12 @@ namespace vkBasalt
         return std::pow((0.8359375f + 18.8515625f * l) / (1.0f + 18.6875f * l), 78.84375f);
     }
 
+    bool HdrOutput::calibrationPassthrough(Config* pConfig)
+    {
+        const auto mode = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough");
+        return mode == "passthrough" || (mode == "manual" && g_manualCalibrationPaused.load());
+    }
+
     VkFormat HdrOutput::analysisViewFormat(VkFormat format, VkColorSpaceKHR colorSpace, bool autoHdrActive)
     {
         // CreateSwapchainKHR guarantees the _SRGB format in the images' view list under Auto HDR. Formats without an sRGB
@@ -32,11 +38,14 @@ namespace vkBasalt
 
     HdrOutput::HdrOutput(const Info& info) :
         pLogicalDevice(info.pLogicalDevice), m_pConfig(info.pConfig), m_peakNits(info.peakNits),
-        m_passthrough(!info.autoHdrActive && info.passthrough), m_destFormat(info.destFormat), m_toneMapperMode(0)
+        m_passthrough(!info.autoHdrActive && calibrationPassthrough(info.pConfig)), m_destFormat(info.destFormat),
+        m_toneMapperMode(0)
     {
         for (const auto& p : NitCalibrationEffect::getCalibrationParams()) {
             if (p.key == "hdrToneMapper") {
                 m_toneMapperMode = static_cast<int32_t>(readParamValue(m_pConfig, p, p.defaultVal));
+            } else if (p.key == "hdrHighlightRollOff") {
+                m_clipsHighlights = readParamValue(m_pConfig, p, p.defaultVal) != 0.0;
             }
         }
 

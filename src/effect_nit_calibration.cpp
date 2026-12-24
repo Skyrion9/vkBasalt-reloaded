@@ -50,7 +50,7 @@ namespace vkBasalt
                         "rolloff: Compresses only the highlights (BT.2390), so clouds and explosions keep detail.\n"
                         "It learns the game's brightest level while you play (default).\n"
                         "clip: Cuts them off at your display's peak.",
-             SPEC(5, highlightClip)},
+             SPEC(65525, highlightClip)},
 
             {.key        = "sdrWhitePointNits",
              .label      = "SDR White Point (nits)",
@@ -86,11 +86,7 @@ namespace vkBasalt
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode = decompressShaderCached(nit_calibration_frag);
 
-        // Determine calibration mode for native HDR passthrough
-        auto calibMode = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough");
-        bool isPassthrough =
-            (calibMode == "passthrough") || (calibMode == "manual" && g_manualCalibrationPaused.load());
-        int32_t applyGainVal      = (autoHdrActive || !isPassthrough) ? 1 : 0;
+        const int32_t applyGainVal = (autoHdrActive || !HdrOutput::calibrationPassthrough(pConfig)) ? 1 : 0;
 
         // Read config, apply defaults, clamp, write to specData by offset, and build mapEntries
         NitCalibrationSpecData specData = {};
@@ -104,7 +100,7 @@ namespace vkBasalt
 
         specData.hdrPeakNits = peakNits;
         mapEntries.push_back(
-            {.constantID = 1, .offset = offsetof(NitCalibrationSpecData, hdrPeakNits), .size = sizeof(float)});
+            {.constantID = 65527, .offset = offsetof(NitCalibrationSpecData, hdrPeakNits), .size = sizeof(float)});
 
         // Add non-user-configurable specialization constants
         specData.autoHdrEnabled = autoHdrActive ? 1 : 0;
@@ -113,7 +109,7 @@ namespace vkBasalt
 
         specData.applyGain = applyGainVal;
         mapEntries.push_back(
-            {.constantID = 3, .offset = offsetof(NitCalibrationSpecData, applyGain), .size = sizeof(int32_t)});
+            {.constantID = 65526, .offset = offsetof(NitCalibrationSpecData, applyGain), .size = sizeof(int32_t)});
 
         // Auto HDR samples the fake images through their _SRGB format, so the texture unit does the sRGB decode for free.
         const VkFormat inputViewFormat = HdrOutput::analysisViewFormat(sourceFormat, sourceColorSpace, autoHdrActive);
@@ -152,7 +148,6 @@ namespace vkBasalt
             .imageExtent      = imageExtent,
             .inputImages      = inputImages,
             .autoHdrActive    = autoHdrActive,
-            .passthrough      = isPassthrough,
             .peakNits         = peakNits});
 
         // Init with destFormat so renderpass/framebuffers match the real HDR swapchain

@@ -47,6 +47,13 @@ namespace vkBasalt
             const int32_t highlights = hdrOutput->expandsHighlights() ? 1 : 0;
             addUnlessPresent(65532, &toneMapper, sizeof(toneMapper));
             addUnlessPresent(65531, &highlights, sizeof(highlights));
+
+            const float peakNits        = hdrOutput->peakNits();
+            const int32_t applyGain     = hdrOutput->passthrough() ? 0 : 1;
+            const int32_t highlightClip = hdrOutput->clipsHighlights() ? 1 : 0;
+            addUnlessPresent(65527, &peakNits, sizeof(peakNits));
+            addUnlessPresent(65526, &applyGain, sizeof(applyGain));
+            addUnlessPresent(65525, &highlightClip, sizeof(highlightClip));
         }
 
         m_info = {

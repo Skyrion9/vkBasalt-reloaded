@@ -11,8 +11,8 @@ namespace vkBasalt
     class HdrOutput;
 
     // An effect's fragment specialization constants plus the ones shared by all fragment effects: pixel size
-    // (filter_math.h), hdrFastPq (color_space.h) and, when the effect converts to HDR itself, the tone mapper and highlight
-    // expansion (hdr_output.h). Constants the effect sets itself win.
+    // (filter_math.h), hdrFastPq (color_space.h) and, when the effect converts to HDR itself, the tone mapper, highlight
+    // expansion and native HDR calibration (hdr_output.h). Constants the effect sets itself win.
     // Must outlive the pipeline creation.
     class FragmentSpecialization
     {

@@ -15,7 +15,7 @@ namespace vkBasalt
 
     // What a render pass needs to write an HDR swapchain image: the scene metrics its shader reads (from the adaptive
     // analyzer, or fixed values when adaptation is off) and the HDR metadata for the display. Used by the separate HDR pass
-    // (NitCalibrationEffect) and, under Auto HDR, by the last effect of the chain when its shader converts to HDR itself.
+    // (NitCalibrationEffect) and by the last effect of the chain when its shader does that work itself.
     class HdrOutput
     {
     public:
@@ -29,7 +29,6 @@ namespace vkBasalt
             VkExtent2D imageExtent;
             const std::vector<VkImage>& inputImages; // measured by the analyzer, one per swapchain image
             bool autoHdrActive;
-            bool passthrough; // native HDR shown as is, only measured
             float peakNits;   // brightest level the display shows, see HdrPeak
         };
 
@@ -50,9 +49,15 @@ namespace vkBasalt
         [[nodiscard]] VkFormat destFormat() const { return m_destFormat; }
         [[nodiscard]] int32_t toneMapperMode() const { return m_toneMapperMode; }
         [[nodiscard]] bool expandsHighlights() const { return m_expandsHighlights; }
+        [[nodiscard]] float peakNits() const { return m_peakNits; }
+        [[nodiscard]] bool passthrough() const { return m_passthrough; }
+        [[nodiscard]] bool clipsHighlights() const { return m_clipsHighlights; }
         [[nodiscard]] VkDescriptorSetLayout metricsSetLayout() const;
         [[nodiscard]] VkDescriptorSet metricsSet(uint32_t imageIndex) const;
         [[nodiscard]] AutoHdrAnalyzer* analyzer() const { return m_analyzer.get(); }
+
+        // Whether native HDR games are shown as they are and only measured: Scene Analysis Only or a paused calibration
+        static bool calibrationPassthrough(Config* pConfig);
 
         // Format that reads format's texels as linear light: its _SRGB twin for SDR images under Auto HDR (hardware
         // decode), otherwise format itself.
@@ -65,11 +70,12 @@ namespace vkBasalt
         LogicalDevice* pLogicalDevice;
         Config* m_pConfig;
         float m_peakNits;
-        bool m_passthrough;
+        bool m_passthrough;       // native HDR shown as is, only measured
         bool m_nativeHdr = false; // the game itself outputs HDR
         VkFormat m_destFormat;
         int32_t m_toneMapperMode;
         bool m_expandsHighlights = true;
+        bool m_clipsHighlights   = false; // native HDR above the display peak: clip instead of roll off
 
         std::unique_ptr<AutoHdrAnalyzer> m_analyzer;
         std::vector<VkImageView> m_analysisViews;

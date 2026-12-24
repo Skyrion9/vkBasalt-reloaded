@@ -36,7 +36,7 @@ shader_fp16_src = [
 ]
 
 # Shaders that also get variants converting to HDR10 themselves (VKB_HDR_OUTPUT, see hdr_output.h), used when the effect
-# runs last under Auto HDR. FP16 shaders get an FP16 one as well.
+# runs last under Auto HDR or in a native HDR10 or scRGB game. FP16 shaders get an FP16 one as well.
 shader_hdr_src = [
     'cas.frag.glsl',
     'clarity.frag.glsl',
