@@ -413,7 +413,8 @@ void main()
     float blockEdge = 0.0;
     if (enableBC1Fix == 1 && qualityLevel <= 2) {
         // BC1 blocks are always 4x4 aligned to gl_FragCoord, artifact corrections are strongest at block edges.
-        vec2 blockPos = mod(gl_FragCoord.xy, 4.0);
+        // gl_FragCoord is the center of the pixel, so this gives 0 to 3.
+        vec2 blockPos = mod(gl_FragCoord.xy - 0.5, 4.0);
         blockEdge =
             1.0 - smoothRamp(0.0, 1.5, min(min(blockPos.x, 3.0 - blockPos.x), min(blockPos.y, 3.0 - blockPos.y)));
     }
