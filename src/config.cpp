@@ -121,7 +121,6 @@ namespace vkBasalt
     {
         if (!std::filesystem::exists(m_globalPath)) {
             createDefaultGlobal();
-            return;
         }
         std::ifstream f(m_globalPath);
         if (f.good()) {
