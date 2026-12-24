@@ -150,47 +150,9 @@ namespace vkBasalt
             .autoHdrActive    = autoHdrActive,
             .peakNits         = peakNits});
 
+        inputViewFormatOverride = inputViewFormat;
         // Init with destFormat so renderpass/framebuffers match the real HDR swapchain
         init(pLogicalDevice, destFormat, imageExtent, inputImages, std::move(outputImages), pConfig);
-
-        // Recreate input views in the source's format as fake images are SDR
-        if (inputViewFormat != destFormat) {
-            for (size_t i = 0; i < inputImages.size(); i++) {
-                pLogicalDevice->vkd.DestroyImageView(pLogicalDevice->device, inputImageViews[i], nullptr);
-                // Restrict usage to SAMPLED_BIT to satisfy VUID-VkImageViewCreateInfo-usage-02275.
-                // The fake images have STORAGE_BIT, but SRGB views don't support storage.
-                VkImageViewUsageCreateInfo usageRestriction = {};
-                usageRestriction.sType                      = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
-                usageRestriction.usage                      = VK_IMAGE_USAGE_SAMPLED_BIT;
-
-                VkImageViewCreateInfo viewInfo = {};
-                viewInfo.sType                 = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-                viewInfo.pNext                 = &usageRestriction;
-                viewInfo.image                 = inputImages[i];
-                viewInfo.viewType              = VK_IMAGE_VIEW_TYPE_2D;
-                viewInfo.format                = inputViewFormat;
-                viewInfo.subresourceRange      = {
-                    .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-                    .baseMipLevel   = 0,
-                    .levelCount     = 1,
-                    .baseArrayLayer = 0,
-                    .layerCount     = 1};
-                pLogicalDevice->vkd.CreateImageView(pLogicalDevice->device, &viewInfo, nullptr, &inputImageViews[i]);
-
-                VkDescriptorImageInfo imgInfo = {};
-                imgInfo.sampler               = sampler;
-                imgInfo.imageView             = inputImageViews[i];
-                imgInfo.imageLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                VkWriteDescriptorSet write    = {};
-                write.sType                   = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-                write.dstSet                  = imageDescriptorSets[i];
-                write.dstBinding              = 0;
-                write.descriptorCount         = 1;
-                write.descriptorType          = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                write.pImageInfo              = &imgInfo;
-                pLogicalDevice->vkd.UpdateDescriptorSets(pLogicalDevice->device, 1, &write, 0, nullptr);
-            }
-        }
     }
 
 } // namespace vkBasalt

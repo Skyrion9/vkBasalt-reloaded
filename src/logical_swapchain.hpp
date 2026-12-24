@@ -49,7 +49,8 @@ namespace vkBasalt
 
         // Keep the format list and pNext chain copies alive for the lifetime of the swapchain.
         // The validation layer caches the VkImageFormatListCreateInfo pointer for the VkImage so the memory must not be freed until vkDestroySwapchainKHR.
-        std::vector<VkFormat> mergedViewFormats;
+        std::vector<VkFormat> mergedViewFormats;    // of the images the game gets
+        std::vector<VkFormat> presentedViewFormats; // of the swapchain's own images
         std::vector<std::unique_ptr<uint8_t[]>> pNextChainCopies;
 
         // Passthrough mode states

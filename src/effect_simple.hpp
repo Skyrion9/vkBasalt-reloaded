@@ -109,6 +109,8 @@ namespace vkBasalt
         // Set before init() when this effect writes the HDR swapchain itself. init() then uses its format for the output,
         // passes the tone mapper as specialization constant 65532 and adds the metrics as the last descriptor set.
         std::shared_ptr<HdrOutput> hdrOutput;
+        // For effects whose input has another format than their output. Set before init, UNDEFINED = init's format
+        VkFormat inputViewFormatOverride = VK_FORMAT_UNDEFINED;
         uint32_t hdrMetricsSetIndex = 0;
 
         // subclasses can put DescriptorSets in here, but the first one will be the input image descriptorSet

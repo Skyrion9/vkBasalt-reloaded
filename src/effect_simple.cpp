@@ -46,7 +46,17 @@ namespace vkBasalt
         this->outputImages   = outputImages;
         this->pConfig        = pConfig;
 
-        inputImageViews = createImageViews(pLogicalDevice, format, inputImages);
+        if (inputViewFormatOverride != VK_FORMAT_UNDEFINED) {
+            // SAMPLED only: the images can carry STORAGE, which _SRGB views don't support
+            // (VUID-VkImageViewCreateInfo-usage-02275).
+            for (VkImage image : inputImages) {
+                inputImageViews.push_back(createImageView(
+                    pLogicalDevice, image, inputViewFormatOverride, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT,
+                    VK_IMAGE_USAGE_SAMPLED_BIT));
+            }
+        } else {
+            inputImageViews = createImageViews(pLogicalDevice, format, inputImages);
+        }
         Logger::debug("created input ImageViews");
         const VkFormat outputFormat = hdrOutput ? hdrOutput->destFormat() : format;
         outputImageViews            = createImageViews(pLogicalDevice, outputFormat, outputImages);

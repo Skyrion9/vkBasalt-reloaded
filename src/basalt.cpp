@@ -816,10 +816,20 @@ namespace vkBasalt
             }
         }
 
+        // Views need the texel size of their image. Only matters when the presented images have another
+        // one than the game's, from or to a float format: both then have their own list.
+        const auto formatsOfSize = [&](VkFormat imageFormat) {
+            std::vector<VkFormat> formats = mergedFormats;
+            std::erase_if(formats, [&](VkFormat f) { return getBytesPerPixel(f) != getBytesPerPixel(imageFormat); });
+            return formats;
+        };
+        std::vector<VkFormat> presentedFormats = formatsOfSize(modifiedCreateInfo.imageFormat);
+        mergedFormats                          = formatsOfSize(pCreateInfo->imageFormat);
+
         // If the merged format list has more than 1 format, we've to set the mutable format flag.
         // This satisfies VUID-VkSwapchainCreateInfoKHR-flags-04100, which requires the flag if viewFormatCount > 1.
         // The game may have forgotten it, or we added HDR/direct write formats ourselves.
-        if (mergedFormats.size() > 1 && pLogicalDevice->supportsMutableFormat) {
+        if (presentedFormats.size() > 1 && pLogicalDevice->supportsMutableFormat) {
             modifiedCreateInfo.flags |= VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR;
             pLogicalSwapchain->swapchainMutableFormat = true;
         }
@@ -831,19 +841,20 @@ namespace vkBasalt
             reinterpret_cast<VkImageFormatListCreateInfo*>(formatListCopy.get());
         newFormatList->sType           = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO;
         newFormatList->pNext           = nullptr;
-        newFormatList->viewFormatCount = static_cast<uint32_t>(mergedFormats.size());
-        newFormatList->pViewFormats    = mergedFormats.data();
+        newFormatList->viewFormatCount = static_cast<uint32_t>(presentedFormats.size());
+        newFormatList->pViewFormats    = presentedFormats.data();
         *newPNextTail                  = reinterpret_cast<VkBaseOutStructure*>(newFormatList);
         pNextCopies.push_back(std::move(formatListCopy));
 
         // Move the temporary vectors into the swapchain object so they live as long as the swapchain.
         // E.g. validation layer caches the VkImageFormatListCreateInfo pointer for the VkImage.
-        pLogicalSwapchain->mergedViewFormats = std::move(mergedFormats);
+        pLogicalSwapchain->mergedViewFormats    = std::move(mergedFormats);
+        pLogicalSwapchain->presentedViewFormats = std::move(presentedFormats);
         pLogicalSwapchain->pNextChainCopies  = std::move(pNextCopies);
 
         // After the move, the vector storage is owned by pLogicalSwapchain.
         // Update the format list pointer to reference the surviving vector data.
-        newFormatList->pViewFormats = pLogicalSwapchain->mergedViewFormats.data();
+        newFormatList->pViewFormats = pLogicalSwapchain->presentedViewFormats.data();
 
         modifiedCreateInfo.pNext = newPNextHead;
 
