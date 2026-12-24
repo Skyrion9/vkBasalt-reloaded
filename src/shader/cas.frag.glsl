@@ -145,6 +145,10 @@ void main()
     // P is always >= 5.0, so (P - 4.0) is always >= 1.0. No divide-by-zero possible.
     vec3 sharpened = (e * P - window) / (P - 4.0);
 
+    // In linear light the filter turns a pixel black that is only 1.5 stops darker than its neighbors, or less with more
+    // sharpness. In the gamma space of SDR that takes far more contrast, this limit keeps HDR close to it.
+    if (isHDR) sharpened = max(sharpened, trueMnRGB * 0.25);
+
     float limitMask = 1.0;
     if (contrastLimit > 0.0) {
         vec3 localContrast = trueMxRGB - trueMnRGB;

@@ -90,6 +90,12 @@ namespace
             between("mostly_white", {0.85, 0.85, 0.85}, {1, 1, 1}),
             between("red_blue", {1, 0, 0}, {0, 0, 1}),
             between("green_magenta", {0, 1, 0}, {1, 0, 1}),
+            // Single dark pixels, a sixth of their neighbors' light in PQ at 1000 nits: sharpening must not turn them black
+            {"dark_dots", false,
+             [](int x, int y, int, int) {
+                 const double v = x % 8 == 4 && y % 8 == 4 ? 0.74 : 1.0;
+                 return Color{v, v, v};
+             }},
             // About the same luma, where edge detection on luma alone finds nothing
             between("same_luma", {0.85, 0.2, 0.2}, {0.2, 0.5, 0.2}),
         };
