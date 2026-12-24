@@ -122,6 +122,13 @@ vec3 encodeFromLinear(vec3 c)
     return c; // scRGB/BT2020/P3 Linear are already linear
 }
 
+// Linear float formats have 1.0 = 80 nits, everything measured in nits uses 1.0 = 100 nits.
+float linearFormatScale(int csm)
+{
+    bool linearFormat = csm == CSP_HDR_SCRGB || csm == CSP_HDR_BT2020_LINEAR || csm == CSP_HDR_DISPLAY_P3_LINEAR;
+    return linearFormat ? 0.8 : 1.0;
+}
+
 // Perceptual grade (spatial) used by CAS, Clarity, CrystalClear, FXAA, SMAA, Deband, DLS, LUT etc.
 // SDR stays in gamma space because spatial heuristics are mathematically tuned for [0,1] perceptual values.
 // Forcing them into linear light is wasteful, HDR still decodes to linear nits (hdrNorm scales the thresholds accordingly).

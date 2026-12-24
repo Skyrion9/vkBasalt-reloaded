@@ -27,7 +27,7 @@ vec3 decodeSource(vec3 c)
     if (sourceColorSpace == CSP_SDR_SRGB || sourceColorSpace == CSP_DISPLAY_P3_NONLINEAR) {
         return (hdrToneMapperMode == HDR_TM_FAST) ? srgb_to_linear_fast(c) : srgb_to_linear(c);
     }
-    return c;
+    return c * linearFormatScale(sourceColorSpace);
 }
 
 vec3 encodeDest(vec3 c)
@@ -38,7 +38,7 @@ vec3 encodeDest(vec3 c)
     }
     if (destColorSpace == CSP_HDR_HLG) return linear_to_hlg(c);
     if (destColorSpace == CSP_SDR_SRGB || destColorSpace == CSP_DISPLAY_P3_NONLINEAR) return linear_to_srgb(c);
-    return c;
+    return c / linearFormatScale(destColorSpace);
 }
 
 const float SDR_WHITE_LINEAR = 2.03; // 203 nits / 100

@@ -36,7 +36,7 @@ void main()
         if (pixel.x >= int(width) || pixel.y >= int(height)) continue;
 
         vec3 raw    = texelFetch(inputImage, pixel, 0).rgb;
-        vec3 linear = (hardwareDecoded == 1) ? raw : decodeToLinear(raw);
+        vec3 linear = (hardwareDecoded == 1) ? raw : decodeToLinear(raw) * linearFormatScale(colorSpaceMode);
 
         float luma = dot(linear, getLumaCoeffs(colorSpaceMode));
 
