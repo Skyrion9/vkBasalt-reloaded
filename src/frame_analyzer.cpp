@@ -440,10 +440,11 @@ namespace vkBasalt
         // and reused (SIMULTANEOUS_USE_BIT), we must record this barrier in every command buffer.
         // Using UNDEFINED as oldLayout is always legal and discards the previous frame's contents, which is safe because the resolve pass fully overwrites the
         // 256x256 scope images every frame when enabled. When disabled, the images are not rendered by ImGui.
+        // All frames share them, so the transition waits for the previous frame's resolve pass and the overlay that shows them.
         VkImageMemoryBarrier barriers[SCOPE_COUNT] = {};
         for (int i = 0; i < SCOPE_COUNT; i++) {
             barriers[i].sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barriers[i].srcAccessMask       = 0;
+            barriers[i].srcAccessMask       = VK_ACCESS_SHADER_WRITE_BIT;
             barriers[i].dstAccessMask       = VK_ACCESS_SHADER_WRITE_BIT;
             barriers[i].oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
             barriers[i].newLayout           = VK_IMAGE_LAYOUT_GENERAL;
@@ -458,8 +459,8 @@ namespace vkBasalt
                 .layerCount     = 1};
         }
         vkd.CmdPipelineBarrier(
-            cmdBuf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
-            SCOPE_COUNT, barriers);
+            cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, SCOPE_COUNT, barriers);
 
         // Always record the dispatches: command buffers are recorded once and reused, so gating on m_enabled here would permanently omit them.
         // The analyzer starts disabled. GPU execution is gated instead by the host mapped active flag (shaders early exit when scopeActive == 0).
