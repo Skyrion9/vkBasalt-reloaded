@@ -600,7 +600,7 @@ namespace vkBasalt
             for (int i = 0; i < 5; i++) {
                 if (scratchImages[i] == VK_NULL_HANDLE) continue;
                 scratchBarriers[scratchBarrierCount].sType         = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                scratchBarriers[scratchBarrierCount].srcAccessMask = 0;
+                scratchBarriers[scratchBarrierCount].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
                 scratchBarriers[scratchBarrierCount].dstAccessMask =
                     VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
                 scratchBarriers[scratchBarrierCount].oldLayout        = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -615,9 +615,10 @@ namespace vkBasalt
                 scratchBarrierCount++;
             }
 
+            // Shared by every frame in flight like the buffers below, so wait for the previous frame's passes
             if (scratchBarrierCount > 0) {
                 pLogicalDevice->vkd.CmdPipelineBarrier(
-                    commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                    commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
                     nullptr, 0, nullptr, scratchBarrierCount, scratchBarriers);
             }
 
@@ -726,8 +727,9 @@ namespace vkBasalt
                 .levelCount     = 1,
                 .baseArrayLayer = 0,
                 .layerCount     = 1};
+            // The effect before may still read this slice, so the transition can't start at TOP_OF_PIPE
             pLogicalDevice->vkd.CmdPipelineBarrier(
-                commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
                 nullptr, 1, &targetToTransferBarrier);
 
             VkImageCopy copyRegion    = {};
@@ -812,7 +814,7 @@ namespace vkBasalt
         VkBufferMemoryBarrier controlBarrier1 = {};
         controlBarrier1.sType                 = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
         controlBarrier1.srcAccessMask         = VK_ACCESS_SHADER_WRITE_BIT;
-        controlBarrier1.dstAccessMask         = VK_ACCESS_SHADER_READ_BIT;
+        controlBarrier1.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT; // adds to counters
         controlBarrier1.buffer                = controlBuffer;
         controlBarrier1.size                  = VK_WHOLE_SIZE;
         pLogicalDevice->vkd.CmdPipelineBarrier(
