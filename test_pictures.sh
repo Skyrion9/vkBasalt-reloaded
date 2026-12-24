@@ -88,13 +88,7 @@ NEUTRAL="clarityEnableDithering=false\nclarityREnableDithering=false\nclarityREn
 NEUTRAL+="crystalclearEnableDithering=false\ncrystalclearEnableFilmGrain=false\ncrystalclearVibrance=0\ncrystalclearContrast=0\ncrystalclearPresetApplied=devfav\n"
 
 # Codes of 255 a flat color may change by: rounding, plus the dithering of Deband that can't be turned off
-tolerance() { # EFFECT COLOR_SPACE
-    case "$1_$2" in
-        # Its dithering works in linear light, where half an 8 bit step is a lot next to black
-        deband_pq) echo 22 ;;
-        *) echo 1.5 ;;
-    esac
-}
+TOLERANCE=1.5
 
 # The format depends on the display server, so ask first
 run new "$OUT/probe" cas sdr ""
@@ -120,7 +114,7 @@ for effect in "${EFFECTS[@]}"; do
             name="${effect}_${space}_$picture"
             run new "$OUT/new/$name" "$effect" "$space" "$WORK/${space}_$picture"
             problem="$(run_problem "$OUT/new/$name" "$effect")"
-            [ -n "$problem" ] || problem="$("$TOOL" check "$picture*${PEAK[$space]}" "$OUT/new/$name/after.exr" "$(tolerance "$effect" "$space")")"
+            [ -n "$problem" ] || problem="$("$TOOL" check "$picture*${PEAK[$space]}" "$OUT/new/$name/after.exr" "$TOLERANCE")"
             if [ -z "$problem" ] && [ -n "$REFERENCE" ]; then
                 run ref "$OUT/ref/$name" "$effect" "$space" "$WORK/${space}_$picture"
                 problem="$(run_problem "$OUT/ref/$name" "$effect")"

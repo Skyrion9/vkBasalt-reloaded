@@ -162,8 +162,6 @@ void main()
         h   = permute(h);
     }
 
-    const float dither_bit = 8.0;
-
     /*------------------------.
     | :: Ordered Dithering :: |
     '------------------------*/
@@ -171,8 +169,8 @@ void main()
     float grid_position =
         fract(dot(texcoord, (vec2(screenWidth, screenHeight) * vec2(1.0 / 16.0, 10.0 / 36.0)) + 0.25));
 
-    //Calculate how big the shift should be, scaled for HDR but capped at SDR white to prevent massive noise
-    float dither_shift = 0.25 * (1.0 / (pow(2, dither_bit) - 1.0)) * min(hdrNorm, 1.0);
+    //Calculate how big the shift should be: up to half a code value, of 8 bit in SDR and 10 bit in HDR
+    float dither_shift = 0.25 / (isHDR ? 1023.0 : 255.0);
 
     //Shift the individual colors differently, thus making it even harder to see the dithering pattern
     vec3 dither_shift_RGB = vec3(dither_shift, -dither_shift, dither_shift);
@@ -180,11 +178,16 @@ void main()
     //modify shift acording to grid position.
     dither_shift_RGB = mix(2.0 * dither_shift_RGB, -2.0 * dither_shift_RGB, grid_position);
 
-    //shift the color by dither_shift
-    res += dither_shift_RGB;
-
     // Encode back to target color space. Lower bound clamped, upper bound left to hardware/AutoHDR.
-    vec3 encodedColor = encodeFromSpatial(res);
+    // The shift is added to the encoded color: in linear light it would be far too strong next to black.
+    vec3 encodedColor;
+    if (isHDR && colorSpaceMode != CSP_HDR10_PQ && colorSpaceMode != CSP_HDR_HLG) {
+        // Linear formats have no code values, a square root is close enough to how the eye sees steps
+        vec3 root    = sqrt(max(res, vec3(0.0))) + dither_shift_RGB;
+        encodedColor = root * root;
+    } else {
+        encodedColor = encodeFromSpatial(res) + dither_shift_RGB;
+    }
     vec3 finalColor   = max(encodedColor, 0.0);
     fragColor         = vec4(finalColor, ori_alpha.a);
 }
