@@ -778,7 +778,8 @@ namespace vkBasalt
         }
 
         {
-            uint32_t threadGroupCountX = (resX + 27) / 28;
+            // A group writes 30x14 quads, see CMAA2_CS_OUTPUT_KERNEL_SIZE in cmaa2_common.glsl
+            uint32_t threadGroupCountX = (resX + 59) / 60;
             uint32_t threadGroupCountY = (resY + 27) / 28;
             pLogicalDevice->vkd.CmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, edgesPipeline);
             pLogicalDevice->vkd.CmdBindDescriptorSets(

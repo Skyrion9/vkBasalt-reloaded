@@ -32,7 +32,9 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
 
-#define CMAA2_CS_INPUT_KERNEL_SIZE_X          16
+// The border threads of a group only load data for their neighbors, a wide group has fewer of them. 32x16 needs 16 KB of
+// shared memory, the most every Vulkan device has.
+#define CMAA2_CS_INPUT_KERNEL_SIZE_X          32
 #define CMAA2_CS_INPUT_KERNEL_SIZE_Y          16
 #define CMAA2_CS_OUTPUT_KERNEL_SIZE_X         (CMAA2_CS_INPUT_KERNEL_SIZE_X - 2)
 #define CMAA2_CS_OUTPUT_KERNEL_SIZE_Y         (CMAA2_CS_INPUT_KERNEL_SIZE_Y - 2)
