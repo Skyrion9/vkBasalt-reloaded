@@ -686,7 +686,7 @@ namespace vkBasalt
              .step       = 0.01,
              .category   = "Color & Tone",
              .tooltip    = "Filmic highlight rolloff. Smoothly compresses luminance above the knee point (0.9 SDR, "
-                           "hdrNorm HDR) to prevent harsh clipping. 0 = off. Default 0.0.",
+                           "203 nits HDR) to prevent harsh clipping. 0 = off. Default 0.0.",
              SPEC(37, toneCurve)},
 
             {.key        = "crystalclearSpecularDesat",

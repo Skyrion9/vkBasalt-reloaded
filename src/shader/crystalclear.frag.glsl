@@ -65,6 +65,8 @@
 // Note that FXAA is disabled by default and you should use SMAA/CMAA where possible. It's a great alternative for extra FPS as it re-uses CAS' pixel fetches.
 //
 // HDR:'hdrNorm' is the local adaptation luminance (SDR=1.0). Used for values above SDR white instead of collapsing to zero.
+// It only suits contrasts between neighbors: a pixel divided by its own luminance is always about 1. Everything that depends on
+// how bright a pixel is (grading, Blend If) uses toGrade, where 1.0 is a fixed white.
 // Guard: 'guardStrength' is a master multiplier (0-1) for all protective masks.
 // At 0, guards are bypassed, more artifacts. At 1, no artifacting but minor effect (Only sharpen if 100% certain no artifacting.)
 // Individual knobs (bandPassWidth, extremeProtection, shimmerReduction) give targeted control.
@@ -195,13 +197,39 @@ hvec4 smoothRamp4(float edge0, float edge1, hvec4 x)
     return t * t * (H(3.0) - H(2.0) * t);
 }
 
-// HDR: 'norm' is the adaptation factor (hdrNorm). Mode 5 (Linear Light) is additive, self-normalizing via the downstream luma ratio, so it stays on raw values.
-// The other modes are evaluated on normalized NEUTRAL luma in HDR so their 1.0/clamp/step reference points remain valid above SDR white.
-float applyBlendMode(float luma, float sharp, float norm, float invNorm)
+// Grading space: gamma values with 1.0 = white, like SDR ones, so that the controls mean the same in HDR. There, highlights
+// are above 1. White is 203 nits (BT.2408), linear values are in units of 100 nits, or 80 in the linear formats.
+float gradeWhite()
 {
-    if (blendMode == 5) return luma + (sharp - 0.5) * norm;
+    return 2.03 / linearFormatScale(colorSpaceMode);
+}
+float toGrade(float c)
+{
+    return (isHDR) ? pow(max(c, 0.0) / gradeWhite(), 1.0 / 2.2) : c;
+}
+vec3 toGrade(vec3 c)
+{
+    return (isHDR) ? pow(max(c, vec3(0.0)) / gradeWhite(), vec3(1.0 / 2.2)) : c;
+}
+float fromGrade(float c)
+{
+    return (isHDR) ? pow(max(c, 0.0), 2.2) * gradeWhite() : c;
+}
+vec3 fromGrade(vec3 c)
+{
+    return (isHDR) ? pow(max(c, vec3(0.0)), vec3(2.2)) * gradeWhite() : c;
+}
 
-    float nl = (isHDR) ? luma * invNorm : luma;
+// HDR: 'norm' is the adaptation factor (hdrNorm). Mode 5 (Linear Light) is additive, self-normalizing via the downstream luma ratio, so it stays on raw values.
+// The other modes need their 0, 0.5 and 1.0 reference points, so HDR evaluates them in the grading space. Highlights above white
+// have no such points and use mode 5.
+float applyBlendMode(float luma, float sharp, float norm)
+{
+    float additive = luma + (sharp - 0.5) * norm;
+    if (blendMode == 5) return additive;
+
+    float nl = toGrade(luma);
+    if (isHDR && nl > 1.0) return additive;
     float r;
     if (blendMode == 0)
         r =
@@ -217,7 +245,7 @@ float applyBlendMode(float luma, float sharp, float norm, float invNorm)
         r = mix(2.0 * nl * sharp, nl / max(2.0 * (1.0 - sharp), 0.0001), step(0.50, sharp));
     else
         r = clamp(nl + (sharp - 0.5), 0.0, 1.0);
-    return (isHDR) ? r * norm : r;
+    return fromGrade(r);
 }
 
 // Hue preserving chroma rescale: shifts all channels so the min channel lands at (maxC - newChroma),
@@ -769,12 +797,13 @@ void main()
     diff               = clamp(diff, -maxDiffClamp, maxDiffClamp);
 
     float blendMask = clamp(0.5 + diff * invHdrNorm, 0.0, 1.0);
-    float sharpLuma = applyBlendMode(neutralLumaAA, blendMask, hdrNorm, invHdrNorm);
+    float sharpLuma = applyBlendMode(neutralLumaAA, blendMask, hdrNorm);
 
     if (blendIfDark > 0 || blendIfLight < 255) {
         float blendIfD = (float(blendIfDark) / 255.0) + 0.0001;
         float blendIfL = (float(blendIfLight) / 255.0) - 0.0001;
-        float lumaN    = neutralLumaAA * invHdrNorm;
+        // Highlights above white count as white, SDR has nothing brighter either
+        float lumaN    = (isHDR) ? min(toGrade(neutralLumaAA), 1.0) : neutralLumaAA;
         float mask     = 1.0;
         if (blendIfDark > 0) mask = smoothRamp(blendIfD * 0.8, blendIfD * 1.2, lumaN);
         if (blendIfLight < 255) mask *= 1.0 - smoothRamp(blendIfL * 0.8, blendIfL * 1.2, lumaN);
@@ -829,49 +858,54 @@ void main()
                 finalColor *= exp2(exposure);
             }
             if (brightness != 0.0) {
-                finalColor += vec3(brightness * hdrNorm);
+                finalColor = fromGrade(toGrade(finalColor) + brightness);
             }
         }
 
         // phase 10.2: Contrast (S-curve based). Apply S-curve to luma only (hue preserving), then crush chroma toward neutral gray
         // in deep shadows. This hides CAS/Clarity color bleed on dark silhouettes while preserving perfect hue on midtones and highlights.
         if (contrast != 0.0) {
-            vec3 t        = finalColor * invHdrNorm;
-            float lumaT   = getNeutralLuma(t);
+            float lumaIn  = getNeutralLuma(finalColor);
+            float lumaT   = toGrade(lumaIn);
             float inRange = step(0.0, lumaT) * step(lumaT, 1.0);
 
             // Apply S-curve to luma only (to preserve hue)
             float sCurveLuma = smoothRamp(0.0, 1.0, lumaT);
-            float shapedLuma = mix(lumaT, sCurveLuma, contrast * inRange);
+            float shapedLuma = fromGrade(mix(lumaT, sCurveLuma, contrast * inRange));
 
             // Shadow chroma crush: 0 at black (pure gray), 1 at midtones (preserve color), modeling real world shadow desaturation and hides color bleed.
-            // Threshold 0.08 = bottom 8% of luminance range (where CAS bleed is visible). Fades in up to a contrast of 0.1, so that
+            // Threshold 0.08 = bottom 8% of the tonal range (where CAS bleed is visible). Fades in up to a contrast of 0.1, so that
             // the slider does not jump when it leaves 0.
             float crushAmount = min(abs(contrast) * 10.0, 1.0);
             float crushFactor = 1.0 - crushAmount * (1.0 - smoothRamp(0.0, 0.08, lumaT));
 
             // Luma-scaled color (to preserve hue)
-            vec3 lumaScaled = t * (shapedLuma / max(lumaT, 0.0001));
+            vec3 lumaScaled = finalColor * (shapedLuma / max(lumaIn, 0.0001));
 
             // Blend: pure gray in deep shadows, hue-preserved in midtones/highlights
             vec3 shaped = mix(vec3(shapedLuma), lumaScaled, crushFactor);
 
-            finalColor = max(shaped, 0.0) * hdrNorm;
+            finalColor = max(shaped, 0.0);
         }
 
         // phase 10.4: Gamma / B/W tone response shaping. HDR aware.
         if (gammaAdjust != 0.0 || blackLift != 0.0 || whiteClip != 0.0) {
-            vec3 graded = finalColor * invHdrNorm;
+            // The lift, the clip and the curve shape black to white. Highlights above white only follow the lowered white.
+            vec3 graded = max(toGrade(finalColor), vec3(0.0));
+            vec3 bright = graded * (1.0 - whiteClip);
+            vec3 shaped = graded;
             if (blackLift > 0.0) {
-                graded = graded * (1.0 - blackLift) + blackLift;
+                shaped = shaped * (1.0 - blackLift) + blackLift;
             }
             if (whiteClip > 0.0) {
-                graded = min(graded, vec3(1.0 - whiteClip));
+                shaped = min(shaped, vec3(1.0 - whiteClip));
             }
             if (gammaAdjust != 0.0) {
-                graded = pow(max(graded, vec3(0.0)), vec3(1.0 / (1.0 + gammaAdjust)));
+                shaped = pow(shaped, vec3(1.0 / (1.0 + gammaAdjust)));
+                bright *= pow(1.0 - whiteClip, 1.0 / (1.0 + gammaAdjust) - 1.0); // meets the curve at white
             }
-            finalColor = graded * hdrNorm;
+            if (isHDR) shaped = mix(shaped, bright, greaterThan(graded, vec3(1.0)));
+            finalColor = fromGrade(shaped);
         }
 
         // phase 10.6: Temperature / Tint (white balance).
@@ -886,11 +920,11 @@ void main()
             vec3 cdlSlope  = vec3(cdlSlopeR, cdlSlopeG, cdlSlopeB);
             vec3 cdlOffset = vec3(cdlOffsetR, cdlOffsetG, cdlOffsetB);
             vec3 cdlPower  = vec3(cdlPowerR, cdlPowerG, cdlPowerB);
-            vec3 cdl       = finalColor * invHdrNorm;
+            vec3 cdl       = toGrade(finalColor);
             cdl            = cdl * cdlSlope + cdlOffset;
             cdl            = max(cdl, 0.0);
             cdl            = pow(cdl, cdlPower);
-            finalColor     = cdl * hdrNorm;
+            finalColor     = fromGrade(cdl);
         }
 
         // phase 10.9: Vibrance + Saturation (merged chroma pass)
@@ -914,13 +948,13 @@ void main()
 
         // phase 11: Split toning cinematic shadow/highlight tint.
         if (enableSplitTone == 1) {
-            float stLuma          = getNeutralLuma(finalColor) * invHdrNorm;
+            float stLuma          = toGrade(getNeutralLuma(finalColor));
             float shadowWeight    = 1.0 - smoothRamp(0.0, 0.5, stLuma);
             float highlightWeight = smoothRamp(0.5, 1.0, stLuma);
             vec3 shadowTint       = vec3(stShadowR, stShadowG, stShadowB);
             vec3 highlightTint    = vec3(stHighR, stHighG, stHighB);
             vec3 tint             = shadowTint * shadowWeight + highlightTint * highlightWeight;
-            finalColor += tint * splitToneStrength * hdrNorm;
+            finalColor = fromGrade(toGrade(finalColor) + tint * splitToneStrength);
         }
 
         // phase 11.5: Specular Highlight Desaturation.
@@ -929,8 +963,8 @@ void main()
             float min_c    = min(finalColor.r, min(finalColor.g, finalColor.b));
             float chroma   = max_spec - min_c;
             if (chroma > 0.0001) {
-                // Brightness gate: only very bright pixels. SDR ends at 1.0.
-                float spec_mask = (isHDR) ? smoothRamp(0.95, 2.0, max_spec * invHdrNorm) : smoothRamp(0.85, 1.0, max_spec);
+                // Brightness gate: only very bright pixels. SDR ends at 1.0, HDR reaches the full effect at 2.0 (about 930 nits).
+                float spec_mask = (isHDR) ? smoothRamp(0.95, 2.0, toGrade(max_spec)) : smoothRamp(0.85, 1.0, max_spec);
                 // Localization gate: specular highlights stand out from neighbors (high local contrast). Flat bright surfaces have low local contrast and are skipped.
                 float localization = smoothRamp(0.08, 0.25, lcN);
                 spec_mask *= localization;
@@ -947,11 +981,11 @@ void main()
 
         // phase 13: Filmic tone curve / highlight rolloff
         if (toneCurve != 0.0) {
-            float knee = (isHDR) ? hdrNorm : 0.9;
+            float knee = (isHDR) ? gradeWhite() : 0.9;
             if (finalLuma > knee) {
                 float excess = finalLuma - knee;
                 // Rational soft-clip: smoothly compresses the excess above the knee
-                float compressed = excess / (1.0 + ((isHDR) ? excess * invHdrNorm : excess / knee) * toneCurve);
+                float compressed = excess / (1.0 + excess / knee * toneCurve);
                 finalColor *= (knee + compressed) / finalLuma;
                 finalLuma = knee + compressed;
             }
@@ -1006,9 +1040,8 @@ void main()
         float finalGrainIntensity = 0.0;
 
         if (enableFilmGrain == 1 && qualityLevel <= 3) {
-            // HDR: Normalize by hdrNorm so SDR white maps to 0.5 (peak of HVS curve), or scRGB SDR white at 1.0 hits the zero-crossing of 4*luma*(1-luma).
-            float normalizedLuma = (isHDR) ? finalLuma * invHdrNorm : finalLuma;
-            float lumaForGrain   = clamp(normalizedLuma * 0.5, 0.0, 1.0);
+            // White maps to 0.5, the peak of the HVS curve
+            float lumaForGrain   = clamp(toGrade(finalLuma) * 0.5, 0.0, 1.0);
             float hvsLumaWeight  = 4.0 * lumaForGrain * (1.0 - lumaForGrain);
 
             float baseFloor = 0.15;
