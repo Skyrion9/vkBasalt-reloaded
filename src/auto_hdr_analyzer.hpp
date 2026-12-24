@@ -2,15 +2,59 @@
 #include "logical_device.hpp"
 #include "config.hpp"
 #include <vulkan/vulkan_core.h>
+#include <array>
 #include <chrono>
 #include <vector>
 
 namespace vkBasalt
 {
 
+    // What the HDR output does to the image right now, for the AutoHDR tab. Levels are in nits.
+    struct HdrStatus
+    {
+        bool ready       = false; // false until the first measurement is back from the GPU
+        bool measured    = false; // adaptive, otherwise the values are fixed and nothing is known about the scene
+        bool nativeHdr   = false;
+        bool passthrough = false; // native HDR shown as it is: no lift and no white level
+
+        // The game's image, before the conversion
+        float average  = 0.0f;
+        float p99      = 0.0f; // the brightest 1 % starts here
+        float stops    = 0.0f; // average compared with mid grey
+        float gamePeak = 0.0f; // brightest level of a native HDR game including the gain, 0 = unknown
+
+        float whitePoint = 0.0f; // before the lift
+        float white      = 0.0f; // after it
+        float peak       = 0.0f; // brightest level the display shows
+        float shownWhite = 0.0f; // where pure white ends up, highlights and fitting to the peak included
+
+        float highlights           = 0.0f; // what the expansion adds to pure white
+        float highlightStrength    = 0.0f; // option in use
+        float peakStability        = 0.0f; // option in use
+        float midtoneRange         = 0.0f; // option in use
+        float highlightReduction   = 0.0f; // share of the expansion that is taken away, 0 to 1
+        float possibleReduction    = 0.0f; // the same with a peak stability of 0
+        float metadataPeak         = 0.0f; // MaxCLL
+        float metadataFrameAverage = 0.0f; // MaxFALL
+    };
+
     class AutoHdrAnalyzer
     {
     public:
+        // Layout of the metrics buffer, same as in auto_hdr_reduce.comp.glsl. 1.0 = 100 nits
+        enum Metric {
+            TargetWhite,
+            TargetPeak,
+            SceneExpansion,
+            MeasuredAverage,
+            MeasuredP99,
+            ContentPeakPq,
+            FastCompression,
+            HighlightGain,
+            MetricCount
+        };
+        using Metrics = std::array<float, MetricCount>;
+
         struct AdaptiveRange
         {
             float defaultVal;
@@ -53,8 +97,9 @@ namespace vkBasalt
         static float readHighlightStrength(Config* pConfig);
         // Highlights of native HDR games above the display's peak: true = cut off, false = BT.2390 roll off.
         static bool readHighlightClip(Config* pConfig);
-        void getCurrentMetrics(float& outWhite, float& outPeak, float& outIntensity) const;
-        void getTargetMetrics(float& outWhite, float& outPeak) const;
+        [[nodiscard]] const Metrics& metrics() const { return m_metrics; }
+        // Everything except shownWhite and gamePeak, which depend on the output shader
+        [[nodiscard]] HdrStatus status() const;
         bool getUpdatedMetadata(float& outPeak, float& outWhite);
 
         [[nodiscard]] VkDescriptorSetLayout getMetricsSetLayout() const { return m_metricsSetLayout; }
@@ -131,7 +176,7 @@ namespace vkBasalt
         std::chrono::steady_clock::time_point m_lastFrame{};
         std::chrono::steady_clock::time_point m_lastMeasurement{};
         bool m_measuredLastFrame              = false;
-        float m_metrics[8]                    = {};      // last completed readback, see readbackMetrics
+        Metrics m_metrics                     = {}; // last completed readback, see readbackMetrics
         float m_lastPeak                      = -1.0f;
         float m_lastWhite                     = -1.0f;
         VkDeviceMemory m_histogramMemory      = VK_NULL_HANDLE;

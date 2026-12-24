@@ -10,7 +10,7 @@
 
 namespace vkBasalt
 {
-    class AutoHdrAnalyzer; // Forward declaration to satisfy RTTI free polymorphic access
+    class HdrOutput; // Forward declaration to satisfy RTTI free polymorphic access
     enum class ParamType { Float, Int, Bool, Combo, FilePath };
 
     struct EffectParamDesc
@@ -72,7 +72,8 @@ namespace vkBasalt
 
         // Called every frame before imageIndex is submitted; reads back that image's completed GPU results.
         virtual void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) {}
-        virtual AutoHdrAnalyzer* getAutoHdrAnalyzer() { return nullptr; }
+        // Set when this effect writes the HDR output
+        virtual const HdrOutput* getHdrOutput() const { return nullptr; }
 
         // Gets current live value of a parameter by key.
         virtual double getParam(const std::string& key) const

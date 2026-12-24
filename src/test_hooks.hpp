@@ -16,6 +16,7 @@ namespace vkBasalt
     //   VKBASALT_SCREENSHOT_AT_FRAME=N        screenshot of frame N (pins content and dither seed for image diffs)
     //   VKBASALT_TEST_FP16_BENCH_AT_FRAME=N   start the Settings tab FP16 test at frame N
     //   VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=N open the overlay at frame N (Wayland, where no key can be sent)
+    //   VKBASALT_TEST_OVERLAY_TAB=N           with this tab, 0 = Shaders, 1 = Auto HDR and so on
     //   VKBASALT_TEST_HDR_DEBUG_EVERY=N       toggle the HDR debug pattern every N frames, like its checkbox
     //   VKBASALT_TEST_COUNT_SUBMITS=1         log the layer's own queue submits every 30 frames (countSubmitsForTest)
     //   VKBASALT_TEST_PICTURE=FILE            replace the game's image before the first effect (recordTestPicture)
@@ -43,6 +44,8 @@ namespace vkBasalt
     // Test only: with VKBASALT_TEST_LOG_WIDGETS set, logs the center of the ImGui item submitted last whenever it moves or shows up again, and
     // whether it is scrolled into view.
     void logTestWidget(const char* name);
+    // Test only: with VKBASALT_TEST_LOG_WIDGETS set, logs a text the overlay shows, at most twice a second for each name.
+    void logTestText(const char* name, const char* text);
 
     // Test only: factor for the FP16 time of the FP16 test's run number run (from 0), 0 without the hook.
     float testFp16Scale(size_t run);

@@ -436,7 +436,7 @@ namespace vkBasalt
         // A slot stays zero until its image's first submission completes; keep the previous values meanwhile
         // instead of feeding zeros to the HDR metadata.
         if (slot[0] == 0.0f && slot[1] == 0.0f) return;
-        std::memcpy(m_metrics, slot, sizeof(m_metrics));
+        std::memcpy(m_metrics.data(), slot, sizeof(m_metrics));
     }
 
     void AutoHdrAnalyzer::updateFrameSlot(uint32_t imageIndex)
@@ -465,28 +465,47 @@ namespace vkBasalt
         std::memcpy(static_cast<uint8_t*>(m_mappedFrameSlots) + imageIndex * m_frameSlotStride, &slot, sizeof(slot));
     }
 
-    void AutoHdrAnalyzer::getCurrentMetrics(float& outWhite, float& outPeak, float& outIntensity) const
+    HdrStatus AutoHdrAnalyzer::status() const
     {
-        const float* data = m_metrics;
-        outWhite          = data[3] * 100.0f; // measuredWhite (nits * 0.01 -> nits)
-        outPeak          = data[4] * 100.0f; // measuredPeak
-        outIntensity     = data[2];
-    }
+        HdrStatus s;
+        s.measured          = true;
+        s.nativeHdr         = m_redSpecData.sdrSource == 0;
+        s.passthrough       = m_redSpecData.calibrationMode == 1;
+        s.whitePoint        = m_redSpecData.targetWhite * 100.0f;
+        s.peak              = m_redSpecData.targetPeak * 100.0f;
+        s.highlightStrength = m_redSpecData.highlightStrength;
+        s.peakStability     = m_redSpecData.peakScale;
+        s.midtoneRange      = m_redSpecData.midtoneRange;
+        // Same check as in readbackMetrics
+        s.ready = m_metrics[TargetWhite] != 0.0f || m_metrics[TargetPeak] != 0.0f;
+        if (!s.ready) return s;
 
-    void AutoHdrAnalyzer::getTargetMetrics(float& outWhite, float& outPeak) const
-    {
-        const float* data = m_metrics;
-        outWhite         = data[0] * 100.0f; // targetWhite (what is actually sent to display)
-        outPeak          = data[1] * 100.0f; // targetPeak
+        s.average              = m_metrics[MeasuredAverage] * 100.0f;
+        s.p99                  = m_metrics[MeasuredP99] * 100.0f;
+        s.metadataPeak         = m_metrics[TargetPeak] * 100.0f;
+        s.metadataFrameAverage = m_metrics[TargetWhite] * 100.0f;
+        if (s.passthrough) return s; // the white and highlight metrics hold measurements or nothing there
+
+        // Same formulas as in auto_hdr_reduce.comp.glsl
+        constexpr float kMidGrey      = 0.18f;
+        constexpr float kMaxReduction = 0.75f;
+        s.stops                       = std::log2(std::max(s.average / s.whitePoint, 1e-5f) / kMidGrey);
+        s.white                       = m_metrics[TargetWhite] * 100.0f;
+        if (!s.nativeHdr) {
+            const float t        = std::clamp(s.stops * 0.5f, 0.0f, 1.0f);
+            s.possibleReduction  = kMaxReduction * t * t * (3.0f - 2.0f * t);
+            s.highlightReduction = 1.0f - m_metrics[SceneExpansion];
+            s.highlights         = m_metrics[HighlightGain] * 100.0f;
+        }
+        return s;
     }
 
     bool AutoHdrAnalyzer::getUpdatedMetadata(float& outPeak, float& outWhite)
     {
         if (!m_mappedMetrics) return false;
-        const float* data = m_metrics;
         // Shader stores nits * 0.01f, multiply by 100 to get actual nits
-        float peak  = data[1] * 100.0f;
-        float white = data[0] * 100.0f;
+        float peak  = m_metrics[TargetPeak] * 100.0f;
+        float white = m_metrics[TargetWhite] * 100.0f;
 
         // Every update is compositor protocol traffic, and a fade moves the values a little each frame. Skip changes nobody
         // can see: below 2 % of the last sent value, and never less than 1 nit.

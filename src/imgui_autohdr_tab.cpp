@@ -20,6 +20,7 @@
 #include "hdr_detect.hpp"
 #include "effect_nit_calibration.hpp"
 #include "auto_hdr_analyzer.hpp"
+#include "imgui_hdr_status.hpp"
 #include "display_info.hpp"
 #include "effect_hdr_debug.hpp"
 
@@ -43,6 +44,11 @@ namespace vkBasalt
             ColorSpaceMode srcCsm = getColorSpaceMode(m_pSwapchain->sourceFormat, m_pSwapchain->sourceColorSpace);
             gameIsHDR             = (srcCsm != ColorSpaceMode::SDR_SRGB);
         }
+
+        // After a rebuild the first measurement takes a few frames. Showing the last values until then keeps the layout still.
+        const HdrStatus measured = currentHdrStatus();
+        if (measured.ready || !m_pSwapchain || (!m_pSwapchain->autoHdrActive && !gameIsHDR)) m_lastHdrStatus = measured;
+        const HdrStatus hdrStatus = m_lastHdrStatus;
 
         //  1 - Status + HDR toggle
         if (ImGui::CollapsingHeader("Status", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -112,18 +118,6 @@ namespace vkBasalt
 
         // 2 - HDR Pipeline
         if (ImGui::CollapsingHeader("HDR Pipeline & Metadata", ImGuiTreeNodeFlags_DefaultOpen)) {
-            // Find analyzer once for this entire section
-            AutoHdrAnalyzer* analyzer = nullptr;
-            if (m_pSwapchain) {
-                for (auto& effect : m_pSwapchain->effects) {
-                    analyzer = effect->getAutoHdrAnalyzer();
-                    if (analyzer) break;
-                }
-                if (!analyzer && m_pSwapchain->defaultHdrEffect) {
-                    analyzer = m_pSwapchain->defaultHdrEffect->getAutoHdrAnalyzer();
-                }
-            }
-
             // Shared async state for EDID capabilities (accessible to both active and inactive UI blocks)
             static DisplayHdrCapabilities displayCaps;
             static std::shared_future<DisplayHdrCapabilities> capsFuture;
@@ -143,17 +137,11 @@ namespace vkBasalt
             bool isPipelineActive = hdrActive || (gameIsHDR && calibModeCheck != "off");
 
             // Adaptive analysis status
-            if (analyzer && isPipelineActive) {
-                float liveWhite = NAN, livePeak = NAN, liveIntensity = NAN;
-                analyzer->getCurrentMetrics(liveWhite, livePeak, liveIntensity);
-
-                float sentWhite = NAN, sentPeak = NAN;
-                analyzer->getTargetMetrics(sentWhite, sentPeak);
+            if (hdrStatus.measured && isPipelineActive) {
+                const float sentWhite = hdrStatus.metadataFrameAverage;
+                const float sentPeak  = hdrStatus.metadataPeak;
 
                 ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "Adaptive Analysis: ACTIVE");
-                ImGui::Text(
-                    "  Scene: White %.1f nits | Peak %.1f nits | Intensity %.2f", liveWhite, livePeak, liveIntensity);
-
                 ImGui::Spacing();
                 ImGui::TextDisabled("Metadata Sent -> Display Reported:");
 
@@ -386,6 +374,11 @@ namespace vkBasalt
 
             ImGui::Spacing();
 
+            if (isCalibrationActive) {
+                drawHdrStatus(hdrStatus);
+                ImGui::Spacing();
+            }
+
             // Auto HDR only: a native HDR game brings its own highlights
             ImGui::BeginDisabled(gameIsHDR);
             drawAdaptiveSlider(
@@ -397,6 +390,7 @@ namespace vkBasalt
                 "0.0 = off, 0.4 = subtle, 1.0 = pure white reaches the peak (default).\n"
                 "White menus and subtitles get brighter too, lower it if they are too bright.",
                 perGameCalib);
+            drawHighlightNote(hdrStatus);
             ImGui::EndDisabled();
 
             // Adaptive Scene Analysis toggle
@@ -429,14 +423,20 @@ namespace vkBasalt
                     "15.0 = instant. Default: 4 in SDR games, 3 in HDR games.\n"
                     "Lower values prevent visible 'brightness pumping' but respond slower to scene transitions.",
                     perGameCalib);
+                drawSpeedNote(hdrStatus);
+                // The highlights of a native HDR game are its own
+                ImGui::BeginDisabled(gameIsHDR);
                 drawAdaptiveSlider(
                     "hdrAdaptivePeakScale", "Peak Stability", "hdrAdaptivePeakScale",
                     AutoHdrAnalyzer::kAdaptivePeakScale.defaultVal, AutoHdrAnalyzer::kAdaptivePeakScale.minVal,
                     AutoHdrAnalyzer::kAdaptivePeakScale.maxVal, "%.2f",
                     "How steady highlights stay when the whole scene gets bright.\n"
                     "1.0 = always the full highlight brightness.\n"
-                    "0.0 = highlights ease off in very bright scenes, which avoids glare. Default: 0.3.",
+                    "0.0 = highlights ease off in very bright scenes, which avoids glare. Default: 0.3.\n"
+                    "Only for SDR games, and only in scenes that are bright on average.",
                     perGameCalib);
+                drawPeakStabilityNote(hdrStatus);
+                ImGui::EndDisabled();
                 drawAdaptiveSlider(
                     "hdrAdaptiveMidtoneRange", "Midtone Bias Range", "hdrAdaptiveMidtoneRange",
                     gameIsHDR ? AutoHdrAnalyzer::kNativeHdrMidtoneRange
@@ -450,6 +450,7 @@ namespace vkBasalt
                     "Default: 0.5 in SDR games, 0.2 in HDR games.\n"
                     "If that goes over the peak brightness, bright tones are lifted less to keep their detail.",
                     perGameCalib);
+                drawMidtoneNote(hdrStatus);
                 ImGui::Unindent(kIndentWidth);
             }
 
@@ -637,6 +638,7 @@ namespace vkBasalt
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup) && !p.tooltip.empty()) {
                     ImGui::SetTooltip("%s", p.tooltip.c_str());
                 }
+                if (p.key == "hdrHighlightRollOff") drawRollOffNote(hdrStatus);
 
                 ImGui::Spacing();
                 ImGui::PopID();

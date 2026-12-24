@@ -196,6 +196,13 @@ namespace vkBasalt
         }
     }
 
+    void OverlayManager::setActiveTab(int tab)
+    {
+        for (auto& pair : m_overlayMap) {
+            if (pair.second) pair.second->setActiveTab(tab);
+        }
+    }
+
     bool OverlayManager::anyBinding() const
     {
         for (auto& pair : m_overlayMap) {

@@ -49,6 +49,9 @@ namespace vkBasalt
         // Toggle overlay for all swapchains.
         void toggleAllOverlays();
 
+        // Select a tab in all overlays.
+        void setActiveTab(int tab);
+
         // Check if any overlay is in key-binding mode.
         bool anyBinding() const;
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkan_include.hpp"
+#include "auto_hdr_analyzer.hpp"
 #include "effect.hpp"
 
 #include "imgui.h"
@@ -85,6 +86,11 @@ namespace vkBasalt
         void drawShadersTab();
         void drawSettingsTab();
         void drawAutoHdrTab();
+        // imgui_hdr_status.cpp: what the HDR conversion does right now
+        [[nodiscard]] HdrStatus currentHdrStatus() const;
+        void drawHdrStatus(const HdrStatus& s);
+        void drawHdrHistory(const HdrStatus& s);
+        void drawSpeedNote(const HdrStatus& s);
         void drawPresetsTab();
         void drawStyleTab();
         void drawStatsTab();
@@ -144,6 +150,27 @@ namespace vkBasalt
             uint64_t generationAt = 0; // timing generation when the setting changed
         };
         Fp16Compare m_fp16Cmp;
+
+        // Graph of the AutoHDR tab, only filled while the tab is on screen
+        struct HdrHistory
+        {
+            static constexpr size_t kSamples  = 200;
+            static constexpr double kInterval = 0.05; // seconds, so the graph covers 10 s
+            struct Sample
+            {
+                float average, white, top; // nits, top = pure white with highlights, in HDR games the brightest 1 %
+            };
+            std::array<Sample, kSamples> samples{};
+            size_t next      = 0;
+            size_t count     = 0;
+            double lastTime  = 0.0;
+            bool passthrough = false;
+
+            // age 0 = newest
+            [[nodiscard]] const Sample& at(size_t age) const { return samples[(next + kSamples - 1 - age) % kSamples]; }
+        };
+        HdrStatus m_lastHdrStatus;
+        HdrHistory m_hdrHistory;
         std::unordered_map<std::string, std::vector<float>> m_timingHistory;
         uint64_t m_timingReadSerial = 0;
         uint64_t m_timingGeneration = 0;

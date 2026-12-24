@@ -43,7 +43,7 @@ namespace vkBasalt
         {
             if (hdrOutput) hdrOutput->update(swapchain, imageIndex);
         }
-        AutoHdrAnalyzer* getAutoHdrAnalyzer() override { return hdrOutput ? hdrOutput->analyzer() : nullptr; }
+        const HdrOutput* getHdrOutput() const override { return hdrOutput.get(); }
 
     private:
         std::shared_ptr<HdrOutput> hdrOutput; // set when the last pass writes the HDR swapchain itself

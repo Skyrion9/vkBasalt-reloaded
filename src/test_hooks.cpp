@@ -106,7 +106,10 @@ namespace vkBasalt
             const char* v = std::getenv("VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME");
             return v ? std::strtoull(v, nullptr, 10) : 0;
         }();
-        if (s_openOverlayFrame != 0 && frameNumber == s_openOverlayFrame) overlayManager.toggleAllOverlays();
+        if (s_openOverlayFrame != 0 && frameNumber == s_openOverlayFrame) {
+            overlayManager.toggleAllOverlays();
+            if (const char* tab = std::getenv("VKBASALT_TEST_OVERLAY_TAB")) overlayManager.setActiveTab(std::atoi(tab));
+        }
 
         // Test only: VKBASALT_TEST_HDR_DEBUG_EVERY=N turns the HDR debug pattern on at frame N, off at 2N and so on, like the
         // checkbox in the Auto HDR tab, which can't be reached on headless Wayland.
@@ -223,6 +226,18 @@ namespace vkBasalt
         if (line == last.line && !reappeared) return;
         last.line = line;
         Logger::debug(line);
+    }
+
+    void logTestText(const char* name, const char* text)
+    {
+        static const bool s_enabled = std::getenv("VKBASALT_TEST_LOG_WIDGETS") != nullptr;
+        if (!s_enabled) return;
+        static std::unordered_map<std::string, double> s_logged;
+        const double now       = ImGui::GetTime();
+        const auto [it, isNew] = s_logged.try_emplace(name, now);
+        if (!isNew && now - it->second < 0.5) return;
+        it->second = now;
+        Logger::debug(std::string("Test text: ") + name + ": " + text);
     }
 
     float testFp16Scale(size_t run)

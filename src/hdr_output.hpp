@@ -56,7 +56,8 @@ namespace vkBasalt
         [[nodiscard]] bool clipsHighlights() const { return m_clipsHighlights; }
         [[nodiscard]] VkDescriptorSetLayout metricsSetLayout() const;
         [[nodiscard]] VkDescriptorSet metricsSet(uint32_t imageIndex) const;
-        [[nodiscard]] AutoHdrAnalyzer* analyzer() const { return m_analyzer.get(); }
+        // For the AutoHDR tab, measured or fixed
+        [[nodiscard]] HdrStatus status() const;
 
         // Whether native HDR games are shown as they are: calibration off, Scene Analysis Only or a paused calibration
         static bool calibrationPassthrough(Config* pConfig);
@@ -91,5 +92,6 @@ namespace vkBasalt
         VkDeviceMemory m_fixedMemory           = VK_NULL_HANDLE;
         VkDescriptorPool m_fixedPool           = VK_NULL_HANDLE;
         std::vector<VkDescriptorSet> m_fixedSets;
+        AutoHdrAnalyzer::Metrics m_fixedMetrics{};
     };
 } // namespace vkBasalt

@@ -24,6 +24,14 @@ namespace vkBasalt
         return std::pow((0.8359375f + 18.8515625f * l) / (1.0f + 18.6875f * l), 78.84375f);
     }
 
+    // ST 2084 decode, 1.0 = 100 nits
+    static float pqToLinear(float pq)
+    {
+        const float p = std::pow(std::clamp(pq, 0.0f, 1.0f), 1.0f / 78.84375f);
+        return 100.0f
+               * std::pow(std::max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f);
+    }
+
     bool HdrOutput::calibrationOff(Config* pConfig)
     {
         return pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough") == "off";
@@ -190,14 +198,46 @@ namespace vkBasalt
         // passthrough the game is expected to be set up for the display, so only what exceeds it is cut.
         const float contentPeak = m_passthrough ? peak : std::max(10.0f, peak) * white / 2.03f;
         // Same layout as the metrics the reduce shader writes; [5] contentPeakPq, [6] fastCompression, [7] highlightGain.
-        const float values[8] = {
-            white, peak, 1.0f, 0.0f, 0.0f, linearToPq(contentPeak), white * white / (4.0f * peak), highlight};
+        m_fixedMetrics = {white,    peak, 1.0f, 0.0f, 0.0f, linearToPq(contentPeak), white * white / (4.0f * peak),
+                          highlight};
         void* data = nullptr;
         VkResult result =
-            pLogicalDevice->vkd.MapMemory(pLogicalDevice->device, m_fixedMemory, 0, sizeof(values), 0, &data);
+            pLogicalDevice->vkd.MapMemory(pLogicalDevice->device, m_fixedMemory, 0, sizeof(m_fixedMetrics), 0, &data);
         ASSERT_VULKAN(result);
-        std::memcpy(data, values, sizeof(values));
+        std::memcpy(data, m_fixedMetrics.data(), sizeof(m_fixedMetrics));
         pLogicalDevice->vkd.UnmapMemory(pLogicalDevice->device, m_fixedMemory);
+    }
+
+    HdrStatus HdrOutput::status() const
+    {
+        using A = AutoHdrAnalyzer;
+        HdrStatus s;
+        if (m_analyzer) {
+            s = m_analyzer->status();
+            if (!s.ready) return s;
+        } else {
+            s.ready       = true;
+            s.nativeHdr   = m_nativeHdr;
+            s.passthrough = m_passthrough;
+            s.whitePoint  = m_fixedMetrics[A::TargetWhite] * 100.0f;
+            s.white       = s.whitePoint;
+            s.peak        = m_peakNits;
+            if (!m_nativeHdr) s.highlights = m_fixedMetrics[A::HighlightGain] * 100.0f;
+            s.highlightStrength = A::readHighlightStrength(m_pConfig);
+        }
+        const A::Metrics& m = m_analyzer ? m_analyzer->metrics() : m_fixedMetrics;
+
+        if (m_nativeHdr) {
+            // Only measured for the roll off
+            if (m_analyzer && !m_clipsHighlights) s.gamePeak = pqToLinear(m[A::ContentPeakPq]) * 100.0f;
+        } else {
+            // expandSdr in hdr_output.h for pure white
+            const float lifted = s.white + s.highlights;
+            s.shownWhite       = lifted * s.peak / (s.peak + std::max(s.white - s.peak, 0.0f));
+            if (m_toneMapperMode == kToneMapperFast)
+                s.shownWhite = std::min(s.shownWhite, lifted - m[A::FastCompression] * 100.0f);
+        }
+        return s;
     }
 
     VkDescriptorSetLayout HdrOutput::metricsSetLayout() const
