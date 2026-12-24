@@ -327,6 +327,14 @@ namespace
             .wm_capabilities  = nullptr};
         xdg_toplevel_add_listener(toplevel, &toplevelListener, nullptr);
         xdg_toplevel_set_title(toplevel, "vkbasalt-hdr-client");
+        // Like Wine, every output has to be one of the client's own. The compositor also announces the ones that others bound
+        // on this connection, and Wine crashes on those. The client binds none, so any is wrong.
+        static const wl_surface_listener outputListener = {
+            .enter = [](void*, wl_surface*, wl_output*) { die("FOREIGN OUTPUT: somebody bound a wl_output here"); },
+            .leave = [](void*, wl_surface*, wl_output*) {},
+            .preferred_buffer_scale     = nullptr, // not sent for version 4
+            .preferred_buffer_transform = nullptr};
+        wl_surface_add_listener(w.surface, &outputListener, nullptr);
         wl_surface_commit(w.surface);
         while (!w.configured)
             if (wl_display_roundtrip(w.display) < 0) die("display connection lost");

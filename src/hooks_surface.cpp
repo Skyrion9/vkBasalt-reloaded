@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <string>
 
 #define VK_USE_PLATFORM_WAYLAND_KHR
@@ -87,6 +88,8 @@ namespace vkBasalt
     }
 
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
+    static std::set<VkSurfaceKHR> g_waylandSurfaces; // guarded by globalLock
+
     VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateWaylandSurfaceKHR(
         VkInstance instance,
         const VkWaylandSurfaceCreateInfoKHR* pCreateInfo,
@@ -126,6 +129,7 @@ namespace vkBasalt
         if (fpCreateWaylandSurfaceKHR) {
             const VkResult result = fpCreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
             if (result == VK_SUCCESS && pCreateInfo) {
+                g_waylandSurfaces.insert(*pSurface);
                 const bool layerMayDescribe =
                     kdeLimitsThisProcess() && pConfig && pConfig->getOption<bool>("hdrDisplayFormat", true);
                 surfaceCreated(
@@ -216,6 +220,9 @@ namespace vkBasalt
         // Clean up platform surface tracking to prevent memory leaks and stale handle reuse
         g_surfaceMap.erase(surface);
         surfaceDestroyed(reinterpret_cast<uint64_t>(surface));
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+        if (g_waylandSurfaces.erase(surface) != 0 && g_waylandSurfaces.empty()) closeWaylandOutputs();
+#endif
 
         InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
         if (dispatchTable.DestroySurfaceKHR) {

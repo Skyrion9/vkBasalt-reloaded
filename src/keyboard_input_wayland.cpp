@@ -7,6 +7,7 @@
 #include <wayland-util.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include <xkbcommon/xkbcommon.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <imgui.h>
@@ -49,17 +50,6 @@ namespace vkBasalt
         struct wl_pointer* pointer    = nullptr;
         struct xkb_keymap* keymap_xkb = nullptr;
         struct xkb_state* state_xkb   = nullptr;
-        // Physical mode (wl_output) and logical size (xdg_output) of every output, to map surface coordinates to
-        // swapchain pixels. Bound on our own queue in both modes; nothing here touches the game's objects.
-        struct output_info
-        {
-            struct wl_output* output   = nullptr;
-            struct zxdg_output_v1* xdg = nullptr;
-            int32_t physicalWidth      = 0;
-            int32_t logicalWidth       = 0;
-        };
-        std::vector<std::unique_ptr<output_info>> outputs;
-        struct zxdg_output_manager_v1* xdg_output_manager = nullptr;
         std::set<xkb_keysym_t> wl_pressed_keys;
 
         float mouse_x = 0.0f, mouse_y = 0.0f;
@@ -84,12 +74,6 @@ namespace vkBasalt
             wl_pressed_keys.clear();
             if (relative_pointer) zwp_relative_pointer_v1_destroy(relative_pointer);
             if (relative_manager) zwp_relative_pointer_manager_v1_destroy(relative_manager);
-            for (auto& out : outputs) {
-                if (out->xdg) zxdg_output_v1_destroy(out->xdg);
-                if (out->output) wl_output_destroy(out->output);
-            }
-            outputs.clear();
-            if (xdg_output_manager) zxdg_output_manager_v1_destroy(xdg_output_manager);
             if (keyboard) wl_keyboard_destroy(keyboard);
             if (pointer) wl_pointer_destroy(pointer);
             if (seat) wl_seat_destroy(seat);
@@ -105,6 +89,28 @@ namespace vkBasalt
     // while the display is alive; at unload the objects are simply left to the exiting process.
     static std::map<struct wl_display*, wayland_display>& displays = *new std::map<struct wl_display*, wayland_display>();
     static int g_outputScale      = 1; // Tracks the maximum scale across all displays
+    static std::mutex g_waylandMutex;
+
+    // Physical mode (wl_output) and logical size (xdg_output) of every output, to map surface coordinates to swapchain
+    // pixels. On a connection of the layer: the compositor announces every wl_output a client has bound to the listeners of
+    // its surfaces (wl_surface.enter), and Wine takes ours for its own and writes into their user data.
+    struct output_info
+    {
+        struct wl_output* output   = nullptr;
+        struct zxdg_output_v1* xdg = nullptr;
+        int32_t physicalWidth      = 0;
+        int32_t logicalWidth       = 0;
+    };
+    struct output_connection
+    {
+        struct wl_display* display                        = nullptr;
+        struct wl_registry* registry                      = nullptr;
+        struct zxdg_output_manager_v1* xdg_output_manager = nullptr;
+        std::vector<std::unique_ptr<output_info>> outputs;
+        bool opened = false; // also after a failure, so it is not tried again every frame
+    };
+    // Never destroyed, like the input state: closeWaylandOutputs() does it with the last surface
+    static output_connection& g_outputs = *new output_connection();
 
     // Absolute motion older than this while relative motion keeps arriving means
     // the compositor is delivering relative only movement. Both streams share the compositor clock,
@@ -118,8 +124,7 @@ namespace vkBasalt
     }
     static void wl_output_mode(void* data, struct wl_output*, uint32_t flags, int32_t width, int32_t, int32_t)
     {
-        if (data && (flags & WL_OUTPUT_MODE_CURRENT))
-            static_cast<wayland_display::output_info*>(data)->physicalWidth = width;
+        if (data && (flags & WL_OUTPUT_MODE_CURRENT)) static_cast<output_info*>(data)->physicalWidth = width;
     }
     static void wl_output_done(void*, struct wl_output*) {}
     static void wl_output_scale(void*, struct wl_output*, int32_t factor)
@@ -140,7 +145,7 @@ namespace vkBasalt
     static void xdg_output_logical_position(void*, struct zxdg_output_v1*, int32_t, int32_t) {}
     static void xdg_output_logical_size(void* data, struct zxdg_output_v1*, int32_t width, int32_t)
     {
-        auto* out         = static_cast<wayland_display::output_info*>(data);
+        auto* out         = static_cast<output_info*>(data);
         out->logicalWidth = width;
         Logger::debug(
             "Wayland output: " + std::to_string(out->physicalWidth) + " px wide, " + std::to_string(width)
@@ -157,49 +162,107 @@ namespace vkBasalt
         .description      = xdg_output_description};
 
     // Outputs and the xdg_output manager can be announced in any order.
-    static void ensureXdgOutputs(wayland_display* wayland)
+    static void ensureXdgOutputs()
     {
-        if (!wayland->xdg_output_manager) return;
-        for (auto& out : wayland->outputs) {
+        if (!g_outputs.xdg_output_manager) return;
+        for (auto& out : g_outputs.outputs) {
             if (out->xdg) continue;
-            out->xdg = zxdg_output_manager_v1_get_xdg_output(wayland->xdg_output_manager, out->output);
+            out->xdg = zxdg_output_manager_v1_get_xdg_output(g_outputs.xdg_output_manager, out->output);
             zxdg_output_v1_add_listener(out->xdg, &xdg_output_listener, out.get());
         }
     }
 
+    static void
+    outputs_handle_global(void*, struct wl_registry* registry, uint32_t name, const char* interface, uint32_t version)
+    {
+        if (strcmp(interface, wl_output_interface.name) == 0) {
+            auto info    = std::make_unique<output_info>();
+            info->output = static_cast<struct wl_output*>(
+                wl_registry_bind(registry, name, &wl_output_interface, version < 4 ? version : 4));
+            wl_output_add_listener(info->output, &output_listener, info.get());
+            g_outputs.outputs.push_back(std::move(info));
+        } else if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0 && !g_outputs.xdg_output_manager) {
+            g_outputs.xdg_output_manager = static_cast<struct zxdg_output_manager_v1*>(
+                wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, version < 3 ? version : 3));
+        }
+        ensureXdgOutputs();
+    }
+    static void outputs_handle_global_remove(void*, struct wl_registry*, uint32_t) {}
+    static const struct wl_registry_listener outputs_registry_listener = {
+        .global = outputs_handle_global, .global_remove = outputs_handle_global_remove};
+
+    // Called with g_waylandMutex held. Waits for the compositor only, never for the game's event loop.
+    static void openWaylandOutputs()
+    {
+        if (g_outputs.opened) return;
+        g_outputs.opened  = true;
+        g_outputs.display = wl_display_connect(nullptr);
+        if (!g_outputs.display) return;
+        g_outputs.registry = wl_display_get_registry(g_outputs.display);
+        wl_registry_add_listener(g_outputs.registry, &outputs_registry_listener, nullptr);
+        wl_display_roundtrip(g_outputs.display); // the outputs
+        wl_display_roundtrip(g_outputs.display); // their sizes
+    }
+
+    // Takes size changes without waiting. Called with g_waylandMutex held.
+    static void updateWaylandOutputs()
+    {
+        struct wl_display* display = g_outputs.display;
+        if (!display) return;
+        while (wl_display_prepare_read(display) != 0)
+            if (wl_display_dispatch_pending(display) < 0) return;
+        wl_display_flush(display);
+        pollfd socket = {.fd = wl_display_get_fd(display), .events = POLLIN, .revents = 0};
+        if (poll(&socket, 1, 0) > 0)
+            wl_display_read_events(display);
+        else
+            wl_display_cancel_read(display);
+        wl_display_dispatch_pending(display);
+    }
+
+    void closeWaylandOutputs()
+    {
+        std::scoped_lock lock(g_waylandMutex);
+        for (auto& out : g_outputs.outputs) {
+            if (out->xdg) zxdg_output_v1_destroy(out->xdg);
+            wl_output_destroy(out->output);
+        }
+        if (g_outputs.xdg_output_manager) zxdg_output_manager_v1_destroy(g_outputs.xdg_output_manager);
+        if (g_outputs.registry) wl_registry_destroy(g_outputs.registry);
+        if (g_outputs.display) wl_display_disconnect(g_outputs.display);
+        g_outputs = {};
+    }
+
     float getWaylandPointerScale(float swapchainWidth)
     {
+        std::scoped_lock lock(g_waylandMutex);
+        updateWaylandOutputs();
         // A swapchain exactly as wide as an output (in pixels or in logical units) covers that output, so surface
         // coordinates span the output's logical width: 3840 px over 3072 logical units at 125% gives 1.25, a game
         // rendering at the logical 3072 gives 1.0. This holds whether or not the game honours the desktop scale.
-        for (const auto& [display, wayland] : displays) {
-            for (const auto& out : wayland.outputs) {
-                if (out->logicalWidth <= 0 || out->physicalWidth <= 0) continue;
-                const float w = swapchainWidth;
-                if (std::abs(w - static_cast<float>(out->physicalWidth)) <= 1.0f
-                    || std::abs(w - static_cast<float>(out->logicalWidth)) <= 1.0f) {
-                    return w / static_cast<float>(out->logicalWidth);
-                }
+        for (const auto& out : g_outputs.outputs) {
+            if (out->logicalWidth <= 0 || out->physicalWidth <= 0) continue;
+            const float w = swapchainWidth;
+            if (std::abs(w - static_cast<float>(out->physicalWidth)) <= 1.0f
+                || std::abs(w - static_cast<float>(out->logicalWidth)) <= 1.0f) {
+                return w / static_cast<float>(out->logicalWidth);
             }
         }
         // Windowed: assume the game renders at its output's density.
-        for (const auto& [display, wayland] : displays) {
-            for (const auto& out : wayland.outputs) {
-                if (out->logicalWidth > 0 && out->physicalWidth > 0)
-                    return static_cast<float>(out->physicalWidth) / static_cast<float>(out->logicalWidth);
-            }
+        for (const auto& out : g_outputs.outputs) {
+            if (out->logicalWidth > 0 && out->physicalWidth > 0)
+                return static_cast<float>(out->physicalWidth) / static_cast<float>(out->logicalWidth);
         }
         return 0.0f;
     }
 
     float getWaylandUIScale()
     {
+        std::scoped_lock lock(g_waylandMutex);
         // Outputs' physical / logical width once the compositor has reported them (fractional scaling).
-        for (const auto& [display, wayland] : displays) {
-            for (const auto& out : wayland.outputs) {
-                if (out->logicalWidth > 0 && out->physicalWidth > 0)
-                    return static_cast<float>(out->physicalWidth) / static_cast<float>(out->logicalWidth);
-            }
+        for (const auto& out : g_outputs.outputs) {
+            if (out->logicalWidth > 0 && out->physicalWidth > 0)
+                return static_cast<float>(out->physicalWidth) / static_cast<float>(out->logicalWidth);
         }
 
         // Until the sizes arrive: the integer wl_output scale, else 1.0. The overlay corrects an auto UI scale once
@@ -609,32 +672,15 @@ namespace vkBasalt
             wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland->relative_manager), wayland->queue);
             Logger::debug("Bound relative_pointer_manager");
         }
-        // Outputs are bound in Wine safe mode too: they are new objects on our own queue. The layer never creates
-        // objects on the game's own surface (a wp_fractional_scale_v1 there would collide with the one SDL3, GLFW,
-        // Chromium/CEF or Wine may own and kill the app's connection with a protocol error); the output sizes give
-        // the scale instead.
-        if (strcmp(interface, wl_output_interface.name) == 0) {
-            auto info    = std::make_unique<wayland_display::output_info>();
-            info->output = static_cast<struct wl_output*>(
-                wl_registry_bind(registry, name, &wl_output_interface, version < 4 ? version : 4));
-            wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(info->output), wayland->queue);
-            wl_output_add_listener(info->output, &output_listener, info.get());
-            wayland->outputs.push_back(std::move(info));
-            ensureXdgOutputs(wayland);
-        }
-        if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0 && !wayland->xdg_output_manager) {
-            wayland->xdg_output_manager = static_cast<struct zxdg_output_manager_v1*>(
-                wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, version < 3 ? version : 3));
-            wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(wayland->xdg_output_manager), wayland->queue);
-            ensureXdgOutputs(wayland);
-        }
+        // No wl_output here, see output_info. The layer also never creates objects on the game's own surface (a
+        // wp_fractional_scale_v1 there would collide with the one SDL3, GLFW, Chromium/CEF or Wine may own and kill the
+        // app's connection with a protocol error); the output sizes give the scale instead.
     }
 
     static void registry_handle_global_remove(void* data, struct wl_registry* registry, uint32_t name) {}
 
     static bool g_registryInitialized          = false;
     static struct wl_display* g_pendingDisplay = nullptr;
-    static std::mutex g_waylandMutex;
 
     void initWaylandInput(void* display_ptr, void* surface_ptr)
     {
@@ -709,6 +755,7 @@ namespace vkBasalt
     {
         std::scoped_lock lock(g_waylandMutex);
         if (!g_pendingDisplay) return;
+        openWaylandOutputs();
 
         if (isWineWaylandEnv()) {
             ensureWineSafeWaylandRegistry();
