@@ -8,6 +8,8 @@
 namespace vkBasalt
 {
     class OverlayManager;
+    struct LogicalDevice;
+    struct LogicalSwapchain;
 
     // Test only triggers driven by environment variables, checked once per presented frame (under globalLock) so
     // headless test scripts can reach paths that normally need a key press:
@@ -16,12 +18,26 @@ namespace vkBasalt
     //   VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=N open the overlay at frame N (Wayland, where no key can be sent)
     //   VKBASALT_TEST_HDR_DEBUG_EVERY=N       toggle the HDR debug pattern every N frames, like its checkbox
     //   VKBASALT_TEST_COUNT_SUBMITS=1         log the layer's own queue submits every 30 frames (countSubmitsForTest)
+    //   VKBASALT_TEST_PICTURE=FILE            replace the game's image before the first effect (recordTestPicture)
     // Each variable is read once; unset ones cost one compare per frame.
     void processTestHooks(uint64_t frameNumber, OverlayManager& overlayManager);
 
     // Test only: with VKBASALT_TEST_COUNT_SUBMITS set, replaces QueueSubmit in the layer's dispatch table with a counting version.
     // The game's submits don't pass through that table. Without the variable the table stays as it is, so it costs nothing.
     void countSubmitsForTest(DeviceDispatch& vkd);
+
+    // Test only: with VKBASALT_TEST_PICTURE set, copies that file over the game's image in front of the effects. It holds raw
+    // texels in the game's format and size, made by tools/test_picture.cpp. The game's image is in PRESENT_SRC_KHR before and
+    // after. Only called while a chain is recorded, so it costs nothing per frame.
+    void recordTestPicture(
+        LogicalDevice* pLogicalDevice,
+        const LogicalSwapchain* pLogicalSwapchain,
+        VkCommandBuffer commandBuffer,
+        uint32_t imageIndex);
+    // What the layer's images need for it, 0 without the hook
+    VkImageUsageFlags testPictureUsage();
+    // Before the device is destroyed
+    void destroyTestPicture(LogicalDevice* pLogicalDevice);
 
     // Test only: factor for the FP16 time of the FP16 test's run number run (from 0), 0 without the hook.
     float testFp16Scale(size_t run);

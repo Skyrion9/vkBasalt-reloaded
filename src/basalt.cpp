@@ -505,6 +505,7 @@ namespace vkBasalt
 
         LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
         if (pLogicalDevice->fp16Bench) pLogicalDevice->fp16Bench->releaseGpuResources(); // waits for its own fence
+        destroyTestPicture(pLogicalDevice);
         // Save pipeline cache to disk before destroying
         savePipelineCacheData(
             device, pLogicalDevice->vkd, pLogicalDevice->pipelineCache, pLogicalDevice->pipelineCachePath);

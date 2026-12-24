@@ -11,11 +11,13 @@
 // codes clamp at 100 nits, which hides every difference in brighter pixels. before.exr stays in sRGB codes, it is the
 // game's SDR image.
 //
+// --max-differing PERCENT: that share of the pixels may exceed --max-code-diff, for effects that are not deterministic.
+//
 // Exit status: 0 when every case stays within --max-code-diff, 1 otherwise or on missing files / mismatched
 // inputs, 2 on usage errors.
 //
 // Usage:
-//   vkbasalt-image-diff REF_DIR TEST_DIR [--hdr] [--max-code-diff N] [--bits 8|10] [--ignore-below N] [--heatmap DIR]
+//   vkbasalt-image-diff REF_DIR TEST_DIR [--hdr] [--max-code-diff N] [--max-differing PERCENT] [--bits 8|10] [--ignore-below N] [--heatmap DIR]
 //   vkbasalt-image-diff REF.exr TEST.exr [same options]
 
 #include <tinyexr.h>
@@ -39,10 +41,11 @@ namespace
     struct Options
     {
         std::string ref, test, heatmapDir;
-        int maxCodeDiff = 1;
-        int bits        = 8;
-        int ignoreBelow = 0;
-        bool hdr        = false;
+        int maxCodeDiff     = 1;
+        int bits            = 8;
+        int ignoreBelow     = 0;
+        bool hdr            = false;
+        double maxDiffering = 0.0; // percent of the pixels that may exceed maxCodeDiff
     };
 
     struct Image
@@ -111,7 +114,7 @@ namespace
         for (size_t i = 0; i < pixels; i++) {
             int pixelMax = 0;
             for (int c = 0; c < 3; c++) {
-                int d = std::abs(a.codes[i * 3 + c] - b.codes[i * 3 + c]);
+                int d    = std::abs(a.codes[i * 3 + c] - b.codes[i * 3 + c]);
                 pixelMax = std::max(pixelMax, d);
                 sumAbs += d;
                 sumSq += static_cast<double>(d) * d;
@@ -128,6 +131,12 @@ namespace
         return s;
     }
 
+    bool withinLimits(const Stats& s, const Options& o)
+    {
+        const auto over = std::ranges::count_if(s.perPixel, [&](uint8_t d) { return d > o.maxCodeDiff; });
+        return 100.0 * static_cast<double>(over) <= o.maxDiffering * static_cast<double>(s.perPixel.size());
+    }
+
     double psnr(double mse, int bits)
     {
         if (mse == 0.0) return std::numeric_limits<double>::infinity();
@@ -142,8 +151,8 @@ namespace
         std::ofstream out(path, std::ios::binary);
         out << "P6\n" << width << " " << height << "\n255\n";
         for (uint8_t d : s.perPixel) {
-            uint8_t px[3] = {static_cast<uint8_t>(std::min<int>(d, 4) * 255 / 4), static_cast<uint8_t>(d == 1 ? 96 : 0),
-                             0};
+            uint8_t px[3] = {
+                static_cast<uint8_t>(std::min<int>(d, 4) * 255 / 4), static_cast<uint8_t>(d == 1 ? 96 : 0), 0};
             out.write(reinterpret_cast<const char*>(px), 3);
         }
     }
@@ -167,13 +176,15 @@ namespace
         for (int i = 1; i < argc; i++) {
             std::string a = argv[i];
             auto next     = [&]() -> const char* { return (i + 1 < argc) ? argv[++i] : nullptr; };
-            if (a == "--max-code-diff" || a == "--bits" || a == "--ignore-below" || a == "--heatmap") {
+            if (a == "--max-code-diff" || a == "--bits" || a == "--ignore-below" || a == "--heatmap"
+                || a == "--max-differing") {
                 const char* v = next();
                 if (!v) return false;
                 if (a == "--max-code-diff") o.maxCodeDiff = std::atoi(v);
                 if (a == "--bits") o.bits = std::atoi(v);
                 if (a == "--ignore-below") o.ignoreBelow = std::atoi(v);
                 if (a == "--heatmap") o.heatmapDir = v;
+                if (a == "--max-differing") o.maxDiffering = std::atof(v);
             } else if (a == "--hdr") {
                 o.hdr = true;
             } else if (a == "-h" || a == "--help" || a.rfind("--", 0) == 0) {
@@ -196,7 +207,8 @@ int main(int argc, char** argv)
     if (!parseArgs(argc, argv, o)) {
         std::fprintf(
             stderr,
-            "usage: %s REF TEST [--hdr] [--max-code-diff N] [--bits 8|10] [--ignore-below N] [--heatmap DIR]\n"
+            "usage: %s REF TEST [--hdr] [--max-code-diff N] [--max-differing PERCENT] [--bits 8|10] [--ignore-below N] "
+            "[--heatmap DIR]\n"
             "  REF/TEST are capture directories from test_perf.sh --capture, or two .exr files.\n"
             "  --hdr compares after.exr in 10 bit PQ codes, use it for autoHdr=on captures.\n",
             argv[0]);
@@ -211,9 +223,10 @@ int main(int argc, char** argv)
             std::printf("\nFAIL\n");
             return 1;
         }
-        bool ok = s->maxDiff <= o.maxCodeDiff;
-        std::printf("%s max %d  mean %.4f  differing %.3f%%  >%d: %.3f%%  PSNR %.2f dB\n", ok ? "OK  " : "FAIL",
-                    s->maxDiff, s->meanDiff, s->differingPct, o.ignoreBelow, s->aboveIgnPct, psnr(s->mse, o.bits));
+        bool ok = withinLimits(*s, o);
+        std::printf(
+            "%s max %d  mean %.4f  differing %.3f%%  >%d: %.3f%%  PSNR %.2f dB\n", ok ? "OK  " : "FAIL", s->maxDiff,
+            s->meanDiff, s->differingPct, o.ignoreBelow, s->aboveIgnPct, psnr(s->mse, o.bits));
         if (!o.heatmapDir.empty()) {
             auto img = loadCodes(o.ref, o.bits, o.hdr);
             if (img) writeHeatmap(*s, img->width, img->height, fs::path(o.heatmapDir) / "diff.ppm");
@@ -234,8 +247,9 @@ int main(int argc, char** argv)
     }
 
     bool failed = false;
-    std::printf("%-24s %-7s %4s %8s %9s %8s %9s\n", "case", "input", "max", "mean", "differ%",
-                (">" + std::to_string(o.ignoreBelow) + "%").c_str(), "PSNR dB");
+    std::printf(
+        "%-24s %-7s %4s %8s %9s %8s %9s\n", "case", "input", "max", "mean", "differ%",
+        (">" + std::to_string(o.ignoreBelow) + "%").c_str(), "PSNR dB");
     for (const auto& c : cases) {
         fs::path rDir = fs::path(o.ref) / c, tDir = fs::path(o.test) / c;
         if (!fs::is_regular_file(rDir / "after.exr") || !fs::is_regular_file(tDir / "after.exr")) {
@@ -258,10 +272,11 @@ int main(int argc, char** argv)
             failed = true;
             continue;
         }
-        bool bad = s->maxDiff > o.maxCodeDiff || input == "DIFFERS";
+        bool bad = !withinLimits(*s, o) || input == "DIFFERS";
         failed |= bad;
-        std::printf("%4d %8.4f %9.3f %8.3f %9.2f%s\n", s->maxDiff, s->meanDiff, s->differingPct, s->aboveIgnPct,
-                    psnr(s->mse, o.bits), bad ? "  FAIL" : "");
+        std::printf(
+            "%4d %8.4f %9.3f %8.3f %9.2f%s\n", s->maxDiff, s->meanDiff, s->differingPct, s->aboveIgnPct,
+            psnr(s->mse, o.bits), bad ? "  FAIL" : "");
         if (!o.heatmapDir.empty()) {
             auto img = loadCodes((rDir / "after.exr").string(), o.bits, o.hdr);
             if (img) writeHeatmap(*s, img->width, img->height, fs::path(o.heatmapDir) / (c + ".ppm"));
@@ -270,8 +285,8 @@ int main(int argc, char** argv)
 
     std::printf("\n");
     if (failed) {
-        std::printf("FAIL: differences above %d code value(s), missing captures or mismatched inputs.\n",
-                    o.maxCodeDiff);
+        std::printf(
+            "FAIL: differences above %d code value(s), missing captures or mismatched inputs.\n", o.maxCodeDiff);
         return 1;
     }
     std::printf("OK: all cases within %d code value(s).\n", o.maxCodeDiff);

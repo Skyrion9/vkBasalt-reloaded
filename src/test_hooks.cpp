@@ -2,12 +2,19 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "buffer.hpp"
+#include "format.hpp"
 #include "layer_globals.hpp"
 #include "logger.hpp"
+#include "logical_device.hpp"
+#include "logical_swapchain.hpp"
 #include "overlay_manager.hpp"
 
 namespace vkBasalt
@@ -23,6 +30,42 @@ namespace vkBasalt
         {
             s_submits.fetch_add(1, std::memory_order_relaxed);
             return s_realQueueSubmit(queue, submitCount, pSubmits, fence);
+        }
+
+        struct TestPicture
+        {
+            LogicalDevice* pLogicalDevice = nullptr; // the one that owns the buffer
+            VkBuffer buffer               = VK_NULL_HANDLE;
+            VkDeviceMemory memory         = VK_NULL_HANDLE;
+            size_t size                   = 0;
+        };
+        TestPicture s_picture; // under globalLock like all recording
+
+        const char* testPicturePath()
+        {
+            static const char* const s_path = std::getenv("VKBASALT_TEST_PICTURE");
+            return s_path;
+        }
+
+        void loadTestPicture(LogicalDevice* pLogicalDevice, const char* path)
+        {
+            std::ifstream file(path, std::ios::binary);
+            const std::vector<char> texels{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+            if (texels.empty()) {
+                Logger::err(std::string("Test picture: cannot read ") + path);
+                return;
+            }
+            createBuffer(
+                pLogicalDevice, texels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s_picture.buffer,
+                s_picture.memory);
+            void* mapped = nullptr;
+            if (pLogicalDevice->vkd.MapMemory(pLogicalDevice->device, s_picture.memory, 0, VK_WHOLE_SIZE, 0, &mapped)
+                != VK_SUCCESS)
+                return;
+            std::memcpy(mapped, texels.data(), texels.size());
+            pLogicalDevice->vkd.UnmapMemory(pLogicalDevice->device, s_picture.memory);
+            s_picture.size = texels.size();
         }
     } // namespace
 
@@ -79,6 +122,77 @@ namespace vkBasalt
                 "Test: " + std::to_string(s_submits.exchange(0)) + " submits in " + std::to_string(kSubmitWindow)
                 + " frames");
         }
+    }
+
+    void recordTestPicture(
+        LogicalDevice* pLogicalDevice,
+        const LogicalSwapchain* pLogicalSwapchain,
+        VkCommandBuffer commandBuffer,
+        uint32_t imageIndex)
+    {
+        const char* const path = testPicturePath();
+        if (!path || !pLogicalSwapchain || imageIndex >= pLogicalSwapchain->fakeImages.size()) return;
+        if (!s_picture.pLogicalDevice) {
+            s_picture.pLogicalDevice = pLogicalDevice;
+            loadTestPicture(pLogicalDevice, path);
+        }
+        const VkExtent2D extent = pLogicalSwapchain->imageExtent;
+        const size_t needed =
+            static_cast<size_t>(extent.width) * extent.height * getBytesPerPixel(pLogicalSwapchain->sourceFormat);
+        if (s_picture.pLogicalDevice != pLogicalDevice || s_picture.size != needed) {
+            if (imageIndex == 0) {
+                Logger::warn(
+                    "Test picture: has " + std::to_string(s_picture.size) + " bytes, this swapchain needs "
+                    + std::to_string(needed));
+            }
+            return;
+        }
+
+        VkImageMemoryBarrier barrier = {
+            .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .srcAccessMask       = VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image               = pLogicalSwapchain->fakeImages[imageIndex],
+            .subresourceRange    = {
+                .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel   = 0,
+                .levelCount     = 1,
+                .baseArrayLayer = 0,
+                .layerCount     = 1}};
+        pLogicalDevice->vkd.CmdPipelineBarrier(
+            commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+            nullptr, 1, &barrier);
+        const VkBufferImageCopy region = {
+            .imageSubresource =
+                {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
+            .imageExtent = {extent.width, extent.height, 1}};
+        pLogicalDevice->vkd.CmdCopyBufferToImage(
+            commandBuffer, s_picture.buffer, barrier.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        barrier.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout     = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        pLogicalDevice->vkd.CmdPipelineBarrier(
+            commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
+            nullptr, 1, &barrier);
+        if (imageIndex == 0) Logger::debug("Test picture: replaces the game's image");
+    }
+
+    VkImageUsageFlags testPictureUsage()
+    {
+        return testPicturePath() ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0;
+    }
+
+    void destroyTestPicture(LogicalDevice* pLogicalDevice)
+    {
+        if (s_picture.pLogicalDevice != pLogicalDevice) return;
+        if (s_picture.buffer) pLogicalDevice->vkd.DestroyBuffer(pLogicalDevice->device, s_picture.buffer, nullptr);
+        if (s_picture.memory) pLogicalDevice->vkd.FreeMemory(pLogicalDevice->device, s_picture.memory, nullptr);
+        s_picture = {};
     }
 
     float testFp16Scale(size_t run)

@@ -11,6 +11,7 @@
 #include "format.hpp"
 #include "vulkan_include.hpp"
 #include "fake_image_tracker.hpp"
+#include "test_hooks.hpp"
 
 namespace vkBasalt
 {
@@ -50,7 +51,7 @@ namespace vkBasalt
         imageCreateInfo.tiling                = VK_IMAGE_TILING_OPTIMAL;
         imageCreateInfo.usage                 = swapchainCreateInfo.imageUsage | VK_IMAGE_USAGE_SAMPLED_BIT
                                                 | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                                                | (needsStorage ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
+                                                | (needsStorage ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | testPictureUsage();
         imageCreateInfo.sharingMode           = swapchainCreateInfo.imageSharingMode;
         imageCreateInfo.queueFamilyIndexCount = swapchainCreateInfo.queueFamilyIndexCount;
         imageCreateInfo.pQueueFamilyIndices   = swapchainCreateInfo.pQueueFamilyIndices;

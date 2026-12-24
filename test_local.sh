@@ -26,3 +26,8 @@ export VK_IMPLICIT_LAYER_PATH="$LAYER_DIR"
 if [ -x "$BUILD_DIR/tools/vkbasalt-hdr-client" ] && [ "${VKBASALT_TEST_WSI:-auto}" != x11 ]; then
     ${VKBASALT_TEST_OUT:+env VKBASALT_TEST_OUT="$VKBASALT_TEST_OUT/hdr_formats"} ./test_hdr_formats.sh "$BUILD_DIR"
 fi
+
+# Every effect on black, white, saturated and detailed pictures
+if [ -x "$BUILD_DIR/tools/vkbasalt-test-picture" ]; then
+    ${VKBASALT_TEST_OUT:+env VKBASALT_TEST_OUT="$VKBASALT_TEST_OUT/pictures"} ./test_pictures.sh "$BUILD_DIR"
+fi

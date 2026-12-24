@@ -4,6 +4,12 @@ executable('vkbasalt-image-diff',
     dependencies: [subproject('tinyexr').get_variable('tinyexr_dep')],
     install: false)
 
+# Pictures for test_pictures.sh. Vulkan is only needed for the format names.
+executable('vkbasalt-test-picture',
+    'test_picture.cpp',
+    dependencies: [subproject('tinyexr').get_variable('tinyexr_dep'), dependency('vulkan').partial_dependency(compile_args: true, includes: true)],
+    install: false)
+
 # Test game for test_hdr_formats.sh
 if color_management_args.length() > 0
 xdg_shell_xml = wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml'

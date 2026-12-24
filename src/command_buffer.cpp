@@ -13,6 +13,7 @@
 #include "util.hpp"
 #include "vulkan_include.hpp"
 #include "compute_pass.hpp"
+#include "test_hooks.hpp"
 
 namespace vkBasalt
 {
@@ -144,6 +145,8 @@ namespace vkBasalt
                     VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, // Don't need catch all flags.
                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &memoryBarrier);
             }
+
+            if (!effects.empty()) recordTestPicture(pLogicalDevice, pLogicalSwapchain, commandBuffers[i], i);
 
             for (size_t ei = 0; ei < effects.size(); ei++) {
                 Logger::debug("before applying effect " + convertToString(effects[ei]));
