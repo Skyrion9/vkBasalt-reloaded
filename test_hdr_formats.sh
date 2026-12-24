@@ -179,6 +179,29 @@ for source in sdr8 sdr8srgb sdr10r pq scrgb; do
 done
 pattern pattern_hlg hlg hlg 1000 "${BASE}effects=\n"
 
+echo "=== Screenshots before the effects ==="
+# The picture without effects has to be the game's own whatever the chain does with its image. cas is the reference, it only
+# reads it. CMAA2 writes into it, and so does every third effect.
+DIFF="$BUILD_DIR/tools/vkbasalt-image-diff"
+for source in sdr8 pq scrgb; do
+    reference=""
+    for effects in cas cmaa2 cas:cmaa2 cas:fxaa:cas; do
+        name="before_${source}_${effects//:/_}"
+        run_game "$name" "${BASE}screenshotBeforeAfter=true\neffects=$effects\n" "" $source:45
+        problem="$(run_problem)"
+        shot="$(find "$DIR/shot" -name '*_before_*.exr' | head -1)"
+        [ -n "$shot" ] || problem="${problem:-no capture}"
+        if [ -z "$problem" ] && [ $source != sdr8 ]; then
+            result="$("$CLIENT" check $source $source 10000 "$WHITE" "$shot")" || problem="$result"
+        fi
+        if [ -z "$problem" ] && [ -n "$reference" ]; then
+            result="$("$DIFF" "$reference" "$shot" --max-code-diff 0)" || problem="$result"
+        fi
+        reference="${reference:-$shot}"
+        report "$name" "$problem"
+    done
+done
+
 echo "=== Games in Wine versions that describe HDR surfaces themselves ==="
 for wine in --wine --wine-fallback; do
     # Wine stays out of it, because the layer hides the entries it looks for

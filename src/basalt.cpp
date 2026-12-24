@@ -1341,7 +1341,10 @@ namespace vkBasalt
         auto takeScreenshot = [&](LogicalSwapchain* pSwapchain, VkSwapchainKHR swapchain, uint32_t index,
                                   bool overlayDrawn) {
             // The overlay's own button closes it, but it is still in this frame's image. The next one is clean.
-            if (overlayDrawn && !g_overlayManager.isOverlayOpen(swapchain)) return;
+            if (overlayDrawn && !g_overlayManager.isOverlayOpen(swapchain)) {
+                dropBeforeCopy();
+                return;
+            }
             g_triggerScreenshot = false;
 
             // Of the image's two semaphores one is waited on by the present, the other one is free: the overlay either did not
@@ -1352,13 +1355,13 @@ namespace vkBasalt
             if (freeSemaphore != VK_NULL_HANDLE
                 && captureScreenshot(
                     pLogicalDevice.get(), pSwapchain, index, presentSemaphore, freeSemaphore,
-                    pConfig->getOption<bool>("screenshotBeforeAfter", false),
                     pConfig->getOption<std::string>("screenshotPath", ""),
                     pConfig->getOption<std::string>("screenshotFormat", "png"),
                     pConfig->getOption<int>("screenshotQuality", 95),
                     resolveWhiteNits(pConfig.get(), !pSwapchain->autoHdrActive))) {
                 presentSemaphore = freeSemaphore;
             }
+            dropBeforeCopy(); // still there only when the capture failed
             g_overlayManager.reopenAfterScreenshot();
         };
 
@@ -1518,6 +1521,18 @@ namespace vkBasalt
             submitInfo.pCommandBuffers      = useEffectChain     ? &(pLogicalSwapchain->commandBuffersEffect[index])
                                               : useNoEffectChain ? &(pLogicalSwapchain->commandBuffersNoEffect[index])
                                                                  : nullptr;
+
+            const bool screenshotRequested = g_triggerScreenshot.load();
+            VkCommandBuffer copyThenChain[2]; // only for the frame of a screenshot with a picture before the effects
+            if (screenshotRequested && submitInfo.commandBufferCount == 1
+                && pConfig->getOption<bool>("screenshotBeforeAfter", false)) {
+                copyThenChain[0] = copyBeforeEffects(pLogicalDevice.get(), pLogicalSwapchain, index);
+                copyThenChain[1] = submitInfo.pCommandBuffers[0];
+                if (copyThenChain[0] != VK_NULL_HANDLE) {
+                    submitInfo.commandBufferCount = 2;
+                    submitInfo.pCommandBuffers    = copyThenChain;
+                }
+            }
             submitInfo.signalSemaphoreCount = 1;
             submitInfo.pSignalSemaphores    = &(pLogicalSwapchain->semaphores[index]);
 
@@ -1543,7 +1558,8 @@ namespace vkBasalt
             if (overlayDrawn) {
                 presentSemaphores[presentSemCount - 1] = g_overlayManager.getOverlaySemaphore(swapchain, index);
             }
-            if (g_triggerScreenshot.load()) takeScreenshot(pLogicalSwapchain, swapchain, index, overlayDrawn);
+            // One requested since the submit waits for the next frame, which can copy the game's image first
+            if (screenshotRequested) takeScreenshot(pLogicalSwapchain, swapchain, index, overlayDrawn);
         }
 
         // Submitted after everything else on the same queue, so it never delays this frame. It only adds one CrystalClear pass

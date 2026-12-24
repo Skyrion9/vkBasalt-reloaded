@@ -38,6 +38,8 @@ namespace vkBasalt
             VkDeviceMemory bufferMemory       = VK_NULL_HANDLE;
             VkDeviceMemory bufferMemoryBefore = VK_NULL_HANDLE;
             VkDeviceSize bufferSize           = 0;
+            VkDeviceSize bufferSizeBefore     = 0; // the game's format can be larger than the presented one
+            VkCommandBuffer cmdBufBefore      = VK_NULL_HANDLE;
             uint32_t width                    = 0;
             uint32_t height                   = 0;
             bool saveBefore                   = false;
@@ -53,6 +55,19 @@ namespace vkBasalt
         };
 
         PendingScreenshot g_pending;
+
+        // The game's image, copied ahead of the effect chain. captureScreenshot takes it over in the same frame.
+        struct BeforeCopy
+        {
+            LogicalDevice* device             = nullptr;
+            const LogicalSwapchain* swapchain = nullptr;
+            VkCommandBuffer cmdBuf            = VK_NULL_HANDLE;
+            VkBuffer buffer                   = VK_NULL_HANDLE;
+            VkDeviceMemory memory             = VK_NULL_HANDLE;
+            VkDeviceSize size                 = 0;
+        };
+        BeforeCopy g_before;
+
         // Leaked on purpose: destroying a future waits, and static destructors run too late for that
         auto& g_writers = *new std::vector<std::future<void>>();
 
@@ -341,7 +356,147 @@ namespace vkBasalt
             }
         }
 
+        bool createReadbackBuffer(LogicalDevice* pDevice, VkDeviceSize size, VkBuffer& buffer, VkDeviceMemory& memory)
+        {
+            const VkBufferCreateInfo bufferInfo = {
+                .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .size        = size,
+                .usage       = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+            if (pDevice->vkd.CreateBuffer(pDevice->device, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
+                Logger::err("Screenshot: Failed to create staging buffer");
+                buffer = VK_NULL_HANDLE;
+                return false;
+            }
+
+            VkMemoryRequirements memReqs;
+            pDevice->vkd.GetBufferMemoryRequirements(pDevice->device, buffer, &memReqs);
+            const VkMemoryAllocateInfo allocInfo = {
+                .sType          = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                .allocationSize = memReqs.size,
+                .memoryTypeIndex =
+                    findMemoryType(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)};
+            if (allocInfo.memoryTypeIndex == kNoMemoryType
+                || pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
+                Logger::err("Screenshot: Failed to allocate staging buffer memory");
+                pDevice->vkd.DestroyBuffer(pDevice->device, buffer, nullptr);
+                buffer = VK_NULL_HANDLE;
+                memory = VK_NULL_HANDLE;
+                return false;
+            }
+            pDevice->vkd.BindBufferMemory(pDevice->device, buffer, memory, 0);
+            return true;
+        }
+
+        VkCommandBuffer beginCopyCommands(LogicalDevice* pDevice)
+        {
+            const VkCommandBufferAllocateInfo allocInfo = {
+                .sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                .commandPool        = pDevice->commandPool,
+                .level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                .commandBufferCount = 1};
+            VkCommandBuffer cmdBuf = VK_NULL_HANDLE;
+            if (pDevice->vkd.AllocateCommandBuffers(pDevice->device, &allocInfo, &cmdBuf) != VK_SUCCESS) {
+                Logger::err("Screenshot: Failed to allocate command buffer");
+                return VK_NULL_HANDLE;
+            }
+            // Command buffers are dispatchable: layers below this one (validation, capture tools) look them up by
+            // the loader dispatch pointer, which a layer allocated handle only gets when the layer copies it in.
+            initializeDispatchTable(cmdBuf, pDevice->device);
+
+            const VkCommandBufferBeginInfo beginInfo = {
+                .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+            pDevice->vkd.BeginCommandBuffer(cmdBuf, &beginInfo);
+            return cmdBuf;
+        }
+
+        // The image is in PRESENT_SRC before and after. nextStage and nextAccess: what has to wait for the copy.
+        void recordCopy(
+            LogicalDevice* pDevice,
+            VkCommandBuffer cmdBuf,
+            VkImage srcImage,
+            VkBuffer dstBuffer,
+            VkExtent2D extent,
+            VkPipelineStageFlags nextStage,
+            VkAccessFlags nextAccess)
+        {
+            VkImageMemoryBarrier barrier = {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .srcAccessMask =
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT,
+                .dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT,
+                .oldLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                .newLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image               = srcImage,
+                .subresourceRange    = {
+                    .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .baseMipLevel   = 0,
+                    .levelCount     = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount     = 1}};
+            pDevice->vkd.CmdPipelineBarrier(
+                cmdBuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
+                1, &barrier);
+
+            const VkBufferImageCopy region = {
+                .imageSubresource =
+                    {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
+                .imageExtent = {.width = extent.width, .height = extent.height, .depth = 1}};
+            pDevice->vkd.CmdCopyImageToBuffer(
+                cmdBuf, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstBuffer, 1, &region);
+
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            barrier.dstAccessMask = nextAccess;
+            barrier.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            barrier.newLayout     = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            pDevice->vkd.CmdPipelineBarrier(
+                cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, nextStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        }
+
     } // namespace
+
+    VkCommandBuffer copyBeforeEffects(LogicalDevice* pDevice, const LogicalSwapchain* pSwapchain, uint32_t imageIndex)
+    {
+        if (g_pending.active || imageIndex >= pSwapchain->fakeImages.size()) return VK_NULL_HANDLE;
+        dropBeforeCopy();
+
+        BeforeCopy copy;
+        copy.device             = pDevice;
+        copy.swapchain          = pSwapchain;
+        const VkExtent2D extent = pSwapchain->imageExtent;
+        copy.size =
+            static_cast<VkDeviceSize>(extent.width) * extent.height * getBytesPerPixel(pSwapchain->sourceFormat);
+        if (!createReadbackBuffer(pDevice, copy.size, copy.buffer, copy.memory)) return VK_NULL_HANDLE;
+        copy.cmdBuf = beginCopyCommands(pDevice);
+        if (copy.cmdBuf != VK_NULL_HANDLE) {
+            // Whatever effect comes first waits for the image with stages of its own
+            recordCopy(
+                pDevice, copy.cmdBuf, pSwapchain->fakeImages[imageIndex], copy.buffer, extent,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+            pDevice->vkd.EndCommandBuffer(copy.cmdBuf);
+        } else {
+            pDevice->vkd.DestroyBuffer(pDevice->device, copy.buffer, nullptr);
+            pDevice->vkd.FreeMemory(pDevice->device, copy.memory, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        g_before = copy;
+        return copy.cmdBuf;
+    }
+
+    void dropBeforeCopy()
+    {
+        if (!g_before.device) return;
+        LogicalDevice* pDevice = g_before.device;
+        // Rare: the copy was submitted, but no screenshot followed in its frame
+        pDevice->vkd.QueueWaitIdle(pDevice->queue);
+        pDevice->vkd.FreeCommandBuffers(pDevice->device, pDevice->commandPool, 1, &g_before.cmdBuf);
+        pDevice->vkd.DestroyBuffer(pDevice->device, g_before.buffer, nullptr);
+        pDevice->vkd.FreeMemory(pDevice->device, g_before.memory, nullptr);
+        g_before = BeforeCopy{};
+    }
 
     bool hasPendingScreenshot()
     {
@@ -354,7 +509,6 @@ namespace vkBasalt
         uint32_t imageIndex,
         VkSemaphore waitSemaphore,
         VkSemaphore signalSemaphore,
-        bool saveBeforeAfter,
         const std::string& outputPath,
         const std::string& format,
         int quality,
@@ -392,159 +546,18 @@ namespace vkBasalt
                 pDevice->vkd.FreeMemory(pDevice->device, g_pending.bufferMemory, nullptr);
                 g_pending.bufferMemory = VK_NULL_HANDLE;
             }
-            if (g_pending.stagingBufferBefore != VK_NULL_HANDLE) {
-                pDevice->vkd.DestroyBuffer(pDevice->device, g_pending.stagingBufferBefore, nullptr);
-                g_pending.stagingBufferBefore = VK_NULL_HANDLE;
-            }
-            if (g_pending.bufferMemoryBefore != VK_NULL_HANDLE) {
-                pDevice->vkd.FreeMemory(pDevice->device, g_pending.bufferMemoryBefore, nullptr);
-                g_pending.bufferMemoryBefore = VK_NULL_HANDLE;
-            }
         };
 
-        VkBufferCreateInfo bufferInfo = {};
-        bufferInfo.sType              = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bufferInfo.size               = bufferSize;
-        bufferInfo.usage              = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        bufferInfo.sharingMode        = VK_SHARING_MODE_EXCLUSIVE;
+        if (!createReadbackBuffer(pDevice, bufferSize, g_pending.stagingBuffer, g_pending.bufferMemory)) return false;
 
-        if (pDevice->vkd.CreateBuffer(pDevice->device, &bufferInfo, nullptr, &g_pending.stagingBuffer) != VK_SUCCESS) {
-            Logger::err("Screenshot: Failed to create staging buffer");
-            return false;
-        }
-
-        VkMemoryRequirements memReqs;
-        pDevice->vkd.GetBufferMemoryRequirements(pDevice->device, g_pending.stagingBuffer, &memReqs);
-
-        VkMemoryAllocateInfo allocInfo = {};
-        allocInfo.sType                = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocInfo.allocationSize       = memReqs.size;
-        allocInfo.memoryTypeIndex =
-            findMemoryType(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-        if (allocInfo.memoryTypeIndex == kNoMemoryType) {
-            Logger::err("Screenshot: no host visible memory type for staging buffer");
+        VkCommandBuffer cmdBuf = beginCopyCommands(pDevice);
+        if (cmdBuf == VK_NULL_HANDLE) {
             cleanupPending();
             return false;
         }
-        if (pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &g_pending.bufferMemory) != VK_SUCCESS) {
-            Logger::err("Screenshot: Failed to allocate staging buffer memory");
-            cleanupPending();
-            return false;
-        }
-        pDevice->vkd.BindBufferMemory(pDevice->device, g_pending.stagingBuffer, g_pending.bufferMemory, 0);
-
-        bool needBefore     = saveBeforeAfter;
-        VkImage beforeImage = VK_NULL_HANDLE;
-        if (!pSwapchain->fakeImages.empty() && imageIndex < pSwapchain->fakeImages.size()) {
-            beforeImage = pSwapchain->fakeImages[imageIndex];
-        } else {
-            beforeImage = pSwapchain->images[imageIndex];
-        }
-
-        if (needBefore && beforeImage == pSwapchain->images[imageIndex]) {
-            needBefore = false;
-        }
-
-        if (needBefore) {
-            if (pDevice->vkd.CreateBuffer(pDevice->device, &bufferInfo, nullptr, &g_pending.stagingBufferBefore)
-                == VK_SUCCESS) {
-                VkMemoryRequirements memReqsBefore;
-                pDevice->vkd.GetBufferMemoryRequirements(
-                    pDevice->device, g_pending.stagingBufferBefore, &memReqsBefore);
-                allocInfo.allocationSize  = memReqsBefore.size;
-                allocInfo.memoryTypeIndex =
-                    findMemoryType(pDevice, memReqsBefore.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-                if (allocInfo.memoryTypeIndex != kNoMemoryType
-                    && pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &g_pending.bufferMemoryBefore)
-                           == VK_SUCCESS) {
-                    pDevice->vkd.BindBufferMemory(
-                        pDevice->device, g_pending.stagingBufferBefore, g_pending.bufferMemoryBefore, 0);
-                } else {
-                    pDevice->vkd.DestroyBuffer(pDevice->device, g_pending.stagingBufferBefore, nullptr);
-                    g_pending.stagingBufferBefore = VK_NULL_HANDLE;
-                    needBefore                    = false;
-                }
-            } else {
-                needBefore = false;
-            }
-        }
-
-        // Record command buffer
-        VkCommandBufferAllocateInfo cmdAllocInfo = {};
-        cmdAllocInfo.sType                       = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        cmdAllocInfo.commandPool                 = pDevice->commandPool;
-        cmdAllocInfo.level                       = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        cmdAllocInfo.commandBufferCount          = 1;
-
-        VkCommandBuffer cmdBuf = VK_NULL_HANDLE;
-        if (pDevice->vkd.AllocateCommandBuffers(pDevice->device, &cmdAllocInfo, &cmdBuf) != VK_SUCCESS
-            || cmdBuf == VK_NULL_HANDLE) {
-            Logger::err("Screenshot: Failed to allocate command buffer");
-            cleanupPending();
-            return false;
-        }
-        // Command buffers are dispatchable: layers below this one (validation, capture tools) look them up by
-        // the loader dispatch pointer, which a layer allocated handle only gets when the layer copies it in.
-        initializeDispatchTable(cmdBuf, pDevice->device);
-
-        VkCommandBufferBeginInfo beginInfo = {};
-        beginInfo.sType                    = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags                    = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        pDevice->vkd.BeginCommandBuffer(cmdBuf, &beginInfo);
-
-        VkBufferImageCopy region = {};
-        region.bufferOffset      = 0;
-        region.bufferRowLength   = 0;
-        region.bufferImageHeight = 0;
-        region.imageSubresource  = {
-            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1};
-        region.imageOffset = {.x = 0, .y = 0, .z = 0};
-        region.imageExtent = {.width = extent.width, .height = extent.height, .depth = 1};
-
-        // Copy after image (post processed)
-        auto recordCopy = [&](VkImage srcImage, VkBuffer dstBuffer) {
-            VkImageMemoryBarrier toTransfer = {};
-            toTransfer.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            toTransfer.srcAccessMask =
-                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
-            toTransfer.dstAccessMask    = VK_ACCESS_TRANSFER_READ_BIT;
-            toTransfer.oldLayout        = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-            toTransfer.newLayout        = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            toTransfer.image            = srcImage;
-            toTransfer.subresourceRange = {
-                .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-                .baseMipLevel   = 0,
-                .levelCount     = 1,
-                .baseArrayLayer = 0,
-                .layerCount     = 1};
-            pDevice->vkd.CmdPipelineBarrier(
-                cmdBuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
-                1, &toTransfer);
-            pDevice->vkd.CmdCopyImageToBuffer(
-                cmdBuf, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstBuffer, 1, &region);
-            VkImageMemoryBarrier toPresent = {};
-            toPresent.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            toPresent.srcAccessMask        = VK_ACCESS_TRANSFER_READ_BIT;
-            toPresent.dstAccessMask        = VK_ACCESS_MEMORY_READ_BIT;
-            toPresent.oldLayout            = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            toPresent.newLayout            = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-            toPresent.image                = srcImage;
-            toPresent.subresourceRange     = {
-                .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-                .baseMipLevel   = 0,
-                .levelCount     = 1,
-                .baseArrayLayer = 0,
-                .layerCount     = 1};
-            pDevice->vkd.CmdPipelineBarrier(
-                cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
-                1, &toPresent);
-        };
-
-        recordCopy(pSwapchain->images[imageIndex], g_pending.stagingBuffer);
-        if (needBefore) {
-            recordCopy(beforeImage, g_pending.stagingBufferBefore);
-        }
-
+        recordCopy(
+            pDevice, cmdBuf, pSwapchain->images[imageIndex], g_pending.stagingBuffer, extent,
+            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_ACCESS_MEMORY_READ_BIT);
         pDevice->vkd.EndCommandBuffer(cmdBuf);
 
         VkFenceCreateInfo fenceInfo = {};
@@ -582,7 +595,15 @@ namespace vkBasalt
         g_pending.bufferSize = bufferSize;
         g_pending.width      = extent.width;
         g_pending.height     = extent.height;
-        g_pending.saveBefore = needBefore;
+        // Submitted earlier on the same queue, so the fence covers it too
+        if (g_before.device == pDevice && g_before.swapchain == pSwapchain) {
+            g_pending.saveBefore          = true;
+            g_pending.stagingBufferBefore = g_before.buffer;
+            g_pending.bufferMemoryBefore  = g_before.memory;
+            g_pending.bufferSizeBefore    = g_before.size;
+            g_pending.cmdBufBefore        = g_before.cmdBuf;
+            g_before                      = BeforeCopy{};
+        }
         g_pending.outputDir  = dir;
         g_pending.format     = format;
         g_pending.quality    = quality;
@@ -621,13 +642,13 @@ namespace vkBasalt
         std::vector<ScreenshotWriteTask> tasks;
 
         // Write after screenshot
-        auto readbackBuffer = [&](VkDeviceMemory memory, const std::string& suffix, VkFormat vkFormat,
-                                  ColorSpaceMode csm) {
+        auto readbackBuffer = [&](VkDeviceMemory memory, VkDeviceSize size, const std::string& suffix,
+                                  VkFormat vkFormat, ColorSpaceMode csm) {
             void* mapped = nullptr;
-            if (pDevice->vkd.MapMemory(pDevice->device, memory, 0, g_pending.bufferSize, 0, &mapped) == VK_SUCCESS) {
+            if (pDevice->vkd.MapMemory(pDevice->device, memory, 0, size, 0, &mapped) == VK_SUCCESS) {
                 ScreenshotWriteTask task;
-                task.pixels.resize(g_pending.bufferSize);
-                std::memcpy(task.pixels.data(), mapped, g_pending.bufferSize);
+                task.pixels.resize(size);
+                std::memcpy(task.pixels.data(), mapped, size);
                 pDevice->vkd.UnmapMemory(pDevice->device, memory);
                 task.path              = generateScreenshotPath(g_pending.outputDir, suffix, g_pending.format);
                 task.format            = g_pending.format;
@@ -644,10 +665,13 @@ namespace vkBasalt
             }
         };
 
-        readbackBuffer(g_pending.bufferMemory, "_after", g_pending.vkFormatAfter, g_pending.csmAfter);
+        readbackBuffer(
+            g_pending.bufferMemory, g_pending.bufferSize, "_after", g_pending.vkFormatAfter, g_pending.csmAfter);
         // Write before screenshot
         if (g_pending.saveBefore && g_pending.stagingBufferBefore != VK_NULL_HANDLE) {
-            readbackBuffer(g_pending.bufferMemoryBefore, "_before", g_pending.vkFormatBefore, g_pending.csmBefore);
+            readbackBuffer(
+                g_pending.bufferMemoryBefore, g_pending.bufferSizeBefore, "_before", g_pending.vkFormatBefore,
+                g_pending.csmBefore);
         }
 
         // Free all GPU resources immediately
@@ -659,6 +683,7 @@ namespace vkBasalt
         if (g_pending.stagingBufferBefore != VK_NULL_HANDLE) {
             pDevice->vkd.DestroyBuffer(pDevice->device, g_pending.stagingBufferBefore, nullptr);
             pDevice->vkd.FreeMemory(pDevice->device, g_pending.bufferMemoryBefore, nullptr);
+            pDevice->vkd.FreeCommandBuffers(pDevice->device, pDevice->commandPool, 1, &g_pending.cmdBufBefore);
         }
 
         // Reset pending state before spawning the thread

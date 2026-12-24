@@ -7,6 +7,13 @@
 
 namespace vkBasalt
 {
+    // Records a copy of the game's image for the picture without effects. The effects may write into that image (CMAA2 does) and
+    // its contents are dropped after them, so this has to be submitted ahead of them, in the same frame as captureScreenshot,
+    // which then saves both pictures. Returns null when there is nothing to copy.
+    VkCommandBuffer copyBeforeEffects(LogicalDevice* pDevice, const LogicalSwapchain* pSwapchain, uint32_t imageIndex);
+    // Frees a copy that no screenshot took over, does nothing without one.
+    void dropBeforeCopy();
+
     // Submits a GPU copy of the current frame. Non-blocking as the actual file
     // write happens on the next frame via processPendingScreenshot().
     // format: "png", "jpg", "bmp", "tga", "hdr", "exr"
@@ -19,7 +26,6 @@ namespace vkBasalt
         uint32_t imageIndex,
         VkSemaphore waitSemaphore,
         VkSemaphore signalSemaphore,
-        bool saveBeforeAfter,
         const std::string& outputPath,
         const std::string& format,
         int quality,
