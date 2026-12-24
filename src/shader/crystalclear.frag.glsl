@@ -339,11 +339,15 @@ void main()
     if ((enableRGBEdgeDetection == 1 || enableFringeFix == 1) && qualityLevel == 0) {
         vec3 edgeH_rgb  = abs(b + h - 2.0 * e);
         vec3 edgeV_rgb  = abs(d + f - 2.0 * e);
-        edgeH           = max(edgeH_rgb.r, max(edgeH_rgb.g, edgeH_rgb.b));
-        edgeV           = max(edgeV_rgb.r, max(edgeV_rgb.g, edgeV_rgb.b));
+        float edgeHmax  = max(edgeH_rgb.r, max(edgeH_rgb.g, edgeH_rgb.b));
+        float edgeVmax  = max(edgeV_rgb.r, max(edgeV_rgb.g, edgeV_rgb.b));
+        // On top of the luma edge, in its scale: a straight edge counts four times there. Grey edges give the same value as at the
+        // other quality levels, colored ones more.
+        edgeH += 4.0 * max(edgeHmax - pureLumaEdgeH, 0.0);
+        edgeV += 4.0 * max(edgeVmax - pureLumaEdgeV, 0.0);
         float hMin      = min(edgeH_rgb.r, min(edgeH_rgb.g, edgeH_rgb.b));
         float vMin      = min(edgeV_rgb.r, min(edgeV_rgb.g, edgeV_rgb.b));
-        fringeRange     = max(edgeH - hMin, edgeV - vMin);
+        fringeRange     = max(edgeHmax - hMin, edgeVmax - vMin);
         vec3 edgeD1_rgb = abs(a + i - 2.0 * e);
         vec3 edgeD2_rgb = abs(c + g - 2.0 * e);
         lumaEdgeD1      = max(edgeD1_rgb.r, max(edgeD1_rgb.g, edgeD1_rgb.b));
