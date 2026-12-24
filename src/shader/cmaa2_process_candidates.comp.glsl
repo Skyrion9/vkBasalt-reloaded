@@ -28,6 +28,8 @@
 
 #version 450
 #extension GL_GOOGLE_include_directive : enable
+#extension GL_KHR_shader_subgroup_basic : enable
+#extension GL_KHR_shader_subgroup_ballot : enable
 
 #define CMAA2_SHADER_PROCESS 1
 // Cache routing: reads edges and candidates. Control remains read-write (atomics in StoreColorSample).

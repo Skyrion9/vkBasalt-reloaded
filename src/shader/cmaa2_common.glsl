@@ -213,6 +213,16 @@ vec3 InternalUnpackColor(uint packedColor)
 
 // StoreColorSample writes to: ControlBuffer (atomicAdd), BlendItemList, BlendItemListHeads (imageAtomicExchange), BlendLocationList.
 #ifdef CMAA2_HELPER_STORE_COLOR_SAMPLE
+// Reserves one entry for every thread of the wave that gets here, with a single global atomic instead of one per thread.
+// Not every driver merges them by itself. Needs the subgroup extensions.
+uint ReserveEntry(uint counter)
+{
+    uvec4 ballot = subgroupBallot(true);
+    uint base; // only set in the elected thread, the one the broadcast reads. A start value would cost instructions.
+    if (subgroupElect()) base = atomicAdd(g_workingControlBuffer.data[counter], subgroupBallotBitCount(ballot));
+    return subgroupBroadcastFirst(base) + subgroupBallotExclusiveBitCount(ballot);
+}
+
 void StoreColorSample(ivec2 pixelPos, vec3 color, bool isComplexShape)
 {
     uvec2 headsDims = (uvec2(resX, resY) + uvec2(1, 1)) / uvec2(2, 2);
@@ -220,7 +230,7 @@ void StoreColorSample(ivec2 pixelPos, vec3 color, bool isComplexShape)
 
     // Prevent OOB imageAtomicExchange GPU page faults
     if (quadPos.x < 0 || quadPos.y < 0 || uint(quadPos.x) >= headsDims.x || uint(quadPos.y) >= headsDims.y) return;
-    uint counterIndex = atomicAdd(g_workingControlBuffer.data[CTRL_BLEND_ITEMS], 1u);
+    uint counterIndex = ReserveEntry(CTRL_BLEND_ITEMS);
 
     // Vulkan has no hardware bounds checking for SSBOs. If we exceed the buffer size, we would corrupt adjacent heap memory.
     if (counterIndex >= g_workingDeferredBlendItemList.data.length()) return;
@@ -233,7 +243,7 @@ void StoreColorSample(ivec2 pixelPos, vec3 color, bool isComplexShape)
     g_workingDeferredBlendItemList.data[counterIndex] = uvec2(originalIndex, InternalPackColor(color));
 
     if (originalIndex == 0xFFFFFFFFu) {
-        uint edgeListCounter = atomicAdd(g_workingControlBuffer.data[CTRL_BLEND_LOCATIONS], 1u);
+        uint edgeListCounter = ReserveEntry(CTRL_BLEND_LOCATIONS);
         if (edgeListCounter < g_workingDeferredBlendLocationList.data.length()) {
             g_workingDeferredBlendLocationList.data[edgeListCounter] = (quadPos.x << 16u) | quadPos.y;
         }
