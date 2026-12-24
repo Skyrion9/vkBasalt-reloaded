@@ -347,6 +347,16 @@ namespace vkBasalt
     {
         std::string value;
         if (findOption(option, value)) {
+            // Switches of effects are read as numbers and saved as 0 or 1, but people write words like for the other options.
+            // "off" would otherwise fall back to the default, which can be on.
+            if (value == "True" || value == "true" || value == "on" || value == "yes") {
+                result = 1;
+                return;
+            }
+            if (value == "False" || value == "false" || value == "off" || value == "no") {
+                result = 0;
+                return;
+            }
             try {
                 result = std::stoi(value);
             } catch (...) {
