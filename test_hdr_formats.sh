@@ -160,6 +160,25 @@ for source in hlg bt2020linear p3linear; do
     picture "${source}_normal_effect" $source $source $PEAK "${BASE}effects=cas\n"
 done
 
+echo "=== HDR debug pattern ==="
+# It has to show its own nits in every game, whatever the calibration does
+pattern() { # NAME SOURCE OUTPUT PEAK CONFIG
+    local problem shot result
+    VKBASALT_TEST_HDR_DEBUG_EVERY=30 SHOT_FRAME=50 run_game "$1" "$5" "" "$2:58"
+    problem="$(run_problem)"
+    shot="$(find "$DIR/shot" -name '*.exr' | head -1)"
+    [ -n "$shot" ] || problem="${problem:-no capture}"
+    [ -n "$problem" ] || result="$("$CLIENT" check-pattern "$3" "$4" "$shot")" || problem="$result"
+    report "$1" "$problem"
+}
+for source in sdr8 sdr8srgb sdr10r pq scrgb; do
+    output=$source
+    [[ $source = sdr* ]] && output=pq
+    pattern "pattern_${source}_to_display" $source display $PEAK "${BASE}effects=cas\n"
+    pattern "pattern_${source}_normal" $source $output 10000 "${NORMAL}effects=\n"
+done
+pattern pattern_hlg hlg hlg 1000 "${BASE}effects=\n"
+
 echo "=== Games in Wine versions that describe HDR surfaces themselves ==="
 for wine in --wine --wine-fallback; do
     # Wine stays out of it, because the layer hides the entries it looks for

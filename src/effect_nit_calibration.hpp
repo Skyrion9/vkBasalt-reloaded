@@ -43,6 +43,7 @@ namespace vkBasalt
             int32_t autoHdrEnabled;
             int32_t applyGain;
             int32_t hardwareDecoded;
+            int32_t debugPattern;
             int32_t highlightClip;
             int32_t toneMapperMode;
             int32_t sourceColorSpace;

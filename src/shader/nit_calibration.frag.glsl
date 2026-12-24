@@ -8,6 +8,7 @@ layout(set = 0, binding = 0) uniform sampler2D img;
 layout(constant_id = 0) const float sdrWhitePoint = 203.0;
 layout(constant_id = 2) const int autoHdrEnabled  = 0;
 layout(constant_id = 4) const int hardwareDecoded = 0; // 1 = the input view is _SRGB, texels arrive linear
+layout(constant_id = 6) const int debugPattern    = 0; // 1 = the input is the HDR debug pattern, PQ in any format
 
 // Shifted down to avoid collision with colorSpaceMode (65535) from color_space.h
 layout(constant_id = 65533) const int sourceColorSpace = CSP_SDR_SRGB;
@@ -51,6 +52,12 @@ const mat3 MAT_2020_TO_P3 = MAT_709_TO_P3 * MAT_2020_TO_709;
 void main()
 {
     vec4 raw = textureLod(img, textureCoord, 0.0);
+
+    if (debugPattern == 1) {
+        vec3 code = (hardwareDecoded == 1) ? linear_to_srgb(raw.rgb) : raw.rgb;
+        fragColor = vec4(encodeDest(pq_to_linear(code)), 1.0);
+        return;
+    }
 
     if (autoHdrEnabled == 0 && sourceColorSpace == CSP_HDR10_PQ && destColorSpace == CSP_HDR10_PQ) {
         fragColor = vec4(calibrateHdr10(max(raw.rgb, vec3(0.0))), raw.a);

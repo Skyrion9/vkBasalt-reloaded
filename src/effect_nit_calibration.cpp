@@ -90,7 +90,7 @@ namespace vkBasalt
         // Read config, apply defaults, clamp, write to specData by offset, and build mapEntries
         NitCalibrationSpecData specData = {};
         std::vector<VkSpecializationMapEntry> mapEntries;
-        mapEntries.reserve(getParamDescs().size() + 7); // +7 for the constants added below
+        mapEntries.reserve(getParamDescs().size() + 8); // +8 for the constants added below
         const auto& params = getParamDescs();
 
         loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, [](const EffectParamDesc& p) {
@@ -120,6 +120,11 @@ namespace vkBasalt
         specData.hardwareDecoded       = hardwareDecoded ? 1 : 0;
         mapEntries.push_back(
             {.constantID = 4, .offset = offsetof(NitCalibrationSpecData, hardwareDecoded), .size = sizeof(int32_t)});
+
+        // Both chains with this pass put the pattern in front of it when the tool is on
+        specData.debugPattern = g_hdrDebugToolActive.load() ? 1 : 0;
+        mapEntries.push_back(
+            {.constantID = 6, .offset = offsetof(NitCalibrationSpecData, debugPattern), .size = sizeof(int32_t)});
 
         specData.sourceColorSpace = static_cast<int32_t>(getColorSpaceMode(sourceFormat, sourceColorSpace));
         mapEntries.push_back(

@@ -6,6 +6,7 @@
 #include "shader_sources.hpp"
 #include "logger.hpp"
 #include "image_view.hpp"
+#include "format.hpp"
 
 namespace vkBasalt
 {
@@ -22,8 +23,9 @@ namespace vkBasalt
         const std::vector<VkImage>& outputImages,
         Config* /*pConfig*/) : m_dev(pLogicalDevice), m_extent(imageExtent), m_outImages(outputImages)
     {
-        // Create image views for output images (Storage Images)
-        m_outImageViews = createImageViews(pLogicalDevice, format, outputImages);
+        // Storage images can't have an sRGB format, the UNORM view writes the same codes
+        m_outImageViews =
+            createImageViews(pLogicalDevice, isSRGB(format) ? convertToUNORM(format) : format, outputImages);
 
         // Create UBO for live slider updates: one aligned slot per output image, so writing the next frame's
         // values never touches a slot an in flight frame is reading.

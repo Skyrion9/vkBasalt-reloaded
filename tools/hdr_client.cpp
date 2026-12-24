@@ -15,6 +15,8 @@
 //     Compares a capture with what SOURCE has to look like in OUTPUT: levels above PEAK nits clipped (hdrHighlightRollOff=clip
 //     or calibration off), SDR sources expanded from WHITE nits to PEAK with full strength (hdrAdaptive=false).
 //     OUTPUT: display (encoded for the display), or the format of the swapchain.
+//   vkbasalt-hdr-client check-pattern OUTPUT PEAK FILE.exr
+//     The same for the layer's HDR debug pattern with its default sliders.
 //
 // FORMAT: sdr8, sdr8srgb, sdr10, sdr10r (red and blue swapped), pq, scrgb, fp16 (float without an HDR color space), hlg, bt2020linear, p3linear
 
@@ -250,6 +252,35 @@ namespace
         std::free(pixels);
         std::printf("%s -> %s: worst difference %.2f %%\n", source->name, output->name, worst * 100);
         return failed ? 1 : 0;
+    }
+
+    // The HDR debug pattern with its default sliders: 950 nits in the middle, 50 around it, both at most the output's peak
+    int checkPattern(int argc, char** argv)
+    {
+        if (argc != 3) return std::fprintf(stderr, "check-pattern OUTPUT PEAK FILE.exr\n"), 1;
+        const Format* output = findFormat(argv[0]); // none for "display"
+        const double peak    = std::atof(argv[1]);
+        const double unit    = output && output->transfer == Transfer::Linear80 ? 80 : 100;
+
+        float* pixels     = nullptr;
+        const char* error = nullptr;
+        int width = 0, height = 0;
+        if (LoadEXR(&pixels, &width, &height, argv[2], &error) != TINYEXR_SUCCESS)
+            return std::fprintf(stderr, "%s: %s\n", argv[2], error ? error : "cannot read"), 1;
+        const auto wrong = [&](int x, int y, double want) {
+            const float* p = pixels + 4 * (static_cast<size_t>(y) * width + x);
+            want           = std::min(want, peak);
+            for (int i = 0; i < 3; i++) {
+                if (std::abs(p[i] * unit - want) <= want * 0.03) continue;
+                std::printf("pattern at %d,%d: %.1f nits, expected %.1f\n", x, y, p[i] * unit, want);
+                return true;
+            }
+            return false;
+        };
+        const bool center = wrong(width / 2, height / 2, 950);
+        const bool corner = wrong(width / 20, height / 20, 50);
+        std::free(pixels);
+        return center || corner ? 1 : 0;
     }
 
     // --- run ---
@@ -854,6 +885,7 @@ int main(int argc, char** argv)
 {
     if (argc > 1 && !std::strcmp(argv[1], "run")) return run(argc - 2, argv + 2);
     if (argc > 1 && !std::strcmp(argv[1], "check")) return check(argc - 2, argv + 2);
-    std::fprintf(stderr, "usage: %s run|check ..., see the top of tools/hdr_client.cpp\n", argv[0]);
+    if (argc > 1 && !std::strcmp(argv[1], "check-pattern")) return checkPattern(argc - 2, argv + 2);
+    std::fprintf(stderr, "usage: %s run|check|check-pattern ..., see the top of tools/hdr_client.cpp\n", argv[0]);
     return 1;
 }

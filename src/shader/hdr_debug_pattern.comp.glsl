@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
+#include "color_space.h"
+
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 // No format: it is the game's own one, mostly 8 or 10 bit UNORM. A different declared format makes every write undefined.
@@ -35,9 +38,7 @@ void main()
         lumaNits = pc.peakNits * 0.05;
     }
 
-    // Convert nits to linear space (1.0 = 100 nits)
-    float linearLuma = lumaNits / 100.0;
-
-    // Output neutral gray in linear space
-    imageStore(outImage, pos, vec4(vec3(linearLuma), 1.0));
+    // As PQ whatever the game's format is, because only PQ fits every level into an 8 bit image. The HDR pass knows about it
+    // (debugPattern in nit_calibration.frag.glsl) and shows these nits without any tone mapping.
+    imageStore(outImage, pos, vec4(linear_to_pq(vec3(lumaNits / 100.0)), 1.0));
 }
