@@ -1109,7 +1109,16 @@ namespace vkBasalt
             uint64_t frameNumber = g_globalFrameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
             processTestHooks(frameNumber, g_overlayManager);
 
-            if (processHotkeysAndReloads(pConfig, swapchainMap, g_overlayManager)) {
+            // A rebuild presents the current image without rendering to it. An image that was never drawn has to be rendered
+            // first, the reload then waits for the next frame.
+            bool imagesDrawn = true;
+            for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
+                auto it = swapchainMap.find(pPresentInfo->pSwapchains[i]);
+                if (it != swapchainMap.end() && !it->second->passthroughActive)
+                    imagesDrawn &= (it->second->drawnImages >> pPresentInfo->pImageIndices[i] & 1) != 0;
+            }
+
+            if (imagesDrawn && processHotkeysAndReloads(pConfig, swapchainMap, g_overlayManager)) {
                 LogicalDevice* pDev = deviceMap[GetKey(queue)].get();
                 l.unlock(); // Release lock before blocking GPU work to prevent deadlock with CreateSwapchainKHR
                 return pDev->vkd.QueuePresentKHR(queue, pPresentInfo);
@@ -1220,26 +1229,16 @@ namespace vkBasalt
                 prevScopesViewed = currScopesViewed;
 
                 // The window moved to another monitor, or its brightness settings changed. The config in memory may hold
-                // unsaved changes, so it is not reread. A rebuild presents the current image without rendering to it, so it
-                // has to wait until every image of a new swapchain was shown once.
-                static bool peakChanged = false;
-                peakChanged |= pollSurfaceLuminance();
-                if (peakChanged) {
-                    bool outdated = false;
-                    bool allShown = true;
+                // unsaved changes, so it is not reread.
+                if (pollSurfaceLuminance()) {
                     for (auto& [sc, lsc] : swapchainMap)
-                        outdated |= hdrPeakOutdated(pConfig.get(), lsc.get());
-                    for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
-                        auto it = swapchainMap.find(pPresentInfo->pSwapchains[i]);
-                        if (it != swapchainMap.end())
-                            allShown &= it->second->presentCount >= std::max(8u, it->second->imageCount * 2);
-                    }
-                    if (outdated && allShown) g_triggerPreviewReload = true;
-                    peakChanged = outdated && !allShown;
+                        if (hdrPeakOutdated(pConfig.get(), lsc.get())) g_triggerPreviewReload = true;
                 }
                 for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
                     auto it = swapchainMap.find(pPresentInfo->pSwapchains[i]);
-                    if (it != swapchainMap.end()) it->second->presentCount++;
+                    if (it == swapchainMap.end()) continue;
+                    it->second->presentCount++;
+                    it->second->drawnImages |= uint64_t{1} << pPresentInfo->pImageIndices[i];
                 }
             }
 

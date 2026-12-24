@@ -95,6 +95,8 @@ namespace vkBasalt
         std::string monitorName; // Platform detected physical connector (e.g., "DP-1")
         VkSurfaceKHR surface  = VK_NULL_HANDLE;
         uint32_t presentCount = 0;
+        uint64_t drawnImages =
+            0;           // bit per swapchain image that was rendered to, the others have no content or layout yet
         HdrPeak hdrPeak; // what the current chain was built with
 
         // X11 input target for the surface this swapchain renders into. CEF games create several
