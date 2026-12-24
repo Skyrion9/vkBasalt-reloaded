@@ -302,9 +302,24 @@ void main()
 
     vec3 eCenter = e;
 
-    float crossAvg = (lB + lH + lD + lF) * 0.25;
+    vec3 sumBHrgb = b + h;
+    vec3 sumDFrgb = d + f;
+    // Early, so the four neighbors do not stay live. Later it costs 8 VGPRs in exact PQ and HLG.
+    vec3 crossAvgRGB = (sumBHrgb + sumDFrgb) * 0.25;
+
+    // Pair sums shared by the averages, the edge detection and the Sobel gradient.
+    float sumBH = lB + lH;
+    float sumDF = lD + lF;
+    float sumAC = lA + lC;
+    float sumGI = lG + lI;
+    float sumAG = lA + lG;
+    float sumCI = lC + lI;
+    float crossAvg = (sumBH + sumDF) * 0.25;
     // Luma is linear, so getLuma of the diagonal average equals the average of the diagonal lumas.
-    float diagLumaSum = lA + lC + lG + lI;
+    float diagLumaSum = sumAC + sumGI;
+    float sobelRawX = (sumCI + 2.0 * lF) - (sumAG + 2.0 * lD);
+    float sobelRawY = (sumGI + 2.0 * lH) - (sumAC + 2.0 * lB);
+    float gradRawSq = sobelRawX * sobelRawX + sobelRawY * sobelRawY;
 
     // phase 1.1: min/max, local contrast, band-pass, macro edge choke mask
     vec3 mnRGB     = min5(d, e, f, b, h);
@@ -353,13 +368,13 @@ void main()
     bool earlyExit        = crossRange < rangeMaxClamped;
     float lumaEdgeD1      = abs(lA + lI - 2.0 * lE);
     float lumaEdgeD2      = abs(lC + lG - 2.0 * lE);
-    float pureLumaEdgeH   = abs((lB + lH) - 2.0 * lE);
-    float pureLumaEdgeV   = abs((lD + lF) - 2.0 * lE);
+    float pureLumaEdgeH   = abs(sumBH - 2.0 * lE);
+    float pureLumaEdgeV   = abs(sumDF - 2.0 * lE);
     float lumaDiagRatio   = min(pureLumaEdgeH, pureLumaEdgeV) / max(max(pureLumaEdgeH, pureLumaEdgeV), 0.0001);
-    float edgeHorz2       = (-2.0 * lF) + (lC + lI);
-    float edgeVert2       = (-2.0 * lB) + (lA + lC);
-    float edgeHorz3       = (-2.0 * lD) + (lA + lG);
-    float edgeVert3       = (-2.0 * lH) + (lG + lI);
+    float edgeHorz2       = (-2.0 * lF) + sumCI;
+    float edgeVert2       = (-2.0 * lB) + sumAC;
+    float edgeHorz3       = (-2.0 * lD) + sumAG;
+    float edgeVert3       = (-2.0 * lH) + sumGI;
     float edgeHorz4       = pureLumaEdgeH * 2.0 + abs(edgeHorz2);
     float edgeVert4       = pureLumaEdgeV * 2.0 + abs(edgeVert2);
     float edgeH           = abs(edgeHorz3) + edgeHorz4;
@@ -368,8 +383,8 @@ void main()
     // do not stay live through the source corrections.
     float fringeRange     = 0.0;
     if ((enableRGBEdgeDetection == 1 || enableFringeFix == 1) && qualityLevel == 0) {
-        vec3 edgeH_rgb  = abs(b + h - 2.0 * e);
-        vec3 edgeV_rgb  = abs(d + f - 2.0 * e);
+        vec3 edgeH_rgb  = abs(sumBHrgb - 2.0 * e);
+        vec3 edgeV_rgb  = abs(sumDFrgb - 2.0 * e);
         float edgeHmax  = max(edgeH_rgb.r, max(edgeH_rgb.g, edgeH_rgb.b));
         float edgeVmax  = max(edgeV_rgb.r, max(edgeV_rgb.g, edgeV_rgb.b));
         // On top of the luma edge, in its scale: a straight edge counts four times there. Grey edges give the same value as at the
@@ -408,7 +423,6 @@ void main()
 
     // phase 1.4: shared values for source corrections
     float maxNeighborLuma = max(max(lB, lH), max(lD, lF));
-    vec3 crossAvgRGB      = (b + d + f + h) * 0.25;
 
     // Precomputed for all guard masks: mix(1.0, X, guardStrength) == invGuard + guardStrength * X
     float invGuard = 1.0 - guardStrength;
@@ -544,8 +558,7 @@ void main()
         ampRGB = clamp(min(mnRGB, 2.0 - mxRGB) / max(mxRGB, 0.0001), 0.0, 1.0);
     }
     float peak       = 8.0 - 3.0 * casSharpness;
-    vec3 invAmp      = inversesqrt(max(ampRGB, 0.0001));
-    invAmp           = min(invAmp, vec3(4.0));
+    vec3 invAmp      = inversesqrt(max(ampRGB, 0.0625)); // at most 4
     vec3 P           = invAmp * peak;
     // 4 * (e - (b + d + f + h) / 4) == 4e - (b + d + f + h): reuses crossAvgRGB instead of a second neighbor sum.
     vec3 casDeltaRGB = 4.0 * (e - crossAvgRGB) / (P - 4.0);
@@ -558,9 +571,7 @@ void main()
     if (qualityLevel <= 2) {
         // SDR: 1 / max(lE, 0.01) == min(1 / max(lE, 0.0001), 100). HDR keeps its own clamp, which depends on hdrNorm.
         float invCenterLuma   = (isHDR) ? 1.0 / max(lE, 0.01 * hdrNorm) : min(rcpLE, 100.0);
-        float sobelX          = ((lC + lF + lF + lI) - (lA + lD + lD + lG)) * invCenterLuma;
-        float sobelY          = ((lG + lH + lH + lI) - (lA + lB + lB + lC)) * invCenterLuma;
-        float gradMagSq       = sobelX * sobelX + sobelY * sobelY;
+        float gradMagSq       = gradRawSq * (invCenterLuma * invCenterLuma);
         float edgeThresholdSq = 0.04;
         float isDirectional   = smoothRamp(edgeThresholdSq, edgeThresholdSq * 4.0, gradMagSq);
         oilinessGate          = invGuard + guardStrength * isDirectional;
@@ -749,9 +760,10 @@ void main()
     }
 
     // phase 7: clarity gates and s-curve with saturation and edge guards
-    diff *= invGuard + guardStrength * bandPassMask;
+    // Also part of the CAS mask below.
+    float sharedGate = (invGuard + guardStrength * bandPassMask) * (invGuard + guardStrength * edgeMask);
+    diff *= sharedGate;
     diff *= invGuard + guardStrength * mix(1.0 - clarityTextureProtection, 1.0, microTextureMask);
-    diff *= invGuard + guardStrength * edgeMask;
 
     // localSaturation already computed in phase 1.3 from source center pixel
     if (qualityLevel <= 3) {
@@ -833,9 +845,8 @@ void main()
         float chromaPenalty = smoothRamp(0.05, 0.2, chromaNoiseN);
 
         // Compute the scalar attenuation mask first (guarantees scalar ALU, not vector)
-        float casMask = (1.0 - chromaPenalty * 0.8 * guardStrength) * (invGuard + guardStrength * edgeMask)
-                        * (invGuard + guardStrength * bandPassMask) * (invGuard + guardStrength * silhouetteGate)
-                        * oilinessGate;
+        float casMask = (1.0 - chromaPenalty * 0.8 * guardStrength) * sharedGate
+                        * (invGuard + guardStrength * silhouetteGate) * oilinessGate;
 
         vec3 casDeltaFinal = casDeltaRGB * casMask;
 
