@@ -257,6 +257,23 @@ uint LoadEdge(ivec2 pixelPos, ivec2 offset)
     // Shift and mask to extract the 4 bit edge value
     return (packed >> (a * 4u)) & 0x0Fu;
 }
+
+// Edges of the four pixels from x - 1 to x + 2, for a pixelPos on the screen. They share at most three texels, so this
+// saves a load over four LoadEdge calls. Pixels off the screen have no edges, like in LoadEdge.
+uvec4 LoadEdgeRow(ivec2 pixelPos)
+{
+    int first     = pixelPos.x - 1;
+    int texel     = first >> 1;
+    int lastTexel = (int(resX) - 1) >> 1;
+    uint t0       = (texel >= 0) ? imageLoad(g_workingEdges, ivec2(texel, pixelPos.y)).x : 0u;
+    uint t1       = imageLoad(g_workingEdges, ivec2(min(texel + 1, lastTexel), pixelPos.y)).x;
+    uint t2       = imageLoad(g_workingEdges, ivec2(min(texel + 2, lastTexel), pixelPos.y)).x;
+    uint packed   = (t0 | (t1 << 8u) | (t2 << 16u)) >> (uint(first & 1) * 4u);
+    // Two to four of the pixels are on the screen, drop the others.
+    uint onScreen = min(resX - uint(pixelPos.x) + 1u, 4u);
+    packed &= (1u << (onScreen * 4u)) - 1u;
+    return (uvec4(packed) >> uvec4(0u, 4u, 8u, 12u)) & 0x0Fu;
+}
 #endif // CMAA2_HELPER_LOAD_EDGE
 
 #endif // CMAA2_COMMON_GLSL

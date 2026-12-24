@@ -250,12 +250,12 @@ void main()
     uint pixelID   = g_workingShapeCandidates.data[gl_GlobalInvocationID.x];
     ivec2 pixelPos = ivec2(int(pixelID >> 18u), int(pixelID & 0x3FFFu));
 
-    uint edgesCenterPacked = LoadEdge(pixelPos, ivec2(0));
-    vec4 edges             = UnpackEdgesFlt(edgesCenterPacked);
-    vec4 edgesLeft         = UnpackEdgesFlt(LoadEdge(pixelPos, ivec2(-1, 0)));
-    vec4 edgesRight        = UnpackEdgesFlt(LoadEdge(pixelPos, ivec2(1, 0)));
-    vec4 edgesBottom       = UnpackEdgesFlt(LoadEdge(pixelPos, ivec2(0, 1)));
-    vec4 edgesTop          = UnpackEdgesFlt(LoadEdge(pixelPos, ivec2(0, -1)));
+    uvec4 edgesRow   = LoadEdgeRow(pixelPos);
+    vec4 edgesLeft   = UnpackEdgesFlt(edgesRow.x);
+    vec4 edges       = UnpackEdgesFlt(edgesRow.y);
+    vec4 edgesRight  = UnpackEdgesFlt(edgesRow.z);
+    vec4 edgesBottom = UnpackEdgesFlt(LoadEdge(pixelPos, ivec2(0, 1)));
+    vec4 edgesTop    = UnpackEdgesFlt(LoadEdge(pixelPos, ivec2(0, -1)));
 
     // Simple shapes
     {
@@ -283,7 +283,7 @@ void main()
         {
             vec4 edgesM1P0 = edgesLeft;
             vec4 edgesP1P0 = edgesRight;
-            vec4 edgesP2P0 = UnpackEdgesFlt(LoadEdge(pixelPos, ivec2(2, 0)));
+            vec4 edgesP2P0 = UnpackEdgesFlt(edgesRow.w);
             DetectZsHorizontal(edges, edgesM1P0, edgesP1P0, edgesP2P0, invertedZScore, normalZScore);
             maxScore = max(invertedZScore, normalZScore);
             if (maxScore > 0.0) invertedZ = invertedZScore > normalZScore;
