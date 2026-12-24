@@ -372,10 +372,11 @@ namespace vkBasalt
             VkMemoryRequirements memReqs;
             pDevice->vkd.GetBufferMemoryRequirements(pDevice->device, buffer, &memReqs);
             const VkMemoryAllocateInfo allocInfo = {
-                .sType          = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-                .allocationSize = memReqs.size,
-                .memoryTypeIndex =
-                    findMemoryType(pDevice, memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)};
+                .sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                .allocationSize  = memReqs.size,
+                .memoryTypeIndex = findMemoryType(
+                    pDevice, memReqs.memoryTypeBits,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
             if (allocInfo.memoryTypeIndex == kNoMemoryType
                 || pDevice->vkd.AllocateMemory(pDevice->device, &allocInfo, nullptr, &memory) != VK_SUCCESS) {
                 Logger::err("Screenshot: Failed to allocate staging buffer memory");
@@ -454,6 +455,15 @@ namespace vkBasalt
             barrier.newLayout     = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             pDevice->vkd.CmdPipelineBarrier(
                 cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, nextStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+            // A fence alone does not make the copied pixels visible to the CPU
+            const VkMemoryBarrier hostBarrier = {
+                .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+            pDevice->vkd.CmdPipelineBarrier(
+                cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hostBarrier, 0, nullptr, 0,
+                nullptr);
         }
 
     } // namespace
