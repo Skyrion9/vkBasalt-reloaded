@@ -131,29 +131,44 @@ namespace vkBasalt
         return displays;
     }
 
-    // KWin ignores the metadata of Wine games and assumes the calibration from KDE's HDR settings, see
-    // SurfaceItemWayland::handleColorDescriptionChanged. Its reference white then replaces the usual 203 nits.
-    static float contentReferenceNits()
+    // What the compositor assumes about our image, in the image's own nits
+    struct ContentRange
     {
-        static const float reference = [] {
+        float referenceNits = kPqReferenceNits;
+        float maxNits       = kMaxPeakNits; // everything above is cut off
+    };
+
+    // KWin ignores the metadata of Wine games and assumes the calibration from KDE's HDR settings, see
+    // SurfaceItemWayland::handleColorDescriptionChanged. Its reference white then replaces the usual 203 nits, and it clips
+    // the image at MaxLuminance even when the display could show more. The fallbacks are KWin's.
+    static const ContentRange& contentRange()
+    {
+        static const ContentRange range = []() -> ContentRange {
             char path[4096];
             const ssize_t length = readlink("/proc/self/exe", path, sizeof(path));
             const std::string_view exe(path, length > 0 ? static_cast<size_t>(length) : 0);
-            if (!exe.ends_with("wine-preloader") && !exe.ends_with("wine64-preloader")) return kPqReferenceNits;
+            if (!exe.ends_with("wine-preloader") && !exe.ends_with("wine64-preloader")) return {};
 
             const char* desktop = std::getenv("XDG_CURRENT_DESKTOP");
-            if (!desktop || std::string_view(desktop).find("KDE") == std::string_view::npos) return kPqReferenceNits;
+            if (!desktop || std::string_view(desktop).find("KDE") == std::string_view::npos) return {};
 
+            ContentRange calibrated{.referenceNits = kPqReferenceNits, .maxNits = 1000.0f};
             const std::string kwinrc = readConfigFile("kwinrc");
             const size_t section     = kwinrc.find("[Windows_HDR]");
-            if (section == std::string::npos) return kPqReferenceNits;
+            if (section == std::string::npos) return calibrated;
             const size_t end = kwinrc.find("\n[", section);
-            const size_t key = kwinrc.find("\nReference=", section);
-            if (key == std::string::npos || key > end) return kPqReferenceNits;
-            const float value = parseFloat(std::string_view(kwinrc).substr(key + 11), kPqReferenceNits);
-            return value > 0.0f ? value : kPqReferenceNits;
+
+            const auto readNits = [&](std::string_view name, float fallback) {
+                const size_t key = kwinrc.find(name, section);
+                if (key == std::string::npos || key > end) return fallback;
+                const float value = parseFloat(std::string_view(kwinrc).substr(key + name.size()), fallback);
+                return value > 0.0f ? value : fallback;
+            };
+            calibrated.referenceNits = readNits("\nReference=", calibrated.referenceNits);
+            calibrated.maxNits       = std::min(readNits("\nMaxLuminance=", calibrated.maxNits), kMaxPeakNits);
+            return calibrated;
         }();
-        return reference;
+        return range;
     }
 
     const std::vector<DisplayHdrInfo>& getAllDetectedHdrDisplays()
@@ -201,21 +216,22 @@ namespace vkBasalt
 
         // Content white lands on the display's SDR white, so the room above it is the same ratio in both. Below 1 makes no
         // sense, a display always reaches its own SDR white.
-        const auto toContentNits = [](float peak, float displayWhite) {
-            const float headroom = std::max(peak / std::max(displayWhite, 1.0f), 1.0f);
-            return std::min(headroom * contentReferenceNits(), kMaxPeakNits);
+        const auto toContentPeak = [](float peak, float displayWhite, HdrPeak::Source source) -> HdrPeak {
+            const ContentRange& range = contentRange();
+            const float headroom      = std::max(peak / std::max(displayWhite, 1.0f), 1.0f);
+            const float nits          = headroom * range.referenceNits;
+            if (nits > range.maxNits && range.maxNits < kMaxPeakNits)
+                return {.nits = range.maxNits, .source = HdrPeak::Source::KdeCalibration};
+            return {.nits = std::min(nits, kMaxPeakNits), .source = source};
         };
 
         if (const auto luminance = getSurfaceLuminance(surfaceKey)) {
-            return {
-                .nits   = toContentNits(luminance->targetPeak, luminance->referenceWhite),
-                .source = HdrPeak::Source::Compositor};
+            return toContentPeak(luminance->targetPeak, luminance->referenceWhite, HdrPeak::Source::Compositor);
         }
         if (const DisplayHdrInfo* display = selectDisplay(pConfig, monitorName)) {
             const float peak =
                 display->peakOverrideNits > 0.0f ? display->peakOverrideNits : edidPeakNits(display->name);
-            if (peak > 0.0f)
-                return {.nits = toContentNits(peak, display->sdrWhiteNits), .source = HdrPeak::Source::Kde};
+            if (peak > 0.0f) return toContentPeak(peak, display->sdrWhiteNits, HdrPeak::Source::Kde);
         }
         if (const float peak = edidPeakNits(monitorName); peak > 0.0f)
             return {.nits = std::clamp(peak, kMinPeakNits, kMaxPeakNits), .source = HdrPeak::Source::Edid};
@@ -228,6 +244,7 @@ namespace vkBasalt
             case HdrPeak::Source::Override: return "set manually";
             case HdrPeak::Source::Compositor: return "from the compositor";
             case HdrPeak::Source::Kde: return "from the KDE display settings";
+            case HdrPeak::Source::KdeCalibration: return "limit of the KDE HDR calibration";
             case HdrPeak::Source::Edid: return "from the monitor (EDID)";
             case HdrPeak::Source::Fallback: break;
         }

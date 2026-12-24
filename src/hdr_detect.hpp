@@ -34,7 +34,7 @@ namespace vkBasalt
     // (203 nits) lands on the SDR brightness of the display, so this differs from the peak in the monitor's data sheet.
     struct HdrPeak
     {
-        enum class Source : uint8_t { Override, Compositor, Kde, Edid, Fallback };
+        enum class Source : uint8_t { Override, Compositor, Kde, KdeCalibration, Edid, Fallback };
         float nits    = kFallbackPeakNits;
         Source source = Source::Fallback;
     };
