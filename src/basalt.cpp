@@ -577,6 +577,10 @@ namespace vkBasalt
                 f.colorSpace == VK_COLOR_SPACE_DISPLAY_P3_LINEAR_EXT && f.format == VK_FORMAT_R16G16B16A16_SFLOAT) {
                 prio = 6;
             }
+            // Test only: VKBASALT_TEST_AUTOHDR_TARGET=<VkColorSpaceKHR> converts to that color space, as if the surface
+            // offered no better one
+            static const char* testTarget = std::getenv("VKBASALT_TEST_AUTOHDR_TARGET");
+            if (testTarget && f.colorSpace != std::atoi(testTarget)) continue;
             if (prio < bestTarget.priority) {
                 bestTarget = {.format = f.format, .colorSpace = f.colorSpace, .priority = prio};
             }

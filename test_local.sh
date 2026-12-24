@@ -21,3 +21,8 @@ sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$LIB\"|" "$MANIFEST" > "
 export VK_IMPLICIT_LAYER_PATH="$LAYER_DIR"
 
 ./test_runtime_transitions.sh
+
+# Every SDR and HDR swapchain format against calculated levels. Needs the developer tools and KWin.
+if [ -x "$BUILD_DIR/tools/vkbasalt-hdr-client" ] && [ "${VKBASALT_TEST_WSI:-auto}" != x11 ]; then
+    ${VKBASALT_TEST_OUT:+env VKBASALT_TEST_OUT="$VKBASALT_TEST_OUT/hdr_formats"} ./test_hdr_formats.sh "$BUILD_DIR"
+fi

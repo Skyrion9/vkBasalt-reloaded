@@ -1,0 +1,220 @@
+#!/bin/bash
+# test_hdr_formats.sh [BUILD_DIR] - check every SDR and HDR swapchain format a game can use, with every way the layer can show it.
+#
+# tools/hdr_client.cpp plays the game: it shows known levels, and the layer's capture is compared with calculated ones. Runs on
+# a private headless KWin with a throwaway HOME. That KWin has no HDR output, so the display is spoofed (VKBASALT_TEST_DISPLAY).
+# The client's copy is named like Wine's loader, because KWin's limits and the way around them only apply to Wine games.
+# Needs a build with -Dtools=true. Takes about three minutes. VKBASALT_TEST_OUT=DIR keeps the logs and captures.
+set -uo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
+BUILD_DIR="$(realpath "${1:-build}")"
+CLIENT="$BUILD_DIR/tools/vkbasalt-hdr-client"
+[ -x "$CLIENT" ] || { echo "$CLIENT not found, build with -Dtools=true." >&2; exit 1; }
+command -v kwin_wayland >/dev/null || { echo "[SKIP] HDR format tests need kwin_wayland"; exit 0; }
+
+WORK="$(mktemp -d)"
+OUT="${VKBASALT_TEST_OUT:-$WORK/out}"
+mkdir -p "$OUT" "$WORK/layer"
+# shellcheck source=tools/headless_display.sh
+source tools/headless_display.sh
+trap 'headless_display_stop; rm -rf "$WORK"' EXIT
+headless_display_start wayland 1280x720 || exit 1
+
+sed "s|\"library_path\": \"[^\"]*\"|\"library_path\": \"$BUILD_DIR/src/libVkLayer_Basalt_reloaded.so\"|" \
+    "$BUILD_DIR/config/VkLayer_Basalt_reloaded.json" > "$WORK/layer/vkbasalt.json"
+GAME="$WORK/hdr-client-wine64-preloader"
+cp "$CLIENT" "$GAME"
+
+DISPLAY_PEAK=250 DISPLAY_WHITE=78 # real nits
+PEAK=801                          # the same peak in the image's nits, 250 / 78 * 250
+WHITE=250
+PASSED=0 FAILED=0
+
+# run_game NAME CONFIG TARGET CLIENT_ARGS...   (TARGET: Auto HDR color space to force, or empty)
+run_game() {
+    local name="$1" config="$2" target="$3"
+    shift 3
+    DIR="$OUT/$name"
+    rm -rf "$DIR"
+    mkdir -p "$DIR/home/.config/vkBasalt-reloaded" "$DIR/shot"
+    printf '[Windows_HDR]\nMaxLuminance=250\nReference=250\n' > "$DIR/home/.config/kwinrc"
+    printf 'enableOnLaunch=true\nfp16AutoTest=off\nautoHdr=on\nhdrAdaptive=false\nscreenshotFormat=exr\nscreenshotPath=%s\n%b' \
+        "$DIR/shot" "$config" > "$DIR/home/.config/vkBasalt-reloaded/vkBasalt-reloaded.conf"
+    printf 'khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG\nkhronos_validation.report_flags = error,warn\nkhronos_validation.log_filename = %s\n' \
+        "$DIR/validation.log" > "$DIR/settings.txt"
+    env HOME="$DIR/home" XDG_CURRENT_DESKTOP=KDE ENABLE_VKBASALT_RELOADED=1 VK_IMPLICIT_LAYER_PATH="$WORK/layer" \
+        VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=1 VK_LAYER_SETTINGS_PATH="$DIR/settings.txt" \
+        VKBASALT_LOG_LEVEL=debug VKBASALT_RELOAD_TRIGGER="$DIR/reload" VKBASALT_SCREENSHOT_AT_FRAME="${SHOT_FRAME:-30}" \
+        VKBASALT_TEST_DISPLAY="${SPOOFED:-$DISPLAY_PEAK,$DISPLAY_WHITE}" ${target:+VKBASALT_TEST_AUTOHDR_TARGET="$target"} \
+        timeout --kill-after=5 60 "$GAME" run "$@" > "$DIR/log.txt" 2>&1
+    STATUS=$?
+    echo "$STATUS" > "$DIR/status" # for runs in the background
+}
+
+report() { # NAME PROBLEM
+    if [ -z "$2" ]; then
+        PASSED=$((PASSED + 1))
+        echo "  [OK] $1"
+    else
+        FAILED=$((FAILED + 1))
+        echo "❌ $1: $2"
+    fi
+}
+
+# What went wrong in the last run besides the picture, empty when nothing did
+run_problem() {
+    local vuids
+    grep -q "vkBasalt" "$DIR/log.txt" || { echo "the layer did not load"; return; }
+    [ "$STATUS" -eq 0 ] || { echo "exit status $STATUS, $(grep -m1 'hdr-client:' "$DIR/log.txt")"; return; }
+    vuids="$(cat "$DIR/validation.log" "$DIR/log.txt" 2>/dev/null | grep -ohE '(VUID|SYNC-HAZARD)-[A-Za-z0-9_-]*' | sort -u | head -3 | tr '\n' ' ')"
+    [ -z "$vuids" ] || echo "validation: $vuids"
+}
+
+# picture NAME SOURCE OUTPUT PEAK CONFIG [TARGET] [CLIENT_OPTION]
+picture() {
+    local name="$1" source="$2" output="$3" peak="$4" problem shot result encoded
+    run_game "$name" "$5" "${6:-}" ${7:+"$7"} "$source:${FRAMES:-45}"
+    problem="$(run_problem)"
+    if [ -z "$problem" ]; then
+        encoded=no
+        # Of the last swapchain. Its color space is no proof, a Wine game can ask for the same one.
+        [ "$(awk '/is encoded for the display/ { e = "yes" } /CreateSwapchainKHR RESULT=0/ { last = e; e = "" } END { print last }' "$DIR/log.txt")" = yes ] && encoded=yes
+        shot="$(find "$DIR/shot" -name '*.exr' | head -1)"
+        if [ "$encoded" != "$([ "$output" = display ] && echo yes || echo no)" ]; then
+            problem="wrong output: encoded for the display = $encoded"
+        elif [ -z "${SPOOFED:-}" ] && [ "$(grep -c "CreateSwapchainKHR RESULT=0" "$DIR/log.txt")" -ne 1 ]; then
+            problem="the swapchain was replaced although nothing changed"
+        elif [[ "$5" = *effects=cas* && "$output" =~ ^(display|pq|scrgb|fp16)$ && ! "$name" =~ (_normal_off|_not_merged|^sdr8_to_scrgb)$ ]] \
+            && ! grep -q "converts to HDR" "$DIR/log.txt"; then
+            problem="the effect did not write the HDR output itself"
+        elif [ -z "$shot" ]; then
+            problem="no capture"
+        elif ! result="$("$CLIENT" check "$source" "$output" "$peak" "$WHITE" "$shot")"; then
+            problem="$result"
+        fi
+    fi
+    report "$name" "$problem"
+}
+
+BASE="hdrPeakOverride=$PEAK\nsdrWhitePointNits=$WHITE\nhdrAdaptiveMidtoneRange=0\nhdrHighlightRollOff=clip\n"
+NORMAL="${BASE}hdrDisplayFormat=false\n"
+
+echo "=== SDR to HDR ==="
+for source in sdr8 sdr8srgb sdr10r; do
+    picture "${source}_to_display" $source display $PEAK "${BASE}effects=\n"
+    picture "${source}_to_display_merged" $source display $PEAK "${BASE}effects=cas\n"
+    picture "${source}_to_pq" $source pq $PEAK "${NORMAL}effects=\n"
+    picture "${source}_to_pq_merged" $source pq $PEAK "${NORMAL}effects=cas\n"
+done
+picture sdr10_to_pq sdr10 pq $PEAK "${NORMAL}effects=\n"
+picture sdr10_to_pq_merged sdr10 pq $PEAK "${NORMAL}effects=cas\n"
+# The other targets are only picked when the surface offers nothing better
+picture sdr8_to_scrgb sdr8 scrgb $PEAK "${NORMAL}effects=cas\n" 1000104002
+picture sdr8_to_hlg sdr8 hlg $PEAK "${NORMAL}effects=cas\n" 1000104010
+picture sdr8_to_bt2020linear sdr8 bt2020linear $PEAK "${NORMAL}effects=cas\n" 1000104007
+picture sdr8_to_p3linear sdr8 p3linear $PEAK "${NORMAL}effects=cas\n" 1000104003
+
+echo "=== Native HDR ==="
+for source in pq scrgb; do
+    for mode in passthrough manual off; do
+        # 203 is no gain, so all modes have to show the same levels
+        config="${BASE}effects=\nhdrCalibrationMode=$mode\nsdrWhitePointNits=203\n"
+        picture "${source}_to_display_$mode" $source display $PEAK "$config"
+    done
+    picture "${source}_to_display_effect" $source display $PEAK "${BASE}effects=cas\n"
+    picture "${source}_normal" $source $source $PEAK "${NORMAL}effects=\n"
+    picture "${source}_normal_effect" $source $source $PEAK "${NORMAL}effects=cas\n"
+    picture "${source}_normal_off" $source $source 10000 "${NORMAL}effects=cas\nhdrCalibrationMode=off\n"
+    picture "${source}_to_display_merged_off" $source display $PEAK "${BASE}effects=cas\nhdrCalibrationMode=off\n"
+    picture "${source}_to_display_not_merged" $source display $PEAK "${BASE}effects=fxaa:cas\nhdrMergeOutput=false\n"
+done
+# Float without an HDR color space. Only without the display encoding, which hides that combination from Wine games.
+picture fp16_normal fp16 fp16 $PEAK "${NORMAL}effects=\n"
+picture fp16_normal_effect fp16 fp16 $PEAK "${NORMAL}effects=cas\n"
+picture fp16_normal_off fp16 fp16 10000 "${NORMAL}effects=cas\nhdrCalibrationMode=off\n"
+for source in fp16 sdr10; do
+    run_game "${source}_hidden" "${BASE}effects=\n" "" $source:10
+    report "${source}_hidden" "$([ "$STATUS" -eq 77 ] || echo "the format is still offered")"
+done
+# Never encoded for the display
+for source in hlg bt2020linear p3linear; do
+    picture "${source}_normal" $source $source $PEAK "${BASE}effects=\n"
+    picture "${source}_normal_effect" $source $source $PEAK "${BASE}effects=cas\n"
+done
+
+echo "=== Games in Wine versions that describe HDR surfaces themselves ==="
+for wine in --wine --wine-fallback; do
+    # Wine stays out of it, because the layer hides the entries it looks for
+    for source in scrgb pq; do
+        picture "$source$wine" $source display $PEAK "${BASE}effects=cas\n" "" $wine
+        picture "$source$wine-off" $source display $PEAK "${BASE}effects=cas\nhdrCalibrationMode=off\n" "" $wine
+        picture "$source$wine-owned" $source $source $PEAK "${NORMAL}effects=cas\n" "" $wine
+    done
+    picture "sdr10r$wine" sdr10r display $PEAK "${BASE}effects=cas\n" "" $wine
+done
+
+echo "=== Format changes while the game runs ==="
+ALL="sdr8:14 scrgb:14 sdr10r:14 pq:14 sdr8srgb:14 hlg:14 scrgb:14 bt2020linear:14 pq:14"
+for mode in passthrough off; do
+    for effects in "" cas cmaa2:cas; do
+        for client in "" --dxvk; do
+            # shellcheck disable=SC2086 # option lists
+            run_game "changes_${mode}_${effects/:/_}${client#--}" "effects=$effects\nhdrCalibrationMode=$mode\nhdrAdaptive=true\n" "" $client $ALL
+            report "changes, $mode, effects '$effects'${client:+, like DXVK}" "$(run_problem)"
+        done
+        for wine in --wine --wine-fallback; do
+            run_game "changes_${mode}_${effects/:/_}$wine" "effects=$effects\nhdrCalibrationMode=$mode\nhdrAdaptive=true\n" "" \
+                --dxvk $wine sdr8:14 scrgb:14 sdr8:14 pq:14 scrgb:14 sdr10r:14
+            report "changes, $mode, effects '$effects', $wine" "$(run_problem)"
+        done
+    done
+done
+
+run_game changes_normal "effects=cas\nhdrDisplayFormat=false\n" "" --dxvk sdr8:14 fp16:14 scrgb:14 fp16:14 pq:14 sdr8:14
+report "changes, not encoded for the display" "$(run_problem)"
+
+echo "=== The display changes while the game runs ==="
+# The layer waits until a change is stable for half a second. The peak is automatic here, reference 250 is SDR white.
+AUTO="sdrWhitePointNits=$WHITE\nhdrAdaptiveMidtoneRange=0\nhdrHighlightRollOff=clip\neffects=cas\n"
+for source in sdr8 scrgb pq; do
+    # Brighter desktop: 250 / 125 * 250. Then a dimmer one: 250 / 50 * 250
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,125@25" picture "brighter_$source" $source display 500 "$AUTO"
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,50@25" picture "dimmer_$source" $source display 1250 "$AUTO"
+    # Moved to a display without HDR: back to the normal format, capped at KDE's limit. And from there to an HDR one.
+    output=$source
+    [ $source = sdr8 ] && output=pq
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 0,0@25" picture "to_sdr_display_$source" $source "$output" 250 "$AUTO"
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="0,0 250,78@25" picture "to_hdr_display_$source" $source display $PEAK "$AUTO"
+done
+
+echo "=== Options change while the game runs ==="
+for client in --dxvk --wine --wine-fallback; do
+    for first in true false; do
+        name="options_${client#--}_$first"
+        [ $client = --dxvk ] && extra="" || extra="--dxvk"
+        # shellcheck disable=SC2086 # option list
+        run_game "$name" "effects=cas\nhdrDisplayFormat=$first\n" "" $client $extra ${SOURCE:-scrgb}:400 &
+        game=$!
+        DIR="$OUT/$name"
+        for change in "hdrDisplayFormat=false" "hdrDisplayFormat=true" "hdrCalibrationMode=off" "hdrCalibrationMode=manual" \
+            "effects=" "hdrDisplayFormat=false\neffects=cmaa2:cas" "hdrDisplayFormat=true\neffects=cas"; do
+            sleep 0.5
+            printf 'enableOnLaunch=true\nfp16AutoTest=off\nautoHdr=on\n%b\n' "$change" \
+                > "$DIR/home/.config/vkBasalt-reloaded/vkBasalt-reloaded.conf"
+            touch "$DIR/reload"
+        done
+        wait $game
+        STATUS="$(cat "$DIR/status")"
+        problem="$(run_problem)"
+        [ "$(grep -c "Rebuilding effects" "$DIR/log.txt")" -ge 5 ] || problem="${problem:-the options were not applied}"
+        report "$name" "$problem"
+    done
+done
+
+echo ""
+if [ "$FAILED" -gt 0 ]; then
+    echo "❌ HDR formats: $FAILED of $((PASSED + FAILED)) failed"
+    exit 1
+fi
+echo "✅ HDR formats: all $PASSED passed"
