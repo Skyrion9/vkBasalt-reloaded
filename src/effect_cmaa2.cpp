@@ -532,7 +532,6 @@ namespace vkBasalt
         createShaderModule(pLogicalDevice, cmaa2_dispatch_args_comp, &dispatchArgsModule);
         createShaderModule(pLogicalDevice, cmaa2_process_candidates_comp, &processCandidatesModule);
         createShaderModule(pLogicalDevice, cmaa2_deferred_apply_comp, &deferredApplyModule);
-        createShaderModule(pLogicalDevice, cmaa2_debug_edges_comp, &debugEdgesModule);
 
         VkPipelineLayoutCreateInfo plInfo = {};
         plInfo.sType                      = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -565,7 +564,11 @@ namespace vkBasalt
         createComputePipeline(dispatchArgsModule, dispatchArgsPipeline);
         createComputePipeline(processCandidatesModule, processCandidatesPipeline);
         createComputePipeline(deferredApplyModule, deferredApplyPipeline);
-        createComputePipeline(debugEdgesModule, debugEdgesPipeline);
+        // Toggling the debug view rebuilds the chain, so its pipeline is only needed while it is on.
+        if (specData.debugEdges != 0) {
+            createShaderModule(pLogicalDevice, cmaa2_debug_edges_comp, &debugEdgesModule);
+            createComputePipeline(debugEdgesModule, debugEdgesPipeline);
+        }
 
         // NOTE: The scratch image layout transitions and the control/indirect buffer zeroing are recorded at the top of applyEffect instead.
         // QueueSubmit + WaitForFences during swapchain image creation blocks the game thread on a fence that may not be signaled, which deadlocks game boot.
