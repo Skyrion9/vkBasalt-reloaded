@@ -17,7 +17,8 @@
 #include <ctime>
 #include <filesystem>
 #include <string>
-#include <thread>
+#include <chrono>
+#include <future>
 #include <vector>
 
 namespace vkBasalt
@@ -51,6 +52,8 @@ namespace vkBasalt
         };
 
         PendingScreenshot g_pending;
+        // Leaked on purpose: destroying a future waits, and static destructors run too late for that
+        auto& g_writers = *new std::vector<std::future<void>>();
 
         struct ScreenshotWriteTask
         {
@@ -588,6 +591,11 @@ namespace vkBasalt
         return true;
     }
 
+    void finishScreenshots()
+    {
+        g_writers.clear();
+    }
+
     bool processPendingScreenshot()
     {
         if (!g_pending.active) return false;
@@ -645,7 +653,10 @@ namespace vkBasalt
         g_pending = PendingScreenshot{};
 
         if (!tasks.empty()) {
-            std::thread(std::move(writeScreenshotsInBackground), std::move(tasks)).detach();
+            std::erase_if(g_writers, [](const std::future<void>& writer) {
+                return writer.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            });
+            g_writers.push_back(std::async(std::launch::async, writeScreenshotsInBackground, std::move(tasks)));
         }
         return true;
     }

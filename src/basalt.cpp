@@ -496,6 +496,7 @@ namespace vkBasalt
 
     void VKAPI_CALL vkBasalt_DestroyDevice(VkDevice device, const VkAllocationCallbacks* pAllocator)
     {
+        finishScreenshots();
         if (!device) return;
 
         std::scoped_lock l(globalLock);
