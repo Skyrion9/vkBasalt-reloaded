@@ -235,7 +235,10 @@ void main()
     vec3 e           = decodeToSpatial(centerColor.rgb);
     float lE         = getLuma(e);
 
-    if (lE <= 0.0001) {
+    // Black needs no filtering, unless something lifts it or FXAA smooths an edge next to it.
+    bool processBlack =
+        enableAA == 1 || blackLift > 0.0 || brightness > 0.0 || enableCDL == 1 || enableSplitTone == 1;
+    if (lE <= 0.0001 && !processBlack) {
         fragColor = centerColor;
         return;
     }
@@ -317,7 +320,7 @@ void main()
         crossRange          = crossRangeMax - crossRangeMin;
     }
 
-    float fxaaThreshMin   = fxaaEdgeThresholdMin * hdrNorm;
+    float fxaaThreshMin   = max(fxaaEdgeThresholdMin, 0.0001) * hdrNorm; // above 0 also for black, see rcpRange
     float rangeMaxClamped = max(fxaaThreshMin, crossRangeMax * fxaaEdgeThreshold);
     bool earlyExit        = crossRange < rangeMaxClamped;
     float lumaEdgeD1      = abs(lA + lI - 2.0 * lE);
@@ -356,7 +359,7 @@ void main()
     float maxOrthoEdge      = max(edgeH, edgeV);
     float maxDiag           = max(lumaEdgeD1, lumaEdgeD2);
     float maxCombinedEdge   = max(maxOrthoEdge, maxDiag);
-    // rangeMaxClamped >= fxaaEdgeThreshold * lE > 0 (lE > 0.0001 past the early exit), so the reciprocal is safe.
+    // rangeMaxClamped >= fxaaThreshMin > 0, so the reciprocal is safe.
     // Shared with the film grain edgeFade. Equivalent to 1 - smoothstep(r, 4r, maxCombinedEdge).
     float rcpRange          = 1.0 / rangeMaxClamped;
     float edgeMaskT         = clamp((maxCombinedEdge * rcpRange - 1.0) * (1.0 / 3.0), 0.0, 1.0);
@@ -981,6 +984,9 @@ void main()
             // hybrid blend of fine and coarse layers
             noise = (fineNoise * fineGrainWeight) + (coarseNoise * coarseGrainWeight);
         }
+
+        // Black that stays black gets no noise, like the pixels that leave early.
+        if (processBlack && max(max(finalColor.r, finalColor.g), finalColor.b) <= 0.0001) noise = 0.0;
 
         // phase 15: Debanding breaks up color banding in flat/gradient regions by adding a small amount of the shared noise,
         // weighted toward low local-contrast areas where banding is visible, protected from real edges. Reuses localContrast, edgeMask, and noise.
