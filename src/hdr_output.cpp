@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "config.hpp"
 #include "effect_hdr_debug.hpp"
@@ -12,6 +13,7 @@
 #include "image_view.hpp"
 #include "layer_globals.hpp"
 #include "logger.hpp"
+#include "memory.hpp"
 
 namespace vkBasalt
 {
@@ -118,28 +120,27 @@ namespace vkBasalt
         pLogicalDevice->vkd.CreateDescriptorSetLayout(
             pLogicalDevice->device, &metLayoutInfo, nullptr, &m_fixedSetLayout);
 
-        // Create fixed metrics buffer (DEVICE_LOCAL for optimal GPU cache behavior)
+        // Written once here, so every frame finds the values and needs no barrier. In video memory where the CPU can reach it.
         VkBufferCreateInfo bufInfo = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bufInfo.size               = 32;
-        bufInfo.usage              = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        bufInfo.usage              = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         pLogicalDevice->vkd.CreateBuffer(pLogicalDevice->device, &bufInfo, nullptr, &m_fixedBuffer);
         VkMemoryRequirements memReqs;
         pLogicalDevice->vkd.GetBufferMemoryRequirements(pLogicalDevice->device, m_fixedBuffer, &memReqs);
         VkMemoryAllocateInfo allocInfo = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         allocInfo.allocationSize       = memReqs.size;
 
-        auto findMemType = [&](uint32_t typeBits, VkMemoryPropertyFlags props) -> uint32_t {
-            for (uint32_t i = 0; i < pLogicalDevice->memoryProperties.memoryTypeCount; i++) {
-                if ((typeBits & (1 << i))
-                    && (pLogicalDevice->memoryProperties.memoryTypes[i].propertyFlags & props) == props)
-                    return i;
-            }
-            return 0;
-        };
-
-        allocInfo.memoryTypeIndex = findMemType(memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        pLogicalDevice->vkd.AllocateMemory(pLogicalDevice->device, &allocInfo, nullptr, &m_fixedMemory);
+        constexpr VkMemoryPropertyFlags kHostMemory =
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        allocInfo.memoryTypeIndex =
+            findMemoryType(pLogicalDevice, memReqs.memoryTypeBits, kHostMemory | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (allocInfo.memoryTypeIndex == kNoMemoryType)
+            allocInfo.memoryTypeIndex = findMemoryTypeIndex(pLogicalDevice, memReqs.memoryTypeBits, kHostMemory);
+        VkResult result =
+            pLogicalDevice->vkd.AllocateMemory(pLogicalDevice->device, &allocInfo, nullptr, &m_fixedMemory);
+        ASSERT_VULKAN(result);
         pLogicalDevice->vkd.BindBufferMemory(pLogicalDevice->device, m_fixedBuffer, m_fixedMemory, 0);
+        writeFixedMetrics();
 
         // Create descriptor pool and sets
         VkDescriptorPoolSize poolSize = {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = imageCount};
@@ -179,17 +180,7 @@ namespace vkBasalt
         }
     }
 
-    VkDescriptorSetLayout HdrOutput::metricsSetLayout() const
-    {
-        return m_analyzer ? m_analyzer->getMetricsSetLayout() : m_fixedSetLayout;
-    }
-
-    VkDescriptorSet HdrOutput::metricsSet(uint32_t imageIndex) const
-    {
-        return m_analyzer ? m_analyzer->getMetricsDescriptorSet(imageIndex) : m_fixedSets[imageIndex];
-    }
-
-    void HdrOutput::recordFixedMetrics(VkCommandBuffer commandBuffer)
+    void HdrOutput::writeFixedMetrics()
     {
         const float white     = resolveWhiteNits(m_pConfig, m_nativeHdr) * 0.01f;
         const float peak      = m_peakNits * 0.01f;
@@ -201,41 +192,39 @@ namespace vkBasalt
         // Same layout as the metrics the reduce shader writes; [5] contentPeakPq, [6] fastCompression, [7] highlightGain.
         const float values[8] = {
             white, peak, 1.0f, 0.0f, 0.0f, linearToPq(contentPeak), white * white / (4.0f * peak), highlight};
-        pLogicalDevice->vkd.CmdUpdateBuffer(commandBuffer, m_fixedBuffer, 0, 32, values);
+        void* data = nullptr;
+        VkResult result =
+            pLogicalDevice->vkd.MapMemory(pLogicalDevice->device, m_fixedMemory, 0, sizeof(values), 0, &data);
+        ASSERT_VULKAN(result);
+        std::memcpy(data, values, sizeof(values));
+        pLogicalDevice->vkd.UnmapMemory(pLogicalDevice->device, m_fixedMemory);
+    }
 
-        VkBufferMemoryBarrier initBarrier = {};
-        initBarrier.sType                 = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-        initBarrier.srcAccessMask         = VK_ACCESS_TRANSFER_WRITE_BIT;
-        initBarrier.dstAccessMask         = VK_ACCESS_SHADER_READ_BIT;
-        initBarrier.srcQueueFamilyIndex   = VK_QUEUE_FAMILY_IGNORED;
-        initBarrier.dstQueueFamilyIndex   = VK_QUEUE_FAMILY_IGNORED;
-        initBarrier.buffer                = m_fixedBuffer;
-        initBarrier.offset                = 0;
-        initBarrier.size                  = 32;
-        pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 1,
-            &initBarrier, 0, nullptr);
+    VkDescriptorSetLayout HdrOutput::metricsSetLayout() const
+    {
+        return m_analyzer ? m_analyzer->getMetricsSetLayout() : m_fixedSetLayout;
+    }
+
+    VkDescriptorSet HdrOutput::metricsSet(uint32_t imageIndex) const
+    {
+        return m_analyzer ? m_analyzer->getMetricsDescriptorSet(imageIndex) : m_fixedSets[imageIndex];
     }
 
     void HdrOutput::recordAnalysis(VkCommandBuffer commandBuffer, uint32_t imageIndex)
     {
-        if (!m_analyzer) {
-            // DEVICE_LOCAL, so it is filled by the first command buffer recorded
-            if (!m_fixedInitialized) recordFixedMetrics(commandBuffer);
-            m_fixedInitialized = true;
-            return;
-        }
+        if (!m_analyzer) return; // the fixed metrics never change
 
         m_analyzer->recordCommands(commandBuffer, m_analysisViews[imageIndex], imageIndex);
 
-        // Compute SSBO write -> fragment SSBO read
+        // Compute SSBO write -> fragment SSBO read, and the copied metrics -> readbackMetrics on the CPU
         VkMemoryBarrier memBarrier = {
             .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
+            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_HOST_READ_BIT};
         pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1,
-            &memBarrier, 0, nullptr, 0, nullptr);
+            commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &memBarrier, 0, nullptr, 0,
+            nullptr);
     }
 
     void HdrOutput::update(VkSwapchainKHR swapchain, uint32_t imageIndex)

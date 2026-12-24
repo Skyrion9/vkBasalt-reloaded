@@ -69,7 +69,7 @@ namespace vkBasalt
 
     private:
         void createFixedMetrics(uint32_t imageCount);
-        void recordFixedMetrics(VkCommandBuffer commandBuffer);
+        void writeFixedMetrics();
 
         LogicalDevice* pLogicalDevice;
         Config* m_pConfig;
@@ -91,6 +91,5 @@ namespace vkBasalt
         VkDeviceMemory m_fixedMemory           = VK_NULL_HANDLE;
         VkDescriptorPool m_fixedPool           = VK_NULL_HANDLE;
         std::vector<VkDescriptorSet> m_fixedSets;
-        bool m_fixedInitialized = false;
     };
 } // namespace vkBasalt
