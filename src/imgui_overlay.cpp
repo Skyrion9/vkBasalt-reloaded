@@ -689,8 +689,9 @@ namespace vkBasalt
             m_forceSelectTab = false;
         }
         if (ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift)) {
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) pendingTab = (m_activeTab <= 0) ? 5 : m_activeTab - 1;
-            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) pendingTab = (m_activeTab >= 5) ? 0 : m_activeTab + 1;
+            // No repeat: it is counted in frames, so a normal press would skip tabs at high frame rates
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) pendingTab = (m_activeTab <= 0) ? 5 : m_activeTab - 1;
+            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) pendingTab = (m_activeTab >= 5) ? 0 : m_activeTab + 1;
         }
 
         // Footer height = separator + single button row + bypass status line + 3 legend lines.
