@@ -36,8 +36,7 @@ namespace vkBasalt
     std::atomic<uint32_t> g_hdrTuningRevision{0};
     std::atomic<bool> g_manualCalibrationPaused{false};
     std::atomic<bool> g_configDirty{true};
-    std::atomic<bool> g_frameAnalyzerRequested{false};
-    std::atomic<bool> g_scopesUserDisabled{false};
+    std::atomic<int> g_scopeSource{0};
 
     // Bypass VRAM reclaim timer
     std::chrono::steady_clock::time_point g_effectsDisabledTime;

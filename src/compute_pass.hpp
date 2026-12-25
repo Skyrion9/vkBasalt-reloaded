@@ -19,6 +19,9 @@ namespace vkBasalt
         // Record compute commands into the effect chain command buffer. imageIndex = current swapchain image index.
         virtual void recordCommands(VkCommandBuffer commandBuffer, uint32_t imageIndex) = 0;
 
+        // The same before the first effect, while the image of the game is still untouched and ready for sampling.
+        virtual void recordBeforeEffects(VkCommandBuffer, uint32_t) {}
+
         // Called every frame before command buffer submission (perframe data).
         virtual void updatePass() {}
 

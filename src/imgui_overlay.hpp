@@ -87,8 +87,29 @@ namespace vkBasalt
         void drawUI();
         void drawShadersTab();
         void drawSettingsTab();
+        // The Auto HDR tab (imgui_autohdr_tab.cpp) keeps the switch, test pattern and graphs in view above the settings
+        struct HdrTab
+        {
+            bool gameIsHdr         = false;
+            bool autoHdrActive     = false;
+            bool manualCalibration = false; // native HDR game with a brightness of the user's choice
+            bool active            = false; // the layer changes or measures the HDR image
+            bool perGame           = false;
+            HdrStatus status;
+        };
         void drawAutoHdrTab();
+        void drawHdrHeader(HdrTab& tab);
+        void drawHdrPerGameSwitch(HdrTab& tab);
+        void drawHdrBrightness(const HdrTab& tab);
+        void drawHdrAdaptation(const HdrTab& tab);
+        void drawHdrMonitor(const HdrTab& tab);
+        void drawHdrDisplay(const HdrTab& tab);
+        void drawHdrMetadataTest(const HdrTab& tab);
+        void drawHdrParam(const EffectParamDesc& p, const HdrTab& tab);
+        void drawSdrWhite(const EffectParamDesc& p, bool perGame);
+        void drawPeakBrightness(const HdrTab& tab);
         void drawTestSceneControl();
+        void drawScopes(); // imgui_scopes.cpp
         // imgui_hdr_status.cpp: what the HDR conversion does right now
         [[nodiscard]] HdrStatus currentHdrStatus() const;
         void drawHdrStatus(const HdrStatus& s);
@@ -240,8 +261,8 @@ namespace vkBasalt
         bool m_scopeTexturesRegistered = false;
         void* m_lastAnalyzerPtr        = nullptr;
 
-        int m_lastScopeTab        = -1;
-        bool m_userDisabledScopes = false;
+        bool m_scopesDrawn     = false; // the scopes were drawn in this frame
+        bool m_scopesWereDrawn = false;
 
         FileBrowser m_lutBrowser{{".cube", ".png"}, {.label = "LUT folder", .folder = Config::lutDir()}};
         FileBrowser m_presetBrowser{".conf"};
@@ -256,5 +277,6 @@ namespace vkBasalt
         // Static shared resources across all overlays
         static VkDescriptorPool s_descriptorPool;
         static int s_instanceCount;
+        static bool s_showScopes; // of the Auto HDR tab, kept when a swapchain rebuild creates a new overlay
     };
 } // namespace vkBasalt

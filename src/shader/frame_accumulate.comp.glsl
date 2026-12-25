@@ -2,85 +2,87 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
 
-// Frame Analyzer Accumulate Pass decodes the input image and bins pixels into three SSBOs.
+// Frame Analyzer Accumulate Pass: counts the pixels of one image into the buffers of the three scopes.
+// It is recorded twice per frame, for the game's image before the effects and for the presented one. Both are put on the same
+// axis, so that switching between them shows what the layer changed.
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform sampler2D inputImage;
 layout(set = 0, binding = 1) buffer HistBuffer
 {
-    uint histData[1024];
+    uint histData[1024]; // red, green, blue, luminance
 };
 layout(set = 0, binding = 2) buffer WaveBuffer
 {
-    uint waveData[65536];
+    uint waveData[65536]; // row = level, 0 is black
 };
 layout(set = 0, binding = 3) buffer VecBuffer
 {
     uint vecData[65536];
 };
-layout(set = 0, binding = 4) buffer ActiveFlag
+layout(set = 0, binding = 4) readonly buffer Control
 {
-    uint scopeActive;
+    uint shownSource; // 0 = scopes are not on screen
 };
 
-layout(constant_id = 0) const uint width  = 1920;
-layout(constant_id = 1) const uint height = 1080;
+layout(constant_id = 0) const uint width          = 1920;
+layout(constant_id = 1) const uint height         = 1080;
 layout(constant_id = 2) const int hardwareDecoded = 0; // 1 = the input view is _SRGB, texels arrive linear
+layout(constant_id = 3) const uint passSource     = 1; // which image this pass counts
+layout(constant_id = 4) const float whiteNits     = 203.0;
+layout(constant_id = 5) const float topNits       = 0.0; // end of the HDR axis (PQ, BT.2020), 0 = SDR axis (sRGB code values)
+layout(constant_id = 6) const float codeNits      = 0.0; // CSP_DISPLAY_GAMMA22: level of a code of 1.0
+layout(constant_id = 7) const float chromaZoom    = 1.0;
+
+// Units of 100 nits on the HDR axis, 1.0 = white on the SDR axis
+vec3 decodeForScopes(vec3 c)
+{
+    if (colorSpaceMode == CSP_DISPLAY_GAMMA22) return pow(c, vec3(2.2)) * (codeNits / 100.0);
+    vec3 linear = (hardwareDecoded == 1) ? c : decodeToLinear(c);
+    linear *= linearFormatScale(colorSpaceMode);
+    if (topNits > 0.0 && !isHDR) linear *= whiteNits / 100.0;
+    return linear;
+}
+
+vec3 toAxis(vec3 linear)
+{
+    if (topNits <= 0.0) return linear_to_srgb(clamp(linear, 0.0, 1.0));
+    return clamp(linear_to_pq(linear) / linear_to_pq(vec3(topNits / 100.0)).x, 0.0, 1.0);
+}
 
 void main()
 {
-    if (scopeActive == 0u) return;
+    if (shownSource != passSource) return;
 
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (pixel.x >= int(width) || pixel.y >= int(height)) return;
-    vec2 uv  = (vec2(pixel) + 0.5) / vec2(width, height);
-    vec4 raw = textureLod(inputImage, uv, 0.0);
 
-    vec3 linear = (hardwareDecoded == 1) ? raw.rgb : decodeToLinear(raw.rgb);
+    vec3 linear     = decodeForScopes(texelFetch(inputImage, pixel, 0).rgb);
+    float luminance = dot(linear, getLumaCoeffs(colorSpaceMode));
 
-    // Luma coefficients depend on the color space primaries. scRGB uses Rec.709 primaries, so it correctly falls through to the default.
-    vec3 lumaCoeffs = getLumaCoeffs(colorSpaceMode);
-    float luma      = dot(linear, lumaCoeffs);
-
-    // In HDR, 1.0 = SDR white (100 nits). Highlights exceed 1.0. We map a reference HDR peak (1000 nits = 10.0 in linear space) to the 255 bin.
-    // This prevents HDR highlights from crushing into a single bin while preserving SDR distribution.
-    float hdrScale = 1.0;
-    if (colorSpaceMode == CSP_HDR10_PQ || colorSpaceMode == CSP_HDR_SCRGB || colorSpaceMode == CSP_HDR_HLG
-        || colorSpaceMode == CSP_HDR_BT2020_LINEAR || colorSpaceMode == CSP_HDR_DISPLAY_P3_LINEAR) {
-        hdrScale = 10.0; // Maps 0-1000 nits to 0.0-1.0 binning range
+    vec3 axisLuma = getLumaCoeffs(colorSpaceMode);
+    if (topNits > 0.0) {
+        axisLuma = LUMA_REC2020;
+        if (getPrimaries(colorSpaceMode) == PRIMARIES_P3) linear = p3_to_rec709(linear);
+        if (getPrimaries(colorSpaceMode) != PRIMARIES_REC2020) linear = rec709_to_rec2020(linear);
     }
+    vec3 encoded = toAxis(linear);
+    float level  = toAxis(vec3(luminance)).x;
 
-    vec3 scaledLinear = linear / hdrScale;
-    float scaledLuma  = luma / hdrScale;
+    uvec3 bins    = uvec3(encoded * 255.0 + 0.5);
+    uint levelBin = uint(level * 255.0 + 0.5);
+    atomicAdd(histData[bins.r], 1u);
+    atomicAdd(histData[256u + bins.g], 1u);
+    atomicAdd(histData[512u + bins.b], 1u);
+    atomicAdd(histData[768u + levelBin], 1u);
 
-    vec3 clamped      = clamp(scaledLinear, 0.0, 1.0);
-    float lumaClamped = clamp(scaledLuma, 0.0, 1.0);
+    uint waveX = uint(pixel.x) * 256u / width;
+    atomicAdd(waveData[levelBin * 256u + waveX], 1u);
 
-    uint binR = uint(clamped.r * 255.0);
-    uint binG = uint(clamped.g * 255.0);
-    uint binB = uint(clamped.b * 255.0);
-    uint binL = uint(lumaClamped * 255.0);
-
-    atomicAdd(histData[binR], 1u);
-    atomicAdd(histData[256u + binG], 1u);
-    atomicAdd(histData[512u + binB], 1u);
-    atomicAdd(histData[768u + binL], 1u);
-
-    // Waveform: X position vs luminance
-    uint waveX = uint((float(pixel.x) / float(width)) * 255.0);
-    uint waveY = uint(lumaClamped * 255.0);
-    atomicAdd(waveData[waveY * 256u + waveX], 1u);
-
-    // Vectorscope: Cb vs Cr. Scaling constants are mathematically derived from the luma coefficients to preserve true chrominance angles for the active primaries.
-    float cbScale = 2.0 * (1.0 - lumaCoeffs.b);
-    float crScale = 2.0 * (1.0 - lumaCoeffs.r);
-
-    float cb  = 0.5 + (linear.b - luma) / cbScale;
-    float cr  = 0.5 + (linear.r - luma) / crScale;
-    cb        = clamp(cb, 0.0, 1.0);
-    cr        = clamp(cr, 0.0, 1.0);
-    uint vecX = uint(cb * 255.0);
-    uint vecY = uint((1.0 - cr) * 255.0);
-    atomicAdd(vecData[vecY * 256u + vecX], 1u);
+    // Cb to the right, Cr up. FrameAnalyzer::Axis::chroma places the marks the same way.
+    float luma  = dot(encoded, axisLuma);
+    vec2 chroma = vec2((encoded.b - luma) / (2.0 * (1.0 - axisLuma.b)), (encoded.r - luma) / (2.0 * (1.0 - axisLuma.r)));
+    uvec2 cell  = uvec2(clamp(vec2(0.5, 0.5) + vec2(chroma.x, -chroma.y) * chromaZoom, 0.0, 1.0) * 255.0 + 0.5);
+    atomicAdd(vecData[cell.y * 256u + cell.x], 1u);
 }

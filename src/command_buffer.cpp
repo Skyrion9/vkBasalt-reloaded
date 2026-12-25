@@ -1,7 +1,9 @@
 #include "command_buffer.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <vulkan/vulkan_core.h>
 
@@ -150,6 +152,35 @@ namespace vkBasalt
             if (!effects.empty() && pLogicalSwapchain && pLogicalSwapchain->testScene)
                 pLogicalSwapchain->testScene->record(commandBuffers[i], i);
 
+            const bool measures =
+                pLogicalSwapchain && !effects.empty()
+                && std::ranges::any_of(pLogicalSwapchain->computePasses, [](const auto& p) { return p->isEnabled(); });
+            if (measures && i < pLogicalSwapchain->fakeImages.size()) {
+                VkImageMemoryBarrier gameImage = {
+                    .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                    .srcAccessMask       = VK_ACCESS_MEMORY_WRITE_BIT,
+                    .dstAccessMask       = VK_ACCESS_SHADER_READ_BIT,
+                    .oldLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                    .newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image               = pLogicalSwapchain->fakeImages[i],
+                    .subresourceRange    = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1}};
+                pLogicalDevice->vkd.CmdPipelineBarrier(
+                    commandBuffers[i], VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                    nullptr, 0, nullptr, 1, &gameImage);
+                for (auto& pass : pLogicalSwapchain->computePasses)
+                    if (pass->isEnabled()) pass->recordBeforeEffects(commandBuffers[i], i);
+
+                // The first effect can be a draw, a copy or a compute pass
+                gameImage.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                gameImage.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+                std::swap(gameImage.oldLayout, gameImage.newLayout);
+                pLogicalDevice->vkd.CmdPipelineBarrier(
+                    commandBuffers[i], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0,
+                    nullptr, 0, nullptr, 1, &gameImage);
+            }
+
             for (size_t ei = 0; ei < effects.size(); ei++) {
                 Logger::debug("before applying effect " + convertToString(effects[ei]));
                 const uint32_t slot = static_cast<uint32_t>(ei);
@@ -158,96 +189,39 @@ namespace vkBasalt
                 if (timing) timing->recordSlot(pLogicalDevice, commandBuffers[i], i, slot, false);
             }
 
-            if (pLogicalSwapchain && !pLogicalSwapchain->computePasses.empty() && !effects.empty()) {
-                bool anyComputePassEnabled = false;
-                for (auto& pass : pLogicalSwapchain->computePasses) {
-                    if (pass->isEnabled()) {
-                        anyComputePassEnabled = true;
-                        break;
-                    }
+            // Compute passes read what is presented. The last effect of every chain leaves it in PRESENT_SRC_KHR, by its final
+            // barrier or its render pass.
+            if (measures) {
+                VkImageMemoryBarrier presented = {
+                    .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                    .srcAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT
+                                           | VK_ACCESS_TRANSFER_WRITE_BIT,
+                    .dstAccessMask       = VK_ACCESS_SHADER_READ_BIT,
+                    .oldLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                    .newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image               = pLogicalSwapchain->images[i],
+                    .subresourceRange    = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1}};
+                pLogicalDevice->vkd.CmdPipelineBarrier(
+                    commandBuffers[i], VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                    nullptr, 0, nullptr, 1, &presented);
+
+                for (size_t pj = 0; pj < pLogicalSwapchain->computePasses.size(); pj++) {
+                    auto& pass          = pLogicalSwapchain->computePasses[pj];
+                    const uint32_t slot = static_cast<uint32_t>(effects.size() + pj);
+                    // Timestamps are written even for a disabled pass so every allocated slot is filled.
+                    if (timing) timing->recordSlot(pLogicalDevice, commandBuffers[i], i, slot, true);
+                    if (pass->isEnabled()) pass->recordCommands(commandBuffers[i], i);
+                    if (timing) timing->recordSlot(pLogicalDevice, commandBuffers[i], i, slot, false);
                 }
 
-                // Only transition the source images for compute passes. If lastEffectWroteToReal is false, FrameAnalyzer reads from fake images
-                // which are already in SHADER_READ_ONLY_OPTIMAL (left by the previous effect), so no transition is needed.
-                // If true, it reads from real images, which the last effect left in PRESENT_SRC_KHR: as last in chain its final barrier
-                // (SimpleEffect, Cmaa2Effect) or its render pass finalLayout (clarity, SMAA, NitCalibration) ends there.
-                if (anyComputePassEnabled) {
-                    VkImageMemoryBarrier barrier = {};
-                    barrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                    barrier.srcQueueFamilyIndex  = VK_QUEUE_FAMILY_IGNORED;
-                    barrier.dstQueueFamilyIndex  = VK_QUEUE_FAMILY_IGNORED;
-                    barrier.subresourceRange     = {
-                        .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-                        .baseMipLevel   = 0,
-                        .levelCount     = 1,
-                        .baseArrayLayer = 0,
-                        .layerCount     = 1};
-
-                    if (pLogicalSwapchain->lastEffectWroteToReal) {
-                        barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-                        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                        barrier.oldLayout     = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-                        barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                        barrier.image         = pLogicalSwapchain->images[i];
-                    } else {
-                        // Reading from fake images. If the only effect was Transfer or NitCalibration, it left the image in PRESENT_SRC_KHR.
-                        // Otherwise, the last graphics effect left it in SHADER_READ_ONLY_OPTIMAL.
-                        bool expectPresentSrc = false;
-                        if (!pLogicalSwapchain->effects.empty() && pLogicalSwapchain->effects.size() == 1) {
-                            std::string name = pLogicalSwapchain->effects.back()->getName();
-                            if (name == "transfer" || name == "nitcalibration") {
-                                expectPresentSrc = true;
-                            }
-                        }
-                        barrier.srcAccessMask =
-                            expectPresentSrc ? VK_ACCESS_MEMORY_READ_BIT : VK_ACCESS_SHADER_WRITE_BIT;
-                        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                        barrier.oldLayout     = expectPresentSrc ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-                                                                 : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                        barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-                        uint32_t srcSlice = pLogicalSwapchain->computeSrcSlice;
-                        barrier.image     = pLogicalSwapchain->fakeImages[pLogicalSwapchain->imageCount * srcSlice + i];
-                    }
-
-                    pLogicalDevice->vkd.CmdPipelineBarrier(
-                        commandBuffers[i], VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
-                        0, nullptr, 0, nullptr, 1, &barrier);
-
-                    for (size_t pj = 0; pj < pLogicalSwapchain->computePasses.size(); pj++) {
-                        auto& pass          = pLogicalSwapchain->computePasses[pj];
-                        const uint32_t slot = static_cast<uint32_t>(effects.size() + pj);
-                        // Timestamps are written even for a disabled pass so every allocated slot is filled.
-                        if (timing) timing->recordSlot(pLogicalDevice, commandBuffers[i], i, slot, true);
-                        if (pass->isEnabled()) pass->recordCommands(commandBuffers[i], i);
-                        if (timing) timing->recordSlot(pLogicalDevice, commandBuffers[i], i, slot, false);
-                    }
-
-                    // Restore layouts after compute pass
-                    if (pLogicalSwapchain->lastEffectWroteToReal) {
-                        barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-                        barrier.oldLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                        barrier.newLayout     = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-                        barrier.image         = pLogicalSwapchain->images[i];
-                        pLogicalDevice->vkd.CmdPipelineBarrier(
-                            commandBuffers[i], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-                    } else {
-                        // Restore fake image to PRESENT_SRC_KHR (the final restore barrier at the end of writeCommandBuffers
-                        // uses UNDEFINED -> PRESENT_SRC_KHR, so we just need to ensure it's not in a conflicting state).
-                        barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-                        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-                        barrier.oldLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                        barrier.newLayout     = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-
-                        uint32_t srcSlice = pLogicalSwapchain->computeSrcSlice;
-                        barrier.image     = pLogicalSwapchain->fakeImages[pLogicalSwapchain->imageCount * srcSlice + i];
-                        pLogicalDevice->vkd.CmdPipelineBarrier(
-                            commandBuffers[i], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-                    }
-                }
+                presented.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                presented.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+                std::swap(presented.oldLayout, presented.newLayout);
+                pLogicalDevice->vkd.CmdPipelineBarrier(
+                    commandBuffers[i], VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
+                    nullptr, 0, nullptr, 1, &presented);
             }
 
             // Restore Slice 0 (the game's render target) to PRESENT_SRC_KHR so the game's next vkAcquireNextImageKHR doesn't fail

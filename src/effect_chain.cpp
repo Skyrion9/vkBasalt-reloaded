@@ -164,6 +164,21 @@ namespace vkBasalt
             pLogicalSwapchain->computePassGraveyard.begin(), pLogicalSwapchain->computePassGraveyard.begin() + excess);
     }
 
+    static void recordNoEffectChain(
+        LogicalDevice* pLogicalDevice,
+        LogicalSwapchain* pLogicalSwapchain,
+        Config* pConfig,
+        const std::vector<std::shared_ptr<Effect>>& noEffectChain)
+    {
+        pLogicalSwapchain->commandBuffersNoEffect =
+            allocateCommandBuffer(pLogicalDevice, pLogicalSwapchain->imageCount);
+        ChainTiming* timing = resolveTiming(
+            pLogicalDevice, pLogicalSwapchain->timingBypass, pConfig->getOption<bool>("effectTiming", true));
+        writeCommandBuffers(
+            pLogicalDevice, pLogicalSwapchain, noEffectChain, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_FORMAT_UNDEFINED,
+            pLogicalSwapchain->commandBuffersNoEffect, timing);
+    }
+
     static void
     buildDefaultNoEffectChain(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, Config* pConfig)
     {
@@ -220,13 +235,7 @@ namespace vkBasalt
             noEffectChain.push_back(pLogicalSwapchain->defaultTransfer);
         }
 
-        pLogicalSwapchain->commandBuffersNoEffect =
-            allocateCommandBuffer(pLogicalDevice, pLogicalSwapchain->imageCount);
-        ChainTiming* timing = resolveTiming(
-            pLogicalDevice, pLogicalSwapchain->timingBypass, pConfig->getOption<bool>("effectTiming", true));
-        writeCommandBuffers(
-            pLogicalDevice, pLogicalSwapchain, noEffectChain, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_FORMAT_UNDEFINED,
-            pLogicalSwapchain->commandBuffersNoEffect, timing);
+        recordNoEffectChain(pLogicalDevice, pLogicalSwapchain, pConfig, noEffectChain);
     }
 
     void rebuildFallbackChain(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, Config* pConfig)
@@ -296,6 +305,57 @@ namespace vkBasalt
         return lastViewed != 0 && (current - lastViewed) < ACTIVE_WINDOW;
     }
 
+    void removeUnviewedScopes(LogicalSwapchain* pLogicalSwapchain, Config* pConfig)
+    {
+        auto& passes          = pLogicalSwapchain->computePasses;
+        const auto isAnalyzer = [](const auto& pass) { return pass->asFrameAnalyzer() != nullptr; };
+        // A pending swapchain rebuild creates the chain without them anyway
+        if (pLogicalSwapchain->forceSwapchainRebuild || std::ranges::none_of(passes, isAnalyzer)) return;
+
+        LogicalDevice* pLogicalDevice = pLogicalSwapchain->pLogicalDevice;
+        pLogicalDevice->vkd.QueueWaitIdle(pLogicalDevice->queue);
+
+        // The overlay may still hold descriptor sets of their images
+        for (const auto& pass : passes)
+            if (isAnalyzer(pass)) pLogicalSwapchain->computePassGraveyard.push_back(pass);
+        std::erase_if(passes, isAnalyzer);
+        trimComputePassGraveyard(pLogicalDevice, pLogicalSwapchain);
+
+        const auto freeCommandBuffers = [&](std::vector<VkCommandBuffer>& commandBuffers) {
+            pLogicalDevice->vkd.FreeCommandBuffers(
+                pLogicalDevice->device, pLogicalDevice->commandPool, commandBuffers.size(), commandBuffers.data());
+            commandBuffers.clear();
+        };
+        if (!pLogicalSwapchain->commandBuffersEffect.empty()) {
+            freeCommandBuffers(pLogicalSwapchain->commandBuffersEffect);
+            pLogicalSwapchain->commandBuffersEffect =
+                allocateCommandBuffer(pLogicalDevice, pLogicalSwapchain->imageCount);
+            const bool hasDepth = !pLogicalDevice->depthImageViews.empty();
+            ChainTiming* timing = resolveTiming(
+                pLogicalDevice, pLogicalSwapchain->timingMain, pConfig->getOption<bool>("effectTiming", true));
+            writeCommandBuffers(
+                pLogicalDevice, pLogicalSwapchain, pLogicalSwapchain->effects,
+                hasDepth ? pLogicalDevice->depthImages[0] : VK_NULL_HANDLE,
+                hasDepth ? pLogicalDevice->depthImageViews[0] : VK_NULL_HANDLE,
+                hasDepth ? pLogicalDevice->depthFormats[0] : VK_FORMAT_UNDEFINED,
+                pLogicalSwapchain->commandBuffersEffect, timing);
+        }
+        // The chain for switched off effects measures too
+        if (!pLogicalSwapchain->commandBuffersNoEffect.empty()) {
+            std::vector<std::shared_ptr<Effect>> noEffectChain;
+            if (pLogicalSwapchain->defaultHdrEffect) {
+                if (g_hdrDebugToolActive.load() && pLogicalSwapchain->defaultHdrDebugEffect)
+                    noEffectChain.push_back(pLogicalSwapchain->defaultHdrDebugEffect);
+                noEffectChain.push_back(pLogicalSwapchain->defaultHdrEffect);
+            } else if (pLogicalSwapchain->defaultTransfer) {
+                noEffectChain.push_back(pLogicalSwapchain->defaultTransfer);
+            }
+            freeCommandBuffers(pLogicalSwapchain->commandBuffersNoEffect);
+            recordNoEffectChain(pLogicalDevice, pLogicalSwapchain, pConfig, noEffectChain);
+        }
+        Logger::debug("removed compute passes (FrameAnalyzer), the scopes are not on screen");
+    }
+
     // Whether the last normal effect may render straight into the real swapchain images, skipping the final transfer.
     // Render pass effects only need COLOR_ATTACHMENT_BIT, which every swapchain format supports.
     bool
@@ -312,8 +372,8 @@ namespace vkBasalt
     }
 
     // Whether the last effect does the HDR output in its own shader, which saves writing and reading a full screen image: the
-    // conversion under Auto HDR, or the calibration of a native HDR10 or scRGB game. The HDR debug pattern and the scopes need
-    // the image before that, so they keep the separate HDR pass.
+    // conversion under Auto HDR, or the calibration of a native HDR10 or scRGB game. The HDR debug pattern is drawn before that, so
+    // it keeps the separate HDR pass.
     static bool canMergeHdrOutput(
         Config* pConfig, const LogicalSwapchain* pLogicalSwapchain, const std::vector<std::string>& effectStrings)
     {
@@ -332,17 +392,7 @@ namespace vkBasalt
             case ColorSpaceMode::HDR_SCRGB: supported = pLogicalSwapchain->displayEncoded || dest == source; break;
             default: break;
         }
-        return supported && !g_hdrDebugToolActive.load() && !(g_frameAnalyzerRequested.load() && scopesActivelyViewed())
-               && pConfig->getOption<bool>("hdrMergeOutput", true);
-    }
-
-    bool hdrMergePending(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
-    {
-        const Effect* hdrPass = pLogicalSwapchain->nitCalibrationEffect;
-        if (!hdrPass || hdrPass->getName() != "nitcalibration") return false;
-        auto effectStrings = pConfig->getOption<std::vector<std::string>>("effects", {});
-        pruneEmptyEffectNames(effectStrings);
-        return canMergeHdrOutput(pConfig, pLogicalSwapchain, effectStrings);
+        return supported && !g_hdrDebugToolActive.load() && pConfig->getOption<bool>("hdrMergeOutput", true);
     }
 
     bool chainNeedsStorageImages(const std::vector<std::string>& effectStrings)
@@ -424,20 +474,16 @@ namespace vkBasalt
                     pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount));
         }
 
-        // computeSrcSlice is set after the effect loop using pLogicalSwapchain->lastEffectWroteToReal and finalFakeSlice.
-        // We initialize it to 0 here; it will be updated below after the loop completes.
-        pLogicalSwapchain->computeSrcSlice = 0;
-
         // These two are written inside the effect loop below, which is skipped entirely when the chain is bypassed.
         // The per effect body never runs for an empty chain. LogicalSwapchain outlives an in place rebuild. And without this reset,
-        // they carry the previous chain's values into the new one. Downstream, hdrInputImages, transferSrcSlice and computeSrcSlice all index
+        // they carry the previous chain's values into the new one. Downstream, hdrInputImages and transferSrcSlice index
         // fakeImages as begin() + imageCount * slice. A stale finalFakeSlice of 1 against a pool that shrunk to one slice reads past the end of the vector.
         pLogicalSwapchain->lastEffectWroteToReal = false;
         pLogicalSwapchain->finalFakeSlice        = 0;
 
         bool bypassedAndReclaimed = !g_effectsEnabled.load() && g_vramReclaimedForCurrentBypass;
 
-        // A pool of one slice was sized for merging. Stick to that even if the scopes were opened since, the separate pass
+        // A pool of one slice was sized for merging. Stick to that even if the debug pattern was turned on since, the separate pass
         // would index past the pool.
         const std::vector<ChainPass> passes = planPasses(pConfig, effectStrings);
         const bool singleSlicePool =
@@ -659,47 +705,29 @@ namespace vkBasalt
                 + " for swapchain (rebuild)");
         }
 
-        // Gate on both the request flag and the view heartbeat. A FrameAnalyzer costs device memory:
-        // (4 KiB histogram + 2x256 KiB waveform/vectorscope SSBOs + 3x256 KiB scope images) plus two compute pipelines.
-        // The accumulate dispatch runs every frame.
-        // Creating it unconditionally would pay that on every swapchain, including boot, for a tab most users never open.
-        if (g_frameAnalyzerRequested.load() && scopesActivelyViewed()) {
-            std::vector<VkImage> computeSrcImages;
-            VkFormat analyzerFormat;
-            VkColorSpaceKHR analyzerColorSpace;
-            bool srgbViewAllowed = false;
-
-            // Now that the loop is done, set computeSrcSlice based on the tracked state
-            pLogicalSwapchain->computeSrcSlice =
-                pLogicalSwapchain->lastEffectWroteToReal ? 0 : pLogicalSwapchain->finalFakeSlice;
-
-            if (pLogicalSwapchain->lastEffectWroteToReal) {
-                // Reading from real swapchain images (already in destFormat/destColorSpace)
-                computeSrcImages   = pLogicalSwapchain->images;
-                analyzerFormat     = pLogicalSwapchain->format;
-                analyzerColorSpace = pLogicalSwapchain->colorSpace;
-            } else {
-                // Reading from fake images (which are in sourceFormat/sourceColorSpace)
-                uint32_t srcSlice = pLogicalSwapchain->computeSrcSlice;
-                computeSrcImages  = std::vector<VkImage>(
-                    pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount * srcSlice,
-                    pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount * (srcSlice + 1));
-                analyzerFormat     = pLogicalSwapchain->sourceFormat;
-                analyzerColorSpace = pLogicalSwapchain->sourceColorSpace;
-
-                const auto& viewFormats = pLogicalSwapchain->mergedViewFormats;
-                srgbViewAllowed = std::find(viewFormats.begin(), viewFormats.end(), convertToSRGB(analyzerFormat))
-                                  != viewFormats.end();
-            }
-
-            auto fa = std::make_shared<FrameAnalyzer>(
-                pLogicalDevice, pLogicalSwapchain->imageExtent, computeSrcImages, analyzerFormat, analyzerColorSpace,
-                srgbViewAllowed);
-            fa->setEnabled(true); // Start enabled since user explicitly requested it
-            pLogicalSwapchain->computePasses.push_back(fa);
+        // Only while the scopes are on screen: they cost memory (two 256 KiB buffers and three 256 KiB images) and two compute
+        // passes per frame, for a page most users never open.
+        if (scopesActivelyViewed()) {
+            const auto& fakeImages = pLogicalSwapchain->fakeImages;
+            const auto analyzer    = std::make_shared<FrameAnalyzer>(FrameAnalyzer::Info{
+                .pLogicalDevice = pLogicalDevice,
+                .extent         = pLogicalSwapchain->imageExtent,
+                .game =
+                    {.images = {fakeImages.begin(), fakeImages.begin() + pLogicalSwapchain->imageCount},
+                     .format = pLogicalSwapchain->sourceFormat,
+                     .mode   = srcCsm},
+                .output =
+                    {.images = pLogicalSwapchain->images,
+                     .format = pLogicalSwapchain->destFormat,
+                     .mode = pLogicalSwapchain->displayEncoded
+                                 ? ColorSpaceMode::DISPLAY_GAMMA22
+                                 : getColorSpaceMode(pLogicalSwapchain->destFormat, pLogicalSwapchain->destColorSpace)},
+                .codeNits  = pLogicalSwapchain->hdrPeak.codeNits,
+                .peakNits  = pLogicalSwapchain->hdrPeak.nits,
+                .whiteNits = automaticWhiteNits(false)});
+            analyzer->setEnabled(true);
+            pLogicalSwapchain->computePasses.push_back(analyzer);
             Logger::debug("created compute passes (FrameAnalyzer)");
-        } else {
-            Logger::debug("FrameAnalyzer not created (scopes not requested)");
         }
 
         ChainTiming* timing = resolveTiming(
@@ -744,8 +772,7 @@ namespace vkBasalt
 
         // Passthrough means handing the game its real images and skipping the fake pool entirely, only eligible when
         // nothing needs that pool: no configured effects (or effects bypassed with VRAM already reclaimed, leaving just a slice 0 transfer),
-        // no HDR output effect, scopes not being viewed. The scopes term uses the heartbeat rather than g_frameAnalyzerRequested on purpose: the
-        // checkbox stays on after the tab closes, so keying off the request flag would pin the whole pool for the rest of the session.
+        // no HDR output effect, scopes not being viewed.
         pLogicalSwapchain->passthroughEligible =
             (effectStrings.empty() || bypassedAndReclaimed) && !shouldAppendHdrOutput && !scopesActivelyViewed();
 

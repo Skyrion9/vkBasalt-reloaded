@@ -37,6 +37,7 @@ namespace vkBasalt
 
     VkDescriptorPool ImGuiOverlay::s_descriptorPool = VK_NULL_HANDLE;
     int ImGuiOverlay::s_instanceCount               = 0;
+    bool ImGuiOverlay::s_showScopes                 = true;
 
     std::string ImGuiOverlay::doubleToConfigString(double val)
     {
@@ -717,6 +718,7 @@ namespace vkBasalt
                              + (ImGui::GetTextLineHeightWithSpacing() * 4) // bypass status + 3 legend lines
                              + style.ItemSpacing.y;                        // bottom padding
 
+        m_scopesDrawn = false;
         ImGui::BeginChild("##content_area", ImVec2(0, -footerHeight), false);
         if (ImGui::BeginTabBar("##main_tabs", ImGuiTabBarFlags_None)) {
             ImVec4 tabTextColor = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
@@ -762,18 +764,11 @@ namespace vkBasalt
             ImGui::PopStyleColor();
             ImGui::EndTabBar();
 
-            // Auto HDR tab owns the scopes. Enable and register on entry, disable and unregister on exit.
-            if (m_activeTab == 1 && m_lastScopeTab != 1) {
-                // Entering Auto HDR tab: reset explicit disable flag and enable scopes
-                m_userDisabledScopes = false;
-                setScopesEnabled(true);
-            } else if (m_activeTab != 1 && m_lastScopeTab == 1) {
-                // Leaving Auto HDR tab: disable scopes and reset flag for next entry
-                setScopesEnabled(false);
-                invalidateScopeTextures();
-                m_userDisabledScopes = false;
-            }
-            m_lastScopeTab = m_activeTab;
+            // The scopes measure only while they are on screen.
+            // Every frame, because a rebuild shortly after leaving the tab creates them switched on.
+            if (!m_scopesDrawn) setScopesEnabled(false);
+            if (m_scopesWereDrawn && !m_scopesDrawn) invalidateScopeTextures();
+            m_scopesWereDrawn = m_scopesDrawn;
         }
         ImGui::EndChild();
 
@@ -831,7 +826,7 @@ namespace vkBasalt
         }
         m_pendingScopeTextureRemovals.clear();
 
-        m_lastScopeTab = -1;
+        m_scopesWereDrawn = false;
     }
 
     void ImGuiOverlay::toggleOverlay()

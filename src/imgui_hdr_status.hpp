@@ -6,6 +6,9 @@ namespace vkBasalt
 {
     struct HdrStatus;
 
+    // Texts that change all the time take exactly one line, so that nothing below moves. What does not fit shows on hover.
+    void oneLine(const char* text, bool dimmed = false);
+
     // Text behind the widget submitted last. name is only for logTestText.
     void sliderNote(const char* name, const char* fmt, ...) IM_FMTARGS(2);
 

@@ -71,10 +71,7 @@ namespace vkBasalt
     // the mode chosen in the Auto HDR tab is never overwritten.
     extern std::atomic<bool> g_manualCalibrationPaused;
     extern std::atomic<bool> g_configDirty;
-    extern std::atomic<bool> g_frameAnalyzerRequested;
-
-    // Tracks if the user explicitly disabled scopes this session (survives swapchain rebuilds)
-    extern std::atomic<bool> g_scopesUserDisabled;
+    extern std::atomic<int> g_scopeSource; // ScopeSource, session only
 
     // Bypass VRAM reclaim timer (defined in layer_globals.cpp)
     extern std::chrono::steady_clock::time_point g_effectsDisabledTime;

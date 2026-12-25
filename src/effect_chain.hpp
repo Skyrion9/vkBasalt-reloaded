@@ -39,6 +39,10 @@ namespace vkBasalt
     // Lets passthrough reclaim the fake pool while the checkbox is on but not viewed.
     bool scopesActivelyViewed();
 
+    // Take the scopes' analyzer out of the chain. Only records the command buffers again: a rebuild would stutter more and
+    // reset the eye adaptation. Does nothing without an analyzer.
+    void removeUnviewedScopes(LogicalSwapchain* pLogicalSwapchain, Config* pConfig);
+
     // Whether the last normal effect may render straight into the real swapchain images, skipping the final transfer.
     // Graphics effects need only COLOR_ATTACHMENT_BIT (all swapchain formats support it).
     // Compute effects additionally require the real image to support storage.
@@ -61,12 +65,9 @@ namespace vkBasalt
     // True when the display's peak differs visibly from the one the chain was built with, so it needs a rebuild.
     bool hdrPeakOutdated(Config* pConfig, LogicalSwapchain* pLogicalSwapchain);
 
-    // True when the chain still runs the separate HDR pass although its last effect could convert to HDR itself, which is the
-    // case after the scopes were closed. A rebuild then switches over.
     // Whether the HDR output should be encoded for the display, see LogicalSwapchain::displayEncoded. hdrDisplayFormat=false
     // turns it off.
     bool wantsDisplayEncoding(Config* pConfig, LogicalSwapchain* pLogicalSwapchain);
-    bool hdrMergePending(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain);
 
     // Free command buffers, clear effects, and build the default no-effect fallback chain.
     void rebuildFallbackChain(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, Config* pConfig);

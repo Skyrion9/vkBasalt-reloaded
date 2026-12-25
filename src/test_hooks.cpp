@@ -110,7 +110,16 @@ namespace vkBasalt
         if (s_openOverlayFrame != 0 && frameNumber == s_openOverlayFrame) {
             overlayManager.toggleAllOverlays();
             if (const char* tab = std::getenv("VKBASALT_TEST_OVERLAY_TAB")) overlayManager.setActiveTab(std::atoi(tab));
+            // What the scopes show (ScopeSource)
+            if (const char* source = std::getenv("VKBASALT_TEST_SCOPE_SOURCE")) g_scopeSource.store(std::atoi(source));
         }
+
+        // Test only: VKBASALT_TEST_CLOSE_OVERLAY_AT_FRAME=N closes it again
+        static const uint64_t s_closeOverlayFrame = []() -> uint64_t {
+            const char* v = std::getenv("VKBASALT_TEST_CLOSE_OVERLAY_AT_FRAME");
+            return v ? std::strtoull(v, nullptr, 10) : 0;
+        }();
+        if (s_closeOverlayFrame != 0 && frameNumber == s_closeOverlayFrame) overlayManager.closeAllOverlays();
 
         // Test only: VKBASALT_TEST_HDR_DEBUG_EVERY=N turns the HDR debug pattern on at frame N, off at 2N and so on, like the
         // checkbox in the Auto HDR tab, which can't be reached on headless Wayland.

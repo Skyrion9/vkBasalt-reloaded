@@ -291,4 +291,42 @@ for client in --dxvk --wine --wine-fallback; do
     done
 done
 
+echo "=== Scopes ==="
+# scopes NAME SOURCE VKFORMAT PICTURE SCOPE_SOURCE LEVEL CONFIG: opens the scopes over a flat picture and compares the level they
+# measure. SCOPE_SOURCE: 0 = output, 1 = game. One step of their scale is up to 4 %.
+scopes() {
+    local name="scopes_$1" problem level
+    my_case || return 0
+    "$BUILD_DIR/tools/vkbasalt-test-picture" make "$4" "$3" 640x360 "$WORK/$name.raw" > /dev/null
+    VKBASALT_TEST_PICTURE="$WORK/$name.raw" VKBASALT_TEST_LOG_WIDGETS=1 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=10 \
+        VKBASALT_TEST_OVERLAY_TAB=1 VKBASALT_TEST_SCOPE_SOURCE="$5" \
+        run_game "$name" "$7" "" --size 640x360 "$2:120"
+    problem="$(run_problem)"
+    level="$(grep "Test text: Scope levels" "$DIR/log.txt" | tail -1 | sed 's/.*highest \([0-9.]*\).*/\1/')"
+    if [ -z "$problem" ]; then
+        if [ -z "$level" ]; then
+            problem="no measurement"
+        elif ! awk -v a="$level" -v b="$6" 'BEGIN { exit !(a > b * 0.96 && a < b * 1.04) }'; then
+            problem="measured $level instead of $6"
+        elif grep -q "Appended HDR Output Effect" "$DIR/log.txt"; then
+            problem="the scopes changed the chain"
+        fi
+    fi
+    report "$name" "$problem"
+}
+scopes white_output sdr8 44 flat_white 0 $PEAK "${BASE}effects=cas\n"
+scopes white_output_pq sdr8 44 flat_white 0 $PEAK "${NORMAL}effects=cas\n"
+scopes white_output_srgb sdr8srgb 50 flat_white 0 $PEAK "${BASE}effects=cas\n"
+scopes white_game sdr8 44 flat_white 1 $WHITE "${BASE}effects=cas\n"
+scopes white_game_srgb sdr8srgb 50 flat_white 1 $WHITE "${BASE}effects=cas\n"
+scopes grey_game sdr8 44 flat_grey 1 53.5 "${BASE}effects=cas\n"
+# Without HDR output the scale is in percent of white
+scopes white_sdr sdr8 44 flat_white 0 100 "autoHdr=off\neffects=cas\n"
+scopes grey_sdr sdr8 44 flat_grey 0 21.4 "autoHdr=off\neffects=cas\n"
+# PQ code 0.5 is 92 nits, scRGB 1.0 is 80
+scopes pq_output pq 64 "flat_white*0.5" 0 92.2 "${BASE}effects=cas\n"
+scopes pq_game pq 64 "flat_white*0.5" 1 92.2 "${BASE}effects=cas\n"
+scopes scrgb_output scrgb 97 flat_white 0 80 "${BASE}effects=cas\n"
+scopes scrgb_game scrgb 97 flat_white 1 80 "${BASE}effects=cas\n"
+
 finish_cases "HDR formats"

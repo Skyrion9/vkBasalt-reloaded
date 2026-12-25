@@ -612,8 +612,12 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     press_keys "Overlay open" "Overlay state is now: OPEN" Home
     check_submits "Overlay open" 60
     press_keys "Auto HDR tab starts the scopes" "created compute passes" shift Right
+    # The numbers come from the GPU. This chain has no HDR output, so the scale is in percent.
+    click_widget "Game" "Test text: Scope levels: Average [0-9.]+ % of white"
     # The layer logs where the button is, so no position is fixed here
+    from=$(get_stderr_log_lines)
     click_widget "Settings tab" "Test widget: Take Screenshot at"
+    check "Leaving the Auto HDR tab removes the scopes" wait_for_log "$from" "removed compute passes \(FrameAnalyzer\)"
     # The folder browser starts at the current folder. Taking that one must not change anything.
     click_widget "Browse..." "Test widget: Use This Folder at"
     click_widget "Use This Folder" "Test widget: Browse... at"
@@ -701,6 +705,20 @@ if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
     check "Native eye adaptation: the image gets it" wait_for_log 0 "Test text: HDR image: Image: (1\.9|2\.0)[0-9] times as bright"
     check "Native eye adaptation: the roll off knows" wait_for_log 0 "Test text: Bright Highlights: fits up to 1[56][0-9][0-9] nits into 800"
     check "Native eye adaptation: less when it gets bright" wait_for_log 0 "Test text: Eye Adaptation: -0\.[3-9] stops against glare"
+    check_validation 0
+
+    # Closing the overlay takes the scopes out of the chain, without a rebuild that would reset the adaptation
+    printf 'effects=cas\nautoHdr=true\nhdrEyeAdaptation=1\nenableOnLaunch=true\nfp16AutoTest=off\n' > "$CONFIG_PATH"
+    start_extra_vkcube close_scopes VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=60 VKBASALT_TEST_OVERLAY_TAB=1 \
+        VKBASALT_TEST_CLOSE_OVERLAY_AT_FRAME=300
+    check "Scopes: start with the tab" wait_for_log 0 "created compute passes"
+    check "Scopes: removed after closing" wait_for_log 0 "removed compute passes \(FrameAnalyzer\)"
+    from=$(grep -n "removed compute passes" "$STDERR_LOG" | tail -1 | cut -d: -f1)
+    sleep "$SETTLE"
+    check "Scopes: vkcube still runs" kill -0 "$VK_PID"
+    check "Scopes: removed once and without a rebuild" awk -v to="$from" \
+        '/created compute passes/ { n = 0 } /Rebuilding effects|CreateSwapchainKHR/ { n++ } NR == to { bad = n }
+         NR > to && /Rebuilding effects|CreateSwapchainKHR|compute passes/ { bad++ } END { exit bad > 0 }' "$STDERR_LOG"
     check_validation 0
 
     # Dragging a slider of the Auto HDR tab must not rebuild anything, that would interrupt it and reset the adaptation

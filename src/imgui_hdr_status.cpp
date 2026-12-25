@@ -29,18 +29,6 @@ namespace vkBasalt
         // Less than this is nothing anybody can see
         constexpr float kVisibleNits = 0.5f;
 
-        // These texts change all the time, so they take exactly one line whatever they say. Wrapping would move everything below
-        // up and down. What does not fit is cut off at the edge and shown in full when hovered.
-        void oneLine(const char* text, bool dimmed)
-        {
-            const bool cut = ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(text).x;
-            if (dimmed)
-                ImGui::TextDisabled("%s", text);
-            else
-                ImGui::TextUnformatted(text);
-            if (cut && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
-        }
-
         // name is only for logTestText
         void statusLine(const char* name, const char* fmt, ...) IM_FMTARGS(2);
         void statusLine(const char* name, const char* fmt, ...)
@@ -54,6 +42,18 @@ namespace vkBasalt
             logTestText(name, text);
         }
     } // namespace
+
+    // These texts change all the time, so they take exactly one line whatever they say. Wrapping would move everything below
+    // up and down. What does not fit is cut off at the edge and shown in full when hovered.
+    void oneLine(const char* text, bool dimmed)
+    {
+        const bool cut = ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(text).x;
+        if (dimmed)
+            ImGui::TextDisabled("%s", text);
+        else
+            ImGui::TextUnformatted(text);
+        if (cut && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
+    }
 
     void sliderNote(const char* name, const char* fmt, ...)
     {
@@ -82,7 +82,6 @@ namespace vkBasalt
 
     void ImGuiOverlay::drawHdrStatus(const HdrStatus& s)
     {
-        ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "Right now");
         if (!s.ready) {
             ImGui::TextDisabled("Waiting for the first measurement...");
             return;
@@ -128,7 +127,7 @@ namespace vkBasalt
                     "HDR highlights", "Highlights: no room left, white is at the display's peak of %.0f nits", s.peak);
             else
                 statusLine(
-                    "HDR highlights", "Highlights: +%.0f of %.0f possible nits, white shows at %.0f of %.0f nits",
+                    "HDR highlights", "Highlights: +%.0f of %.0f possible nits, white at %.0f of %.0f nits",
                     s.highlights, headroom, s.shownWhite, s.peak);
         }
         if (s.measured) drawHdrHistory(s);

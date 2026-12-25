@@ -1257,23 +1257,12 @@ namespace vkBasalt
                     }
                 }
 
-                // The scopes made the chain fall back to the separate HDR pass. Switch back once they stay closed for a few
-                // seconds: it can need a swapchain rebuild, which should not happen on every tab change.
-                static std::chrono::steady_clock::time_point scopesClosedAt;
-                static bool checkHdrMerge = false;
-                if (currScopesViewed) {
-                    checkHdrMerge = false;
-                } else if (prevScopesViewed) {
-                    scopesClosedAt = std::chrono::steady_clock::now();
-                    checkHdrMerge  = true;
-                } else if (
-                    checkHdrMerge && std::chrono::steady_clock::now() - scopesClosedAt > std::chrono::seconds(5)) {
-                    checkHdrMerge = false;
-                    for (auto& [sc, lsc] : swapchainMap) {
-                        if (hdrMergePending(pConfig.get(), lsc.get())) g_triggerSoftReload = true;
-                    }
-                }
                 prevScopesViewed = currScopesViewed;
+
+                // Every frame, because a rebuild right after the scopes were closed can still create an analyzer
+                if (!currScopesViewed)
+                    for (auto& [sc, lsc] : swapchainMap)
+                        removeUnviewedScopes(lsc.get(), pConfig.get());
 
                 // The window moved to another monitor, or its brightness settings changed. The config in memory may hold
                 // unsaved changes, so it is not reread.
