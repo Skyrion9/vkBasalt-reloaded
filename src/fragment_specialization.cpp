@@ -45,6 +45,11 @@ namespace vkBasalt
         if (stages.lut) {
             const int32_t lutSize = stages.lut->size();
             addUnlessPresent(65523, &lutSize, sizeof(lutSize));
+            for (const EffectParamDesc& p : LutStage::paramDescs()) {
+                if (p.specId < 0) continue;
+                const auto value = static_cast<float>(stages.lut->getParam(p.key));
+                addUnlessPresent(static_cast<uint32_t>(p.specId), &value, sizeof(value));
+            }
         }
 
         if (const HdrOutput* hdrOutput = stages.hdr.get()) {

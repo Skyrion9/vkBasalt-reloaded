@@ -11,6 +11,7 @@
 
 #include "config.hpp"
 #include "descriptor_set.hpp"
+#include "effect_params.hpp"
 #include "image.hpp"
 #include "image_view.hpp"
 #include "logger.hpp"
@@ -24,6 +25,9 @@ namespace vkBasalt
     {
         auto lutFile             = pConfig->getOption<std::string>("lutFile", "");
         m_paramValues["lutFile"] = 0.0; // FilePath type, value unused in m_paramValues
+        for (const EffectParamDesc& p : paramDescs()) {
+            if (p.type == ParamType::Float) m_paramValues[p.key] = readParamValue(pConfig, p, p.defaultVal);
+        }
 
         int height = 0;
         LutCube lutCube;
@@ -132,6 +136,40 @@ namespace vkBasalt
                         "2D strip). "
                         "Apply cinematic color grades, film emulation, or per-game color correction. "
                         "If empty or invalid, the effect acts as a pass-through (identity LUT)."},
+            // The spec constants are in lut_output.h. FragmentSpecialization adds them for the shader that does the lookup.
+            {.key        = "lutStrength",
+             .label      = "Intensity",
+             .type       = ParamType::Float,
+             .defaultVal = 1.0,
+             .minVal     = 0.0,
+             .maxVal     = 1.0,
+             .step       = 0.05,
+             .category   = "Color Grading",
+             .tooltip = "How much of the LUT you see. 0 = the picture without it, 1 = the LUT as its author made it.",
+             .specId  = 65522},
+            {.key        = "lutColor",
+             .label      = "Color Amount",
+             .type       = ParamType::Float,
+             .defaultVal = 1.0,
+             .minVal     = 0.0,
+             .maxVal     = 2.0,
+             .step       = 0.05,
+             .category   = "Color Grading",
+             .tooltip = "How strongly the LUT changes hue and saturation. 0 = only its brightness and contrast, 1 = as "
+                        "made, above 1 = exaggerated.",
+             .specId  = 65521},
+            {.key        = "lutBrightness",
+             .label      = "Brightness Amount",
+             .type       = ParamType::Float,
+             .defaultVal = 1.0,
+             .minVal     = 0.0,
+             .maxVal     = 2.0,
+             .step       = 0.05,
+             .category   = "Color Grading",
+             .tooltip =
+                 "How strongly the LUT changes brightness and contrast. 0 = only its colors, 1 = as made, above 1 "
+                 "= exaggerated. Lower it when a LUT crushes shadows or makes the game too dark.",
+             .specId = 65520},
         };
         return params;
     }

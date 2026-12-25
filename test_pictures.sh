@@ -189,4 +189,55 @@ for effect in "${LUT_EFFECTS[@]}"; do
     echo "  $effect with lut done"
 done
 
+# The LUT settings against LUT files that already contain what they should do: the blend is linear and happens in the same gamma
+# space as the file, so both have to look the same. This LUT pulls everything towards grey, so that nothing clips.
+# setting_cube LUMA_R LUMA_G LUMA_B STRENGTH COLOR BRIGHTNESS
+setting_cube() {
+    awk -v lr="$1" -v lg="$2" -v lb="$3" -v strength="$4" -v color="$5" -v brightness="$6" 'BEGIN {
+        n = 17
+        print "LUT_3D_SIZE " n
+        for (b = 0; b < n; b++) for (g = 0; g < n; g++) for (r = 0; r < n; r++) {
+            x = r / (n - 1); y = g / (n - 1); z = b / (n - 1)
+            dx = 0.3 + 0.4 * (0.7 * x + 0.3 * y) - x; dy = 0.3 + 0.4 * y * y - y; dz = 0.3 + 0.4 * (0.9 * z + 0.1 * x) - z
+            l = lr * dx + lg * dy + lb * dz
+            printf "%.6f %.6f %.6f\n", x + strength * ((dx - l) * color + l * brightness), \
+                y + strength * ((dy - l) * color + l * brightness), z + strength * ((dz - l) * color + l * brightness)
+        }
+    }'
+}
+declare -A LUMA=([sdr]="0.2126 0.7152 0.0722" [pq]="0.2627 0.6780 0.0593")
+for settings in "0 1 1" "0.5 1 1" "0.75 1 0.5" "0.75 0.5 1"; do
+    [ ${#LUT_EFFECTS[@]} -gt 0 ] || break
+    read -r strength color brightness <<< "$settings"
+    for space in sdr pq; do
+        # shellcheck disable=SC2086
+        setting_cube ${LUMA[$space]} 1 1 1 > "$WORK/full.cube"
+        # shellcheck disable=SC2086
+        setting_cube ${LUMA[$space]} $settings > "$WORK/expected_$space.cube"
+        for picture in "${PICTURES[@]}"; do
+            [[ "$picture" != flat_* ]] || continue
+            for chain in lut cas:lut; do
+                my_case || continue
+                name="${chain/:/_}_${space}_${picture}_${settings// /_}"
+                run new "$OUT/lut_setting/$name" "$chain" "$space" "$WORK/${space}_$picture" \
+                    "lutFile=$WORK/full.cube\nlutStrength=$strength\nlutColor=$color\nlutBrightness=$brightness\n"
+                run new "$OUT/lut_expected/$name" "$chain" "$space" "$WORK/${space}_$picture" "lutFile=$WORK/expected_$space.cube\n"
+                problem="$(run_problem "$OUT/lut_setting/$name" "${chain%%:*}")"
+                [ -n "$problem" ] || problem="$(run_problem "$OUT/lut_expected/$name" "${chain%%:*}")"
+                if [ -z "$problem" ]; then
+                    problem="$("$DIFF" "$OUT/lut_expected/$name/after.exr" "$OUT/lut_setting/$name/after.exr" \
+                        --max-code-diff "$LUT_MAX_CODES")" && problem=""
+                fi
+                if [ -z "$problem" ]; then
+                    PASSED=$((PASSED + 1))
+                else
+                    FAILED=$((FAILED + 1))
+                    echo "❌ $name: $problem"
+                fi
+            done
+        done
+    done
+done
+echo "  lut settings done"
+
 finish_cases Pictures

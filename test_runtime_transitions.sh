@@ -577,6 +577,7 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     click_widget "LUT list" "Test widget: other.cube at"
     click_widget "other.cube" "lutFile|wrote CommandBuffers"
     check "LUT list: the choice is saved" grep -q "^lutFile=.*/luts/other.cube" "$PER_GAME_CONF"
+    check "Merged LUT: its sliders are saved" grep -q "^lutStrength=1" "$PER_GAME_CONF"
     rm -f "$PER_GAME_CONF"
     press_keys "Overlay closed after the LUT" "Overlay state is now: CLOSED" Home
     rm -f "$PER_GAME_CONF"

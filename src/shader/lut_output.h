@@ -9,6 +9,11 @@ layout(set = LUT_SET, binding = 0) uniform sampler3D lut;
 // Only cubes, not cuboids
 layout(constant_id = 65523) const int lutSize = 32;
 
+// How much of the LUT's change to use, all 1 = the LUT as it is, which compiles the blend out
+layout(constant_id = 65522) const float lutStrength   = 1.0; // of the whole change
+layout(constant_id = 65521) const float lutColor      = 1.0; // of the part that changes hue and saturation
+layout(constant_id = 65520) const float lutBrightness = 1.0; // of the part that changes brightness and contrast
+
 // c: code values in the game's color space, as an effect writes them.
 vec3 applyLut(vec3 c)
 {
@@ -23,7 +28,8 @@ vec3 applyLut(vec3 c)
     // LUTs are typically authored in sRGB/gamma space.  For HDR, we isolate the SDR white range [0, 1] in linear space.
     // Convert it to sRGB gamma for the LUT sampling, and preserve the HDR excess to add back later.
     vec3 excess         = isHDR ? max(spatialColor - 1.0, 0.0) : vec3(0.0);
-    vec3 clampedSpatial = min(spatialColor, 1.0);
+    // Below 0 (colors outside of Rec.709 in scRGB) the sRGB curve has no value and would return NaN
+    vec3 clampedSpatial = clamp(spatialColor, 0.0, 1.0);
 
     vec3 lutInput = isHDR ? linear_to_srgb(clampedSpatial) : clampedSpatial;
 
@@ -31,11 +37,18 @@ vec3 applyLut(vec3 c)
     vec3 scale  = (vec3(lutSize) - 1.0) / vec3(lutSize);
     vec3 offset = 1.0 / (2.0 * vec3(lutSize));
 
-    vec3 lutColor        = textureLod(lut, scale * lutInput + offset, 0.0).rgb;
-    vec3 lutColorSpatial = isHDR ? srgb_to_linear(lutColor) : lutColor;
+    vec3 graded = textureLod(lut, scale * lutInput + offset, 0.0).rgb;
+    if (lutStrength != 1.0 || lutColor != 1.0 || lutBrightness != 1.0) {
+        // In gamma space, where equal steps look equal. The same amount on all channels is brightness, the rest is color.
+        vec3 change      = graded - lutInput;
+        float brightness = dot(change, getLumaCoeffs(colorSpaceMode));
+        change           = (change - brightness) * lutColor + brightness * lutBrightness;
+        graded           = clamp(lutInput + change * lutStrength, 0.0, 1.0);
+    }
+    vec3 gradedSpatial = isHDR ? srgb_to_linear(graded) : graded;
 
     // Add back HDR excess to preserve highlight intensity. Lower bound clamped, upper bound left to hardware/AutoHDR.
-    return max(encodeFromSpatial(lutColorSpatial + excess), 0.0);
+    return max(encodeFromSpatial(gradedSpatial + excess), 0.0);
 }
 
 #endif

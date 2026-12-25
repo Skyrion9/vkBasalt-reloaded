@@ -28,8 +28,9 @@ namespace vkBasalt
     {
         outputStages = std::move(stages);
         // The shader only reads the pixel, the lookup is the same stage other effects can take over
-        outputStages.lut         = std::make_shared<LutStage>(pLogicalDevice, pConfig);
-        m_paramValues["lutFile"] = 0.0; // FilePath type, value unused in m_paramValues
+        outputStages.lut = std::make_shared<LutStage>(pLogicalDevice, pConfig);
+        for (const EffectParamDesc& p : getParamDescs())
+            m_paramValues[p.key] = outputStages.lut->getParam(p.key);
 
         vertexCode             = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode           = decompressShaderCached(outputStages.hdr ? lut_hdr_frag : lut_frag);
