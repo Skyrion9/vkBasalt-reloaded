@@ -85,7 +85,7 @@ namespace vkBasalt
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode = decompressShaderCached(nit_calibration_frag);
 
-        const int32_t applyGainVal = (autoHdrActive || !HdrOutput::calibrationPassthrough(pConfig)) ? 1 : 0;
+        const int32_t applyGainVal = HdrOutput::wantsGain(pConfig, autoHdrActive) ? 1 : 0;
 
         // Read config, apply defaults, clamp, write to specData by offset, and build mapEntries
         NitCalibrationSpecData specData = {};

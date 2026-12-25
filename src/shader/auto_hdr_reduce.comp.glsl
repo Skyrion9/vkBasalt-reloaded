@@ -25,6 +25,7 @@ layout(set = 0, binding = 2) buffer MetricsBuffer
     float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
     float highlightGain;    // [7] For tone mapper, extra gain of SDR white over targetWhite
     float eyeStops;         // [8] For UI, what the eye is used to, in stops from mid grey
+    float nativeGain;       // [9] For native HDR games: brightness of the output relative to the game's image
 }
 metrics;
 
@@ -34,6 +35,7 @@ layout(constant_id = 16) const int sdrSource         = 1; // measured luma: 1 = 
 layout(constant_id = 18) const int trackContentPeak    = 0; // native HDR game with roll off
 
 const float MID_GREY = 0.18; // average luminance of a normally exposed scene, relative to white
+const float HDR_REFERENCE_WHITE = 2.03; // white of native HDR games, SDR_WHITE_LINEAR in hdr_output.h
 
 // Written by the CPU before every submit: command buffers are prerecorded, so a push constant could not change per frame.
 layout(set = 0, binding = 3) readonly buffer FrameSlot
@@ -46,7 +48,7 @@ layout(set = 0, binding = 3) readonly buffer FrameSlot
     float peakScale;
     float midtoneRange;
     float highlightStrength;
-    float eyeAdaptation; // 0 in native HDR games
+    float eyeAdaptation; // 0 = off
     float eyeSeconds;    // time constant toward dark scenes
     float eyeBrightSeconds;
 }
@@ -68,12 +70,22 @@ const float EYE_CALM_FACTOR    = 5.0; // times as long toward a scene at mid gre
 const float EYE_RECOVERY_SPEED = 4.0; // back from glare to normal compared with getting used to the dark. A short flash must
                                       // not leave the image dim for seconds
 
+// Native HDR games decide about their brightness themselves, and many adapt it too. So less exposure, and only for scenes that are
+// clearly dark or glaring. Within the normal range the exposure is exactly 0, which keeps the game's image as it is.
+const float EYE_NATIVE_NORMAL_RANGE = 1.0;
+const float EYE_NATIVE_MAX_EXPOSURE = 1.0; // stops, both ways
+
+// Same as AutoHdrAnalyzer::eyeExposure
 float eyeExposure(float eye)
 {
-    if (eye < 0.0) return min(max(-eye - EYE_NORMAL_RANGE, 0.0) * EYE_DARK_SLOPE, EYE_MAX_EXPOSURE);
-    return max(-max(eye - EYE_NORMAL_RANGE, 0.0) * EYE_BRIGHT_SLOPE, EYE_MIN_EXPOSURE);
+    bool sdr          = sdrSource == 1;
+    float outside     = max(abs(eye) - (sdr ? EYE_NORMAL_RANGE : EYE_NATIVE_NORMAL_RANGE), 0.0);
+    float maxExposure = sdr ? EYE_MAX_EXPOSURE : EYE_NATIVE_MAX_EXPOSURE;
+    float minExposure = sdr ? EYE_MIN_EXPOSURE : -EYE_NATIVE_MAX_EXPOSURE;
+    return (eye < 0.0) ? min(outside * EYE_DARK_SLOPE, maxExposure) : max(-outside * EYE_BRIGHT_SLOPE, minExposure);
 }
 
+// avgLuma: 1.0 = white
 float followScene(float avgLuma)
 {
     float now  = clamp(log2(max(avgLuma, 1e-5) / MID_GREY), EYE_DARKEST, EYE_BRIGHTEST);
@@ -189,11 +201,17 @@ void main()
             temporal.smoothedAvg = temporal.smoothedAvg + alphaAvg * (avgLuma - temporal.smoothedAvg);
         }
 
+        // Also while it is off, turning it on then starts from the right level
+        float eye        = followScene(avgLuma / ((sdrSource == 1) ? 1.0 : HDR_REFERENCE_WHITE));
+        float eyeGain    = exp2(frame.eyeAdaptation * eyeExposure(eye));
+        metrics.eyeStops = eye;
+
         if (calibrationMode == 1) {
-            // Passthrough: Report raw measurements as metadata. The image passes through unchanged, but the display gets accurate MaxCLL/MaxFALL.
-            metrics.targetWhite = temporal.smoothedAvg; // Measured frame average (MaxFALL)
+            // Passthrough: the game's image, with the eye adaptation if it is on. The display gets its MaxCLL/MaxFALL.
+            metrics.nativeGain  = eyeGain;
+            metrics.targetWhite = temporal.smoothedAvg * eyeGain; // Measured frame average (MaxFALL)
             metrics.targetPeak =
-                min(temporal.smoothedP99, targetPeak); // Measured peak (MaxCLL), capped at display limit
+                min(temporal.smoothedP99 * eyeGain, targetPeak); // Measured peak (MaxCLL), capped at display limit
             metrics.intensity     = 1.0;
             metrics.measuredWhite = temporal.smoothedAvg;
             metrics.measuredPeak  = temporal.smoothedP99;
@@ -206,16 +224,8 @@ void main()
             float avgLinear      = temporal.smoothedAvg * relativeToNits;
             float p99Linear      = temporal.smoothedP99 * relativeToNits;
             float stops          = log2(max(avgLinear / frame.targetWhite, 1e-5) / MID_GREY);
-            float peakStability  = frame.peakScale;
-            float eyeGain        = 1.0;
-            metrics.eyeStops     = stops;
-            if (sdrSource == 1) { // also while it is off, turning it on then starts from the right level
-                float eye        = followScene(avgLuma);
-                metrics.eyeStops = eye;
-                stops            = mix(stops, eye, frame.eyeAdaptation);
-                eyeGain          = exp2(frame.eyeAdaptation * eyeExposure(eye));
-                peakStability *= 1.0 - frame.eyeAdaptation;
-            }
+            stops                = mix(stops, eye, frame.eyeAdaptation);
+            float peakStability  = frame.peakScale * (1.0 - frame.eyeAdaptation);
             float midtoneBias = 1.0 + frame.midtoneRange * (2.0 - smoothstep(-2.0, 0.0, stops));
 
             // SDR highlights expand toward the peak. Scenes that are bright all over (two stops above mid grey) get a
@@ -228,6 +238,7 @@ void main()
             float undimmedWhite   = frame.targetWhite * midtoneBias * max(eyeGain, 1.0);
             metrics.targetWhite   = undimmedWhite * dimmed;
             metrics.targetPeak    = targetPeak;
+            metrics.nativeGain    = metrics.targetWhite / HDR_REFERENCE_WHITE;
             metrics.intensity     = sceneExpansion;
             metrics.highlightGain =
                 frame.highlightStrength * sceneExpansion * max(targetPeak - undimmedWhite, 0.0) * dimmed;
@@ -246,10 +257,8 @@ void main()
             float rate = (peak > temporal.contentPeak) ? 4.0 : 1.0 / 120.0;
             temporal.contentPeak += (1.0 - exp(-frame.deltaTime * rate)) * (peak - temporal.contentPeak);
 
-            const float HDR_REFERENCE_WHITE = 2.03; // SDR_WHITE_LINEAR in nit_calibration.frag.glsl
-            // Passthrough has no gain, and its targetWhite is the measured average
-            float gain            = (calibrationMode == 1) ? 1.0 : metrics.targetWhite / HDR_REFERENCE_WHITE;
-            metrics.contentPeakPq = linearToPq(temporal.contentPeak * gain);
+            // With the gain of the image, so the roll off fits highlights that the calibration or the eye adaptation made brighter
+            metrics.contentPeakPq = linearToPq(temporal.contentPeak * metrics.nativeGain);
         }
         // Same for every pixel of the frame, so the tone mapper reads them instead of deriving them per pixel.
         // The limit keeps its curve rising up to white when the lift goes beyond twice the peak.

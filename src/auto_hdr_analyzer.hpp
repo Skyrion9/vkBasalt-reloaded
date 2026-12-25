@@ -56,6 +56,7 @@ namespace vkBasalt
             FastCompression,
             HighlightGain,
             EyeStops,
+            NativeGain,
             MetricCount
         };
         using Metrics = std::array<float, MetricCount>;
@@ -78,8 +79,8 @@ namespace vkBasalt
         // Share of the way from SDR white to the display peak that white is expanded by. 0 = off.
         static constexpr AdaptiveRange kHighlightStrength{1.0f, 0.0f, 1.0f};
 
-        // Eye adaptation of SDR games. 0 = off, the image then only follows the scene. The seconds are time constants
-        // toward dark and toward bright scenes.
+        // Eye adaptation. 0 = off, the image then only follows the scene. The seconds are time constants toward dark and toward
+        // bright scenes. The default is for SDR games, see nativeEyeAdaptationDefault.
         static constexpr AdaptiveRange kEyeAdaptation{0.0f, 0.0f, 1.0f};
         static constexpr AdaptiveRange kEyeSeconds{4.0f, 0.5f, 20.0f};
         static constexpr AdaptiveRange kEyeBrightSeconds{0.3f, 0.03f, 3.0f};
@@ -121,6 +122,12 @@ namespace vkBasalt
         // Takes over changed settings, from the next measurement on
         void readTuning(Config* pConfig);
         static float readHighlightStrength(Config* pConfig);
+        // hdrEyeAdaptation in SDR games, hdrEyeAdaptationNative in native HDR games. 0 while the game's own HDR is wanted as it is.
+        static float readEyeAdaptation(Config* pConfig, bool nativeHdr);
+        // On in Scene Analysis. Manual Calibration has its own lift for dark scenes, it is off there.
+        static float nativeEyeAdaptationDefault(Config* pConfig);
+        // Stops of exposure for an eye that is used to eyeStops, same as in auto_hdr_reduce.comp.glsl
+        static float eyeExposure(float eyeStops, bool nativeHdr);
         // Highlights of native HDR games above the display's peak: true = cut off, false = BT.2390 roll off.
         static bool readHighlightClip(Config* pConfig);
         [[nodiscard]] const Metrics& metrics() const { return m_metrics; }

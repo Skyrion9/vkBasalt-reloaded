@@ -679,6 +679,18 @@ if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
          dark > 1 && /Test widget: Midtone Bias Range at/ { moved = 1 } END { exit moved || dark < 2 }' "$STDERR_LOG"
     check_validation 0
 
+    # The same in a native HDR10 game, where it is on by default, with a smaller range. The game's peak grows with it.
+    ${CC:-cc} -shared -fPIC "$(dirname "${BASH_SOURCE[0]}")/tools/vkcube_hdr10_shim.c" -o "$TEST_HOME/shim.so" -ldl
+    printf 'effects=cas\nautoHdr=false\nhdrPeakOverride=800\nenableOnLaunch=true\nfp16AutoTest=off\n' > "$CONFIG_PATH"
+    start_extra_vkcube native_eye LD_PRELOAD="$TEST_HOME/shim.so" VKBASALT_TEST_SCENE=4 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=60 \
+        VKBASALT_TEST_OVERLAY_TAB=1 VKBASALT_TEST_LOG_WIDGETS=1
+    check "Native eye adaptation: HDR10 swapchain" wait_for_log 0 "colorSpace=1000104008"
+    check "Native eye adaptation: more light in the dark" wait_for_log 0 "Test text: Eye Adaptation: \+1\.0 stops for the dark"
+    check "Native eye adaptation: the image gets it" wait_for_log 0 "Test text: HDR image: Image: (1\.9|2\.0)[0-9] times as bright"
+    check "Native eye adaptation: the roll off knows" wait_for_log 0 "Test text: Bright Highlights: fits up to 1[56][0-9][0-9] nits into 800"
+    check "Native eye adaptation: less when it gets bright" wait_for_log 0 "Test text: Eye Adaptation: -0\.[3-9] stops against glare"
+    check_validation 0
+
     # Dragging a slider of the Auto HDR tab must not rebuild anything, that would interrupt it and reset the adaptation
     printf 'effects=cas\nautoHdr=true\nenableOnLaunch=true\nfp16AutoTest=off\n' > "$CONFIG_PATH"
     start_extra_vkcube tune_hdr VKBASALT_TEST_SCENE=1 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=60 \

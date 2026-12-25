@@ -52,18 +52,21 @@ namespace vkBasalt
         [[nodiscard]] bool expandsHighlights() const { return m_expandsHighlights; }
         [[nodiscard]] float peakNits() const { return m_peakNits; }
         [[nodiscard]] float displayCodeNits() const { return m_displayCodeNits; } // see HdrPeak::codeNits
-        [[nodiscard]] bool passthrough() const { return m_passthrough; }
+        [[nodiscard]] bool appliesGain() const { return m_appliesGain; }
         [[nodiscard]] bool clipsHighlights() const { return m_clipsHighlights; }
         [[nodiscard]] VkDescriptorSetLayout metricsSetLayout() const;
         [[nodiscard]] VkDescriptorSet metricsSet(uint32_t imageIndex) const;
         // Whether the current settings of AutoHdrAnalyzer::Tuning can apply without a rebuild. Not without the analyzer, and not
-        // when the highlight expansion was turned on or off: the shader is built without it at 0, so that it costs nothing.
+        // when the highlight expansion or the eye adaptation of a native HDR game was turned on or off: the shader is built without
+        // it at 0, so that it costs nothing.
         [[nodiscard]] bool canTuneLive() const;
         // For the AutoHDR tab, measured or fixed
         [[nodiscard]] HdrStatus status() const;
 
-        // Whether native HDR games are shown as they are: calibration off, Scene Analysis Only or a paused calibration
+        // Whether native HDR games keep their own calibration: calibration off, Scene Analysis or a paused calibration
         static bool calibrationPassthrough(Config* pConfig);
+        // Whether the output changes the brightness of the image. In Scene Analysis only the eye adaptation does.
+        static bool wantsGain(Config* pConfig, bool autoHdrActive);
         // The user wants no HDR processing of native HDR games. The image may still be encoded for the display.
         static bool calibrationOff(Config* pConfig);
 
@@ -79,7 +82,8 @@ namespace vkBasalt
         Config* m_pConfig;
         float m_peakNits;
         float m_displayCodeNits;
-        bool m_passthrough;       // native HDR shown as is, only measured
+        bool m_passthrough; // native HDR with the game's own calibration
+        bool m_appliesGain;
         bool m_nativeHdr = false; // the game itself outputs HDR
         VkFormat m_destFormat;
         uint32_t m_tuningRevision = 0;

@@ -19,6 +19,8 @@ layout(set = HDR_METRICS_SET, binding = 0) readonly buffer AdaptiveMetrics
     float contentPeakPq;    // [5] For the native HDR roll off, the game's peak after the calibration gain, PQ encoded
     float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
     float highlightGain;    // [7] Extra gain of SDR white over targetWhite
+    float eyeStops;         // [8] For UI (unused in shader)
+    float nativeGain;       // [9] For native HDR games: calibration and eye adaptation
 }
 metrics;
 
@@ -125,7 +127,7 @@ vec3 sdrToHdr10(vec3 c)
 
 // Native HDR games: the calibration gain and fitting highlights to the display.
 layout(constant_id = 65527) const float hdrPeakNits = 1000.0;
-layout(constant_id = 65526) const int applyGain     = 1; // 0=passthrough (game calibrated), 1=apply manual gain
+layout(constant_id = 65526) const int applyGain     = 1; // 0=the game as it is, 1=apply metrics.nativeGain
 layout(constant_id = 65525) const int highlightClip = 0; // above the display peak: 0=BT.2390 roll off, 1=clip
 
 const float SDR_WHITE_LINEAR = 2.03; // 203 nits / 100
@@ -166,11 +168,11 @@ float unchangedUpToPq()
     return 1.5 * peakPq - 0.5 * metrics.contentPeakPq;
 }
 
-// Manual Calibration applies its gain. Passthrough (Scene Analysis Only) shows the game as it is. Highlights are then
-// fitted to the display, which changes nothing in a game that stays within the display's peak.
+// First the brightness of Manual Calibration and the eye adaptation. The result is then fitted to the display, which changes
+// nothing in a game that stays within the display's peak.
 vec3 fitNativeHdr(vec3 linear)
 {
-    if (applyGain == 1) linear *= metrics.targetWhite / SDR_WHITE_LINEAR;
+    if (applyGain == 1) linear *= metrics.nativeGain;
     float displayPeak = hdrPeakNits * 0.01;
     return (highlightClip == 0) ? bt2390RollOff(linear, displayPeak) : maxRgbPeakClamp(linear, displayPeak);
 }
@@ -186,9 +188,10 @@ vec3 calibrateHdr10(vec3 c)
 {
     if (displayCodeNits > 0.0) return encodeAutoHdr(max(fitNativeHdr(decodeNativePq(c)) * autoHdrScale(), vec3(0.0)));
 
-    // Scene Analysis Only: most pixels need no change, which the PQ code already tells. They skip the decode and the encode,
-    // and stay bit exact.
-    if (applyGain == 0 && max(c.r, max(c.g, c.b)) <= unchangedUpToPq()) return c;
+    // Without a gain most pixels need no change, which the PQ code already tells. They skip the decode and the encode, and
+    // stay bit exact. The eye adaptation has none in scenes of normal brightness.
+    bool noGain = applyGain == 0 || metrics.nativeGain == 1.0;
+    if (noGain && max(c.r, max(c.g, c.b)) <= unchangedUpToPq()) return c;
     return linear_to_pq(fitNativeHdr(decodeNativePq(c)));
 }
 

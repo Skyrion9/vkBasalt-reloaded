@@ -59,7 +59,7 @@ namespace vkBasalt
             addUnlessPresent(65531, &highlights, sizeof(highlights));
 
             const float peakNits        = hdrOutput->peakNits();
-            const int32_t applyGain     = hdrOutput->passthrough() ? 0 : 1;
+            const int32_t applyGain     = hdrOutput->appliesGain() ? 1 : 0;
             const int32_t highlightClip = hdrOutput->clipsHighlights() ? 1 : 0;
             const float displayCodeNits = hdrOutput->displayCodeNits();
             addUnlessPresent(65524, &displayCodeNits, sizeof(displayCodeNits));

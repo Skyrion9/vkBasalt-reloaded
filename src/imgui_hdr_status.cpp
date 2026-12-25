@@ -95,7 +95,10 @@ namespace vkBasalt
                 "HDR game", "Game: %.0f nits on average, the brightest 1%% starts at %.0f nits", s.average, s.p99);
         }
         if (s.passthrough) {
-            statusLine("HDR image", "Image: shown as the game made it");
+            if (std::abs(s.eyeExposure) < 0.01f)
+                statusLine("HDR image", "Image: shown as the game made it");
+            else
+                statusLine("HDR image", "Image: %.2f times as bright as the game made it", std::exp2(s.eyeExposure));
             if (s.measured) drawHdrHistory(s);
             return;
         }
@@ -286,7 +289,6 @@ namespace vkBasalt
     void drawEyeNote(const HdrStatus& s)
     {
         constexpr const char* kName = "Eye Adaptation";
-        if (s.nativeHdr) return sliderNote(kName, "only for SDR games");
         if (!s.ready) return;
         if (s.eyeAdaptation <= 0.0f) return sliderNote(kName, "off");
         if (std::abs(s.eyeExposure) < 0.05f)
@@ -300,7 +302,7 @@ namespace vkBasalt
         constexpr const char* kName = "Midtone Bias Range";
         if (!s.ready) return;
         if (s.passthrough)
-            sliderNote(kName, "no effect: the game's image is not changed");
+            sliderNote(kName, "only for Manual Calibration");
         else if (s.midtoneRange <= 0.0f)
             sliderNote(kName, "off");
         else if (!s.nativeHdr && s.white > s.peak + kVisibleNits)

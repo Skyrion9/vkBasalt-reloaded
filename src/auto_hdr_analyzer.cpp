@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "shader_sources.hpp"
+#include "layer_globals.hpp"
 #include "logger.hpp"
 #include "format.hpp"
 #include "hdr_detect.hpp"
@@ -417,7 +418,7 @@ namespace vkBasalt
                 "hdrAdaptiveMidtoneRange", kAdaptiveMidtoneRange,
                 nativeHdr ? kNativeHdrMidtoneRange : kAdaptiveMidtoneRange.defaultVal),
             .highlightStrength = readHighlightStrength(pConfig),
-            .eyeAdaptation     = nativeHdr ? 0.0f : read("hdrEyeAdaptation", kEyeAdaptation, kEyeAdaptation.defaultVal),
+            .eyeAdaptation     = readEyeAdaptation(pConfig, nativeHdr),
             .eyeSeconds        = read("hdrEyeAdaptationTime", kEyeSeconds, kEyeSeconds.defaultVal),
             .eyeBrightSeconds  = read("hdrEyeAdaptationBrightTime", kEyeBrightSeconds, kEyeBrightSeconds.defaultVal)};
     }
@@ -427,6 +428,31 @@ namespace vkBasalt
         return std::clamp(
             pConfig->getOption<float>("hdrHighlightStrength", kHighlightStrength.defaultVal), kHighlightStrength.minVal,
             kHighlightStrength.maxVal);
+    }
+
+    float AutoHdrAnalyzer::nativeEyeAdaptationDefault(Config* pConfig)
+    {
+        return pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough") == "passthrough" ? 1.0f : 0.0f;
+    }
+
+    float AutoHdrAnalyzer::readEyeAdaptation(Config* pConfig, bool nativeHdr)
+    {
+        float value = 0.0f;
+        if (!nativeHdr) {
+            value = pConfig->getOption<float>("hdrEyeAdaptation", kEyeAdaptation.defaultVal);
+        } else {
+            const auto mode = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough");
+            if (mode == "off" || (mode == "manual" && g_manualCalibrationPaused.load())) return 0.0f;
+            value = pConfig->getOption<float>("hdrEyeAdaptationNative", nativeEyeAdaptationDefault(pConfig));
+        }
+        return std::clamp(value, kEyeAdaptation.minVal, kEyeAdaptation.maxVal);
+    }
+
+    float AutoHdrAnalyzer::eyeExposure(float eyeStops, bool nativeHdr)
+    {
+        const float outside = std::max(std::abs(eyeStops) - (nativeHdr ? 1.0f : 0.5f), 0.0f);
+        if (eyeStops < 0.0f) return std::min(outside * 0.5f, nativeHdr ? 1.0f : 2.0f);
+        return -std::min(outside * 0.65f, nativeHdr ? 1.0f : 1.25f);
     }
 
     bool AutoHdrAnalyzer::readHighlightClip(Config* pConfig)
@@ -492,6 +518,8 @@ namespace vkBasalt
         s.p99                  = m_metrics[MeasuredP99] * 100.0f;
         s.metadataPeak         = m_metrics[TargetPeak] * 100.0f;
         s.metadataFrameAverage = m_metrics[TargetWhite] * 100.0f;
+        s.eyeStops             = m_metrics[EyeStops];
+        s.eyeExposure          = s.eyeAdaptation * eyeExposure(s.eyeStops, s.nativeHdr);
         if (s.passthrough) return s; // the white and highlight metrics hold measurements or nothing there
 
         // Same formulas as in auto_hdr_reduce.comp.glsl
@@ -500,13 +528,8 @@ namespace vkBasalt
         s.stops                       = std::log2(std::max(s.average / s.whitePoint, 1e-5f) / kMidGrey);
         s.white                       = m_metrics[TargetWhite] * 100.0f;
         if (!s.nativeHdr) {
-            s.eyeStops  = m_metrics[EyeStops];
-            s.usedStops = s.stops + (s.eyeStops - s.stops) * s.eyeAdaptation;
-            // eyeExposure() in the shader
-            const float outside = std::max(std::abs(s.eyeStops) - 0.5f, 0.0f);
-            s.eyeExposure = s.eyeAdaptation
-                            * (s.eyeStops < 0.0f ? std::min(outside * 0.5f, 2.0f) : -std::min(outside * 0.65f, 1.25f));
-            const float t = std::clamp(s.usedStops * 0.5f, 0.0f, 1.0f);
+            s.usedStops          = s.stops + (s.eyeStops - s.stops) * s.eyeAdaptation;
+            const float t        = std::clamp(s.usedStops * 0.5f, 0.0f, 1.0f);
             s.possibleReduction  = kMaxReduction * t * t * (3.0f - 2.0f * t);
             s.highlightReduction = 1.0f - m_metrics[SceneExpansion];
             s.highlights         = m_metrics[HighlightGain] * 100.0f;

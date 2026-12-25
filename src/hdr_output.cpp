@@ -43,6 +43,13 @@ namespace vkBasalt
         return mode == "passthrough" || mode == "off" || (mode == "manual" && g_manualCalibrationPaused.load());
     }
 
+    bool HdrOutput::wantsGain(Config* pConfig, bool autoHdrActive)
+    {
+        if (autoHdrActive || !calibrationPassthrough(pConfig)) return true;
+        return pConfig->getOption<bool>("hdrAdaptive", true)
+               && AutoHdrAnalyzer::readEyeAdaptation(pConfig, true) > 0.0f;
+    }
+
     VkFormat HdrOutput::analysisViewFormat(VkFormat format, VkColorSpaceKHR colorSpace, bool autoHdrActive)
     {
         // CreateSwapchainKHR guarantees the _SRGB format in the images' view list under Auto HDR. Formats without an sRGB
@@ -54,8 +61,8 @@ namespace vkBasalt
     HdrOutput::HdrOutput(const Info& info) :
         pLogicalDevice(info.pLogicalDevice), m_pConfig(info.pConfig), m_peakNits(info.peak.nits),
         m_displayCodeNits(info.peak.codeNits),
-        m_passthrough(!info.autoHdrActive && calibrationPassthrough(info.pConfig)), m_destFormat(info.destFormat),
-        m_toneMapperMode(0)
+        m_passthrough(!info.autoHdrActive && calibrationPassthrough(info.pConfig)),
+        m_appliesGain(wantsGain(info.pConfig, info.autoHdrActive)), m_destFormat(info.destFormat), m_toneMapperMode(0)
     {
         for (const auto& p : NitCalibrationEffect::getCalibrationParams()) {
             if (p.key == "hdrToneMapper") {
@@ -198,9 +205,18 @@ namespace vkBasalt
         // the display is dimmer than that. 203 nits is the reference white the calibration gain is relative to. In
         // passthrough the game is expected to be set up for the display, so only what exceeds it is cut.
         const float contentPeak = m_passthrough ? peak : std::max(10.0f, peak) * white / 2.03f;
-        // Same layout as the metrics the reduce shader writes; [5] contentPeakPq, [6] fastCompression, [7] highlightGain.
-        m_fixedMetrics = {white,     peak, 1.0f, 0.0f, 0.0f, linearToPq(contentPeak), white * white / (4.0f * peak),
-                          highlight, 0.0f};
+        // Same layout as the metrics the reduce shader writes; [5] contentPeakPq, [6] fastCompression, [7] highlightGain, [9] nativeGain.
+        m_fixedMetrics = {
+            white,
+            peak,
+            1.0f,
+            0.0f,
+            0.0f,
+            linearToPq(contentPeak),
+            white * white / (4.0f * peak),
+            highlight,
+            0.0f,
+            m_passthrough ? 1.0f : white / 2.03f};
         void* data = nullptr;
         VkResult result =
             pLogicalDevice->vkd.MapMemory(pLogicalDevice->device, m_fixedMemory, 0, sizeof(m_fixedMetrics), 0, &data);
@@ -211,7 +227,8 @@ namespace vkBasalt
 
     bool HdrOutput::canTuneLive() const
     {
-        return m_analyzer && m_expandsHighlights == (AutoHdrAnalyzer::readHighlightStrength(m_pConfig) > 0.0f);
+        return m_analyzer && m_expandsHighlights == (AutoHdrAnalyzer::readHighlightStrength(m_pConfig) > 0.0f)
+               && m_appliesGain == wantsGain(m_pConfig, !m_nativeHdr);
     }
 
     HdrStatus HdrOutput::status() const

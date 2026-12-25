@@ -266,7 +266,7 @@ namespace vkBasalt
                 ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "Mode: Auto HDR (SDR -> HDR Expansion)");
             } else if (isNativeHdr) {
                 int modeIdx             = (calibMode == "manual") ? 1 : (calibMode == "off" ? 2 : 0);
-                const char* modeNames[] = {"Scene Analysis Only", "Manual Calibration", "Off"};
+                const char* modeNames[] = {"Scene Analysis", "Manual Calibration", "Off"};
                 ImGui::PushItemWidth(kSliderWidth);
                 if (ImGui::BeginCombo("Native HDR Mode", modeNames[modeIdx])) {
                     for (int i = 0; i < 3; i++) {
@@ -286,9 +286,10 @@ namespace vkBasalt
                 ImGui::PopItemWidth();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
                     ImGui::SetTooltip(
-                        "Scene Analysis Only: The game's image is kept, only highlights brighter than your display "
-                        "are\n"
-                        "rolled off. Scene luminance is measured to send accurate metadata to your display.\n\n"
+                        "Scene Analysis: Keeps the game's own HDR calibration. Eye Adaptation brightens dark scenes "
+                        "and\n"
+                        "dims glaring ones, then highlights brighter than your display are rolled off.\n"
+                        "Set Eye Adaptation to 0 to see the image as the game made it.\n\n"
                         "Manual Calibration: Apply a custom brightness with the SDR white point.\n"
                         "Use this if the game lacks its own HDR calibration slider.\n\n"
                         "Off: No brightness changes, no measuring. On KDE the image of Wine games is still converted\n"
@@ -307,7 +308,7 @@ namespace vkBasalt
             if (!isCalibrationActive) {
                 ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.2f, 1.0f), "Calibration INACTIVE (effect not in chain)");
             } else if (!showManualSliders) {
-                ImGui::TextDisabled("Image passthrough active. Manual sliders hidden.");
+                ImGui::TextDisabled("The game's own calibration is used. Manual sliders hidden.");
             }
             ImGui::Spacing();
 
@@ -456,19 +457,24 @@ namespace vkBasalt
                     "Lower values prevent visible 'brightness pumping' but respond slower to scene transitions.",
                     perGameCalib);
                 drawSpeedNote(hdrStatus);
-                // The highlights of a native HDR game are its own
-                ImGui::BeginDisabled(gameIsHDR);
+                const char* eyeKey     = gameIsHDR ? "hdrEyeAdaptationNative" : "hdrEyeAdaptation";
+                const float eyeDefault = gameIsHDR ? AutoHdrAnalyzer::nativeEyeAdaptationDefault(m_pConfig)
+                                                   : AutoHdrAnalyzer::kEyeAdaptation.defaultVal;
                 drawAdaptiveSlider(
-                    "hdrEyeAdaptation", "Eye Adaptation", "hdrEyeAdaptation",
-                    AutoHdrAnalyzer::kEyeAdaptation.defaultVal, AutoHdrAnalyzer::kEyeAdaptation.minVal,
+                    eyeKey, "Eye Adaptation", eyeKey, eyeDefault, AutoHdrAnalyzer::kEyeAdaptation.minVal,
                     AutoHdrAnalyzer::kEyeAdaptation.maxVal, "%.2f",
-                    "Adjusts the exposure of the whole image like an eye, in SDR games.\n"
-                    "Glaring scenes are dimmed quickly, by up to 1.25 stops. Dark scenes brighten slowly, by up to 2.\n"
-                    "Takes the place of Peak Stability. 0.0 = off (default), 1.0 = full.",
+                    gameIsHDR ? "Adjusts the exposure of the whole image like an eye, by up to 1 stop.\n"
+                                "Glaring scenes are dimmed quickly, dark scenes brighten slowly, normal ones stay as "
+                                "they are.\n"
+                                "Turn it off if the game already does this itself.\n"
+                                "0.0 = off, 1.0 = full. Default: 1 in Scene Analysis, 0 in Manual Calibration."
+                              : "Adjusts the exposure of the whole image like an eye.\n"
+                                "Glaring scenes are dimmed quickly, by up to 1.25 stops. Dark scenes brighten slowly, "
+                                "by up to 2.\n"
+                                "Takes the place of Peak Stability. 0.0 = off (default), 1.0 = full.",
                     perGameCalib);
                 drawEyeNote(hdrStatus);
-                if (m_pConfig->getOption<float>("hdrEyeAdaptation", AutoHdrAnalyzer::kEyeAdaptation.defaultVal)
-                    > 0.0f) {
+                if (m_pConfig->getOption<float>(eyeKey, eyeDefault) > 0.0f) {
                     drawAdaptiveSlider(
                         "hdrEyeAdaptationTime", "Time to Dark", "hdrEyeAdaptationTime",
                         AutoHdrAnalyzer::kEyeSeconds.defaultVal, AutoHdrAnalyzer::kEyeSeconds.minVal,
@@ -485,6 +491,7 @@ namespace vkBasalt
                         "Default: 0.3 seconds.",
                         perGameCalib);
                 } else {
+                    ImGui::BeginDisabled(gameIsHDR); // the highlights of a native HDR game are its own
                     drawAdaptiveSlider(
                         "hdrAdaptivePeakScale", "Peak Stability", "hdrAdaptivePeakScale",
                         AutoHdrAnalyzer::kAdaptivePeakScale.defaultVal, AutoHdrAnalyzer::kAdaptivePeakScale.minVal,
@@ -495,8 +502,8 @@ namespace vkBasalt
                         "Only for SDR games, and only in scenes that are bright on average.",
                         perGameCalib);
                     drawPeakStabilityNote(hdrStatus);
+                    ImGui::EndDisabled();
                 }
-                ImGui::EndDisabled();
                 drawAdaptiveSlider(
                     "hdrAdaptiveMidtoneRange", "Midtone Bias Range", "hdrAdaptiveMidtoneRange",
                     gameIsHDR ? AutoHdrAnalyzer::kNativeHdrMidtoneRange
@@ -550,7 +557,7 @@ namespace vkBasalt
             ImGui::EndDisabled();
             ImGui::Spacing();
 
-            // The roll off also works in "Scene Analysis Only" mode, the other settings are disabled there
+            // The roll off also works in "Scene Analysis" mode, the other settings are disabled there
             ImGui::BeginDisabled(!isCalibrationActive);
 
             // Only for SDR games, the white of an HDR game is unknown. Returns whether the white point is set manually.
