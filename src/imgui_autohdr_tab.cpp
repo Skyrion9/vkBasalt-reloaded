@@ -155,7 +155,7 @@ namespace vkBasalt
             if (!capsFuture.valid()) {
                 std::string uiMonitorName = m_pSwapchain ? m_pSwapchain->monitorName : "";
                 capsFuture                = std::async(
-                    std::launch::async, [uiMonitorName]() { return readDisplayHdrCapabilities(uiMonitorName); });
+                    std::launch::async, [uiMonitorName]() { return readEdidHdrCapabilities(uiMonitorName); });
             }
             if (capsFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 displayCaps = capsFuture.get();
@@ -216,9 +216,9 @@ namespace vkBasalt
 
                 if (ImGui::Button("Recheck EDID")) {
                     std::string uiMonitorName = m_pSwapchain ? m_pSwapchain->monitorName : "";
-                    displayCaps               = readDisplayHdrCapabilities(uiMonitorName);
+                    displayCaps               = readEdidHdrCapabilities(uiMonitorName);
                     capsFuture                = std::async(
-                        std::launch::async, [uiMonitorName]() { return readDisplayHdrCapabilities(uiMonitorName); });
+                        std::launch::async, [uiMonitorName]() { return readEdidHdrCapabilities(uiMonitorName); });
                 }
 
                 // Visual verification as tooltip on a small text

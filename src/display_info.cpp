@@ -12,7 +12,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <charconv>
 
 namespace vkBasalt
 {
@@ -30,22 +29,14 @@ namespace vkBasalt
             Logger::debug(std::string("readBinaryFile: Failed to open ") + path);
             return false;
         }
-        fseek(f, 0, SEEK_END);
-        long size = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (size <= 0) {
-            Logger::debug(std::string("readBinaryFile: Empty or invalid file ") + path);
-            fclose(f);
-            return false;
-        }
-        outData.resize(size);
-        size_t read = fread(outData.data(), 1, size, f);
+        // Never ask for the size: sysfs reports 0 for an EDID that has content
+        outData.clear();
+        uint8_t block[512];
+        size_t read = 0;
+        while ((read = fread(block, 1, sizeof(block), f)) > 0)
+            outData.insert(outData.end(), block, block + read);
         fclose(f);
-        if (std::cmp_not_equal(read, size)) {
-            Logger::debug(std::string("readBinaryFile: Short read on ") + path);
-            return false;
-        }
-        return true;
+        return !outData.empty();
     }
 
     static bool readTextLine(const char* path, char* outBuf, size_t bufSize)
@@ -120,95 +111,6 @@ namespace vkBasalt
         return outCaps.hdrSupported;
     }
 
-    // Tier 1: kscreen-doctor (KDE Plasma specific & usually calibrated by user)
-    static bool tryReadKscreenDoctor(DisplayHdrCapabilities& caps)
-    {
-        const char* kscreenPath = nullptr;
-        struct stat st{};
-        if (stat("/usr/bin/kscreen-doctor", &st) == 0) {
-            kscreenPath = "/usr/bin/kscreen-doctor";
-        } else if (stat("/usr/local/bin/kscreen-doctor", &st) == 0) {
-            kscreenPath = "/usr/local/bin/kscreen-doctor";
-        } else {
-            return false;
-        }
-
-        std::string cmd = std::string(kscreenPath) + " -o outputs 2>/dev/null";
-        FILE* pipe      = popen(cmd.c_str(), "r");
-        if (!pipe) return false;
-        char buffer[512];
-        // Track state per output block to prevent cross contamination between multiple monitors
-        bool currentHdrEnabled = false;
-        float currentPeak      = 0.0f;
-        float currentSdrWhite  = 0.0f;
-        bool foundAnyHdr       = false;
-        float bestPeak         = 0.0f;
-        float bestSdrWhite     = 0.0f;
-
-        auto finalizeOutput = [&]() {
-            if (currentHdrEnabled) {
-                foundAnyHdr = true;
-                // Take the highest peak among detected HDR displays
-                if (bestPeak == 0.0f || currentPeak > bestPeak) {
-                    bestPeak     = currentPeak;
-                    bestSdrWhite = currentSdrWhite;
-                }
-            }
-            currentHdrEnabled = false;
-            currentPeak       = 0.0f;
-            currentSdrWhite   = 0.0f;
-        };
-
-        while (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
-            std::string line(buffer);
-            if (line.starts_with("Output:")) {
-                finalizeOutput();
-            } else if (line.find("HDR: enabled") != std::string::npos) {
-                currentHdrEnabled = true;
-            } else if (line.find("SDR brightness:") != std::string::npos) {
-                size_t pos = line.find(':');
-                if (pos != std::string::npos) {
-                    float val = 0;
-                    std::from_chars(line.c_str() + pos + 1, line.c_str() + line.size(), val);
-                    currentSdrWhite = val;
-                }
-            } else if (line.find("overridden with:") != std::string::npos) {
-                size_t pos = line.find("overridden with:");
-                if (pos != std::string::npos) {
-                    float val = 0;
-                    std::from_chars(line.c_str() + pos + 16, line.c_str() + line.size(), val);
-                    currentPeak = val;
-                }
-            } else if (
-                line.find("Peak brightness:") != std::string::npos && line.find("unknown") == std::string::npos) {
-                size_t pos = line.find(':');
-                if (pos != std::string::npos) {
-                    float val = 0;
-                    std::from_chars(line.c_str() + pos + 1, line.c_str() + line.size(), val);
-                    if (val > 0) currentPeak = val;
-                }
-            }
-        }
-        finalizeOutput();
-        pclose(pipe);
-
-        if (foundAnyHdr) {
-            caps.hdrSupported         = true;
-            caps.pqSupported          = true;
-            caps.maxLuminance         = bestPeak > 0 ? bestPeak : 1000.0f;
-            caps.maxFrameAvgLuminance = bestSdrWhite > 0 ? bestSdrWhite : 203.0f;
-            caps.minLuminance         = 0.0f;
-            caps.source               = "kscreen";
-            Logger::info(
-                "Display HDR capabilities from kscreen-doctor: max="
-                + std::to_string(static_cast<int>(caps.maxLuminance))
-                + " nits, SDR white=" + std::to_string(static_cast<int>(caps.maxFrameAvgLuminance)) + " nits");
-            return true;
-        }
-        return false;
-    }
-
-    // Tier 2: Sysfs EDID
     static bool tryReadSysfsEdid(DisplayHdrCapabilities& caps, const std::string& monitorName)
     {
         DIR* dir = opendir("/sys/class/drm");
@@ -293,6 +195,7 @@ namespace vkBasalt
         if (!best) best = &candidates[0];
 
         caps.monitorName = best->monitorName;
+        caps.connector   = best->name;
         parseEdidHdrCapabilities(best->edidData, caps);
         caps.source = "edid";
 
@@ -308,25 +211,6 @@ namespace vkBasalt
     {
         DisplayHdrCapabilities caps;
         if (!tryReadSysfsEdid(caps, connector)) caps.source = "fallback";
-        return caps;
-    }
-
-    DisplayHdrCapabilities readDisplayHdrCapabilities(const std::string& monitorName)
-    {
-        DisplayHdrCapabilities caps;
-
-        // Tier 1: kscreen-doctor
-        if (tryReadKscreenDoctor(caps)) {
-            return caps;
-        }
-
-        // Tier 2: Sysfs EDID
-        if (tryReadSysfsEdid(caps, monitorName)) {
-            return caps;
-        }
-
-        Logger::debug("No display HDR capabilities found");
-        caps.source = "fallback";
         return caps;
     }
 
