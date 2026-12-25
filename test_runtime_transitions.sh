@@ -271,9 +271,10 @@ check() { # $1 = description, rest = command that has to succeed
 }
 
 # True once a layer log line after line $1 matches $2, false after 30 s.
+# WAIT_SECONDS=N waits longer than 30 s
 wait_for_log() {
     local _
-    for _ in $(seq 300); do
+    for _ in $(seq $((${WAIT_SECONDS:-30} * 10))); do
         if tail -n +"$(($1 + 1))" "$STDERR_LOG" | grep -E "$2" > /dev/null; then return 0; fi
         kill -0 "$VK_PID" 2>/dev/null || return 1
         sleep 0.1
@@ -365,7 +366,7 @@ start_extra_vkcube() {
     : > "$VAL_LOG"
     sed "s|log_filename = .*|log_filename = $VAL_LOG|" "$VK_LAYER_SETTINGS_PATH" > "$OUT/extra_${name}_settings.txt"
     # shellcheck disable=SC2086 # plain option list
-    env VK_LAYER_SETTINGS_PATH="$OUT/extra_${name}_settings.txt" "$@" timeout --signal=TERM --kill-after=5 60 \
+    env VK_LAYER_SETTINGS_PATH="$OUT/extra_${name}_settings.txt" "$@" timeout --signal=TERM --kill-after=5 120 \
         vkcube $VKCUBE_WSI_ARGS --width 1280 --height 720 > "$OUT/extra_${name}_stdout.log" 2> "$STDERR_LOG" &
     VK_PID=$!
 }
@@ -684,6 +685,8 @@ fi
 echo "=== Scenario 18: FP16 Test ==="
 # Software drivers would need minutes for it, and vkcube has to run at a known speed to rebuild the swapchain in the middle.
 if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ] && [ -z "${VK_ICD_FILENAMES:-}" ]; then
+    # A noisy measurement is repeated up to twice, each round takes about 10 s here
+    WAIT_SECONDS=90
     FP16_RESULTS="$CONFIG_DIR/fp16_test_results"
     echo "=== Stage: FP16 test ===" >> "$STAGE_LOG"
     check "FP16: no result yet" [ ! -e "$FP16_RESULTS" ]
