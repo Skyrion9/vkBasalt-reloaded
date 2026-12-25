@@ -571,6 +571,12 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     click_widget "Save & Apply" "wrote CommandBuffers"
     # The path is in the global config, so the game's own one must not get another. Saving once wrote the number 0 there.
     check "Merged LUT: saving keeps the file" awk '/^lutFile/ { bad = 1 } END { exit bad }' "$PER_GAME_CONF"
+    # The list offers the LUT folder and the folder of the current file
+    cp "$SHOTS/test.cube" "$CONFIG_DIR/luts/other.cube"
+    click_widget "LUT list" "Test widget: other.cube at"
+    click_widget "other.cube" "lutFile|wrote CommandBuffers"
+    check "LUT list: the choice is saved" grep -q "^lutFile=.*/luts/other.cube" "$PER_GAME_CONF"
+    rm -f "$PER_GAME_CONF"
     press_keys "Overlay closed after the LUT" "Overlay state is now: CLOSED" Home
     rm -f "$PER_GAME_CONF"
     # Two effects, so that the empty chain below recreates the smaller pool and gets into passthrough without waiting
@@ -585,6 +591,10 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     press_keys "Auto HDR tab starts the scopes" "created compute passes" shift Right
     # The layer logs where the button is, so no position is fixed here
     click_widget "Settings tab" "Test widget: Take Screenshot at"
+    # The folder browser starts at the current folder. Taking that one must not change anything.
+    click_widget "Browse..." "Test widget: Use This Folder at"
+    click_widget "Use This Folder" "Test widget: Browse... at"
+    check "Folder browser: the folder is saved" grep -qx "screenshotPath=$SHOTS" "$PER_GAME_CONF"
     click_widget "Take Screenshot" "Screenshot saved"
     check "Screenshot button: picture was written" has_screenshots "$SHOTS" 2
     check_submits "Screenshot button, overlay came back" 60

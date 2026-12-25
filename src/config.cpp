@@ -117,6 +117,12 @@ namespace vkBasalt
     {
         std::error_code ec;
         std::filesystem::create_directories(baseDir() + "/games", ec);
+        std::filesystem::create_directories(lutDir(), ec);
+    }
+
+    std::string Config::lutDir()
+    {
+        return baseDir() + "/luts";
     }
 
     // Loading
@@ -421,11 +427,9 @@ namespace vkBasalt
     }
 
     // Preset management
-    static std::string presetDir()
+    std::string Config::presetDir()
     {
-        const char* home = std::getenv("HOME");
-        std::string root = home ? home : ".";
-        return root + "/.config/vkBasalt-reloaded/presets";
+        return baseDir() + "/presets";
     }
 
     bool Config::savePreset(const std::string& name)

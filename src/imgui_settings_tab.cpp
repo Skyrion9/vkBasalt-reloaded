@@ -262,57 +262,17 @@ namespace vkBasalt
         ImGui::SameLine();
         ImGui::TextDisabled("%s", currentDir.empty() ? "(default: ~/Pictures/vkBasalt-reloaded)" : currentDir.c_str());
 
-        if (ImGui::Button(m_showDirBrowser ? "Close Browser" : "Browse...")) {
-            m_showDirBrowser = !m_showDirBrowser;
-            if (m_showDirBrowser) {
-                m_dirBrowserDir = currentDir;
-                if (m_dirBrowserDir.empty()) {
-                    const char* home = getenv("HOME");
-                    m_dirBrowserDir  = home ? std::string(home) : ".";
-                }
-            }
-        }
-        ImGui::SameLine();
-        if (!currentDir.empty() && ImGui::Button("Reset to Default")) {
-            m_pConfig->setOption("screenshotPath", "");
-            m_pConfig->savePerGame();
-        }
-
-        if (m_showDirBrowser) {
-            ImGui::BeginChild("##dir_browser", ImVec2(0, 200), true);
-            ImGui::Text("Browsing: %s", m_dirBrowserDir.c_str());
-            ImGui::Separator();
-            std::error_code ec;
-            if (std::filesystem::exists(m_dirBrowserDir, ec)) {
-                std::vector<std::string> dirs;
-                for (auto& entry : std::filesystem::directory_iterator(m_dirBrowserDir, ec)) {
-                    std::string name = entry.path().filename().string();
-                    if (entry.is_directory() && !name.empty() && name[0] != '.') {
-                        dirs.push_back(name);
-                    }
-                }
-                std::ranges::sort(dirs);
-                for (auto& name : dirs) {
-                    if (ImGui::Selectable(("[DIR] " + name).c_str())) {
-                        m_dirBrowserDir = (std::filesystem::path(m_dirBrowserDir) / name).string();
-                    }
-                }
-                if (dirs.empty()) ImGui::TextDisabled("(no subdirectories)");
-            } else {
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.1f, 1.0f), "Directory does not exist.");
-            }
-            ImGui::Separator();
-            if (ImGui::Button("Use This Directory")) {
-                m_pConfig->setOption("screenshotPath", m_dirBrowserDir);
-                m_pConfig->savePerGame();
-                m_showDirBrowser = false;
-            }
+        m_screenshotBrowser.drawButton(currentDir);
+        if (!currentDir.empty()) {
             ImGui::SameLine();
-            if (ImGui::Button(".. (parent)")) {
-                std::filesystem::path parent = std::filesystem::path(m_dirBrowserDir).parent_path();
-                if (!parent.empty()) m_dirBrowserDir = parent.string();
+            if (ImGui::Button("Reset to Default")) {
+                m_pConfig->setOption("screenshotPath", "");
+                m_pConfig->savePerGame();
             }
-            ImGui::EndChild();
+        }
+        if (const auto folder = m_screenshotBrowser.draw(kFileBrowserHeight)) {
+            m_pConfig->setOption("screenshotPath", *folder);
+            m_pConfig->savePerGame();
         }
 
         ImGui::Spacing();

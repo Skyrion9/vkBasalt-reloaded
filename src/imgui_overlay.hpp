@@ -2,7 +2,9 @@
 
 #include "vulkan_include.hpp"
 #include "auto_hdr_analyzer.hpp"
+#include "config.hpp"
 #include "effect.hpp"
+#include "imgui_file_browser.hpp"
 
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
@@ -196,10 +198,6 @@ namespace vkBasalt
         bool m_forceSelectTab        = false;
         // -1=none, 0=toggle, 1=reload, 2=overlay, 3=screenshot, 4=autoHdr
         int m_bindingField = -1;
-        bool m_showBrowser = false;
-        std::string m_browserDir;
-        bool m_showDirBrowser = false;
-        std::string m_dirBrowserDir;
 
         bool m_hasUnsavedChanges      = false;
         bool m_previewDirty           = false;
@@ -241,20 +239,13 @@ namespace vkBasalt
         int m_lastScopeTab        = -1;
         bool m_userDisabledScopes = false;
 
-        struct BrowserEntry
-        {
-            std::string path;
-            std::string name;
-            bool isDir{};
-        };
-        std::vector<BrowserEntry> m_browserEntries;
-        std::string m_browserCachedDir;
+        FileBrowser m_lutBrowser{{".cube", ".png"}, {.label = "LUT folder", .folder = Config::lutDir()}};
+        FileBrowser m_presetBrowser{".conf"};
+        std::string m_presetImportFolder;             // the last import came from here
+        FileBrowser m_screenshotBrowser;              // picks a folder
+        std::vector<FileBrowser::Entry> m_lutChoices; // of the dropdown, read when it opens
+        void drawLutFileWidget(const EffectParamDesc& p);
 
-        // Preset import/export browser (separate from FilePath widget browser)
-        bool m_showPresetBrowser = false;
-        std::string m_presetBrowserDir;
-        std::vector<BrowserEntry> m_presetBrowserEntries;
-        std::string m_presetBrowserCachedDir;
         std::string m_presetStatusMsg;
         float m_presetStatusTime = 0.0f;
 

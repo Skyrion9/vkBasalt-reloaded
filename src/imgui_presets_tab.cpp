@@ -40,111 +40,34 @@ namespace vkBasalt
                 presetName[0]      = '\0';
                 m_presetStatusMsg  = "Saved preset: " + nameStr;
                 m_presetStatusTime = ImGui::GetTime();
-                m_presetBrowserCachedDir.clear();
+                m_presetBrowser.refresh();
             }
         }
 
         ImGui::Spacing();
 
         // Import from File
-        if (ImGui::Button("Import Preset from File...")) {
-            m_showPresetBrowser = !m_showPresetBrowser;
-            if (m_showPresetBrowser && m_presetBrowserDir.empty()) {
-                const char* home   = std::getenv("HOME");
-                m_presetBrowserDir = home ? std::string(home) + "/Downloads" : ".";
-            }
-        }
+        const char* homeVariable    = std::getenv("HOME");
+        const std::string downloads = std::string(homeVariable ? homeVariable : ".") + "/Downloads";
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Import a preset (.conf):");
         ImGui::SameLine();
-        ImGui::TextDisabled("(Browse .conf files, defaults to ~/Downloads)");
-
-        if (m_showPresetBrowser) {
-            // Refresh directory listing if path changed
-            if (m_presetBrowserDir != m_presetBrowserCachedDir) {
-                m_presetBrowserEntries.clear();
-                std::error_code ec;
-                if (std::filesystem::exists(m_presetBrowserDir, ec)) {
-                    for (auto& entry : std::filesystem::directory_iterator(m_presetBrowserDir, ec)) {
-                        BrowserEntry be;
-                        be.path  = entry.path().string();
-                        be.name  = entry.path().filename().string();
-                        be.isDir = entry.is_directory();
-                        // Only show directories and .conf files
-                        if (be.isDir || (be.name.size() > 5 && be.name.substr(be.name.size() - 5) == ".conf")) {
-                            m_presetBrowserEntries.push_back(std::move(be));
-                        }
-                    }
-                }
-                m_presetBrowserCachedDir = m_presetBrowserDir;
-            }
-
-            ImGui::BeginChild("##preset_browser", ImVec2(0, kFileBrowserHeight), true);
-            ImGui::Text("Directory: %s", m_presetBrowserDir.c_str());
-
-            // Sort by directories first, then files alphabetically
-            std::ranges::sort(m_presetBrowserEntries, [](const BrowserEntry& a, const BrowserEntry& b) {
-                if (a.isDir != b.isDir) return a.isDir > b.isDir;
-                return a.name < b.name;
-            });
-
-            for (const auto& entry : m_presetBrowserEntries) {
-                if (entry.isDir) {
-                    if (ImGui::Selectable(("[DIR] " + entry.name).c_str())) {
-                        m_presetBrowserDir = entry.path;
-                    }
-                } else {
-                    if (ImGui::Selectable(entry.name.c_str())) {
-                        // Copy .conf file to presets directory
-                        const char* home       = std::getenv("HOME");
-                        std::string presetsDir = std::string(home ? home : ".") + "/.config/vkBasalt-reloaded/presets";
-                        std::error_code ec;
-                        std::filesystem::create_directories(presetsDir, ec);
-                        std::string destPath = presetsDir + "/" + entry.name;
-
-                        // If a preset with this name already exists, append a number
-                        if (std::filesystem::exists(destPath, ec)) {
-                            std::string baseName = entry.name.substr(0, entry.name.size() - 5);
-                            for (int i = 2; i < 100; i++) {
-                                destPath = presetsDir + "/" + baseName + "_" + std::to_string(i) + ".conf";
-                                if (!std::filesystem::exists(destPath, ec)) break;
-                            }
-                        }
-
-                        std::filesystem::copy_file(
-                            entry.path, destPath, std::filesystem::copy_options::overwrite_existing, ec);
-                        if (!ec) {
-                            m_presetStatusMsg = "Imported: " + std::filesystem::path(destPath).filename().string();
-                            m_presetBrowserCachedDir.clear();
-                        } else {
-                            m_presetStatusMsg = "Import failed: " + ec.message();
-                        }
-                        m_presetStatusTime  = ImGui::GetTime();
-                        m_showPresetBrowser = false;
-                    }
-                }
-            }
-
-            // Parent directory button
-            if (ImGui::Button(".. (parent)")) {
-                std::filesystem::path parent = std::filesystem::path(m_presetBrowserDir).parent_path();
-                if (!parent.empty()) m_presetBrowserDir = parent.string();
-            }
-
-            // Path input for manual navigation
-            ImGui::SameLine();
-            static char pathBuf[1024] = {};
-            if (m_presetBrowserDir.size() < sizeof(pathBuf) - 1) {
-                std::strncpy(pathBuf, m_presetBrowserDir.c_str(), sizeof(pathBuf) - 1);
-            }
-            ImGui::PushItemWidth(-1.0f);
-            if (ImGui::InputText("##preset_path", pathBuf, sizeof(pathBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                std::error_code ec;
-                if (std::filesystem::is_directory(std::string(pathBuf), ec)) {
-                    m_presetBrowserDir = std::string(pathBuf);
-                }
-            }
-            ImGui::PopItemWidth();
-
-            ImGui::EndChild();
+        m_presetBrowser.drawButton(m_presetImportFolder.empty() ? downloads : m_presetImportFolder);
+        if (const auto picked = m_presetBrowser.draw(kFileBrowserHeight)) {
+            const std::filesystem::path source(*picked);
+            m_presetImportFolder   = source.parent_path().string();
+            const std::string stem = source.stem().string();
+            std::error_code ec;
+            std::filesystem::create_directories(Config::presetDir(), ec);
+            // If a preset with this name already exists, append a number
+            std::string name = stem;
+            for (int i = 2; i < 100 && std::filesystem::exists(Config::presetDir() + "/" + name + ".conf", ec); i++)
+                name = stem + "_" + std::to_string(i);
+            std::filesystem::copy_file(
+                source, Config::presetDir() + "/" + name + ".conf", std::filesystem::copy_options::overwrite_existing,
+                ec);
+            m_presetStatusMsg  = ec ? "Import failed: " + ec.message() : "Imported: " + name;
+            m_presetStatusTime = ImGui::GetTime();
         }
 
         ImGui::Spacing();
@@ -195,8 +118,7 @@ namespace vkBasalt
                 std::error_code ec;
                 std::filesystem::create_directories(downloadsDir, ec);
 
-                std::string srcPath =
-                    std::string(home ? home : ".") + "/.config/vkBasalt-reloaded/presets/" + presets[i] + ".conf";
+                std::string srcPath  = Config::presetDir() + "/" + presets[i] + ".conf";
                 std::string destPath = downloadsDir + "/" + presets[i] + ".conf";
 
                 // Avoid overwriting existing files in Downloads
@@ -210,7 +132,7 @@ namespace vkBasalt
                 std::filesystem::copy_file(srcPath, destPath, std::filesystem::copy_options::overwrite_existing, ec);
                 if (!ec) {
                     m_presetStatusMsg = "Exported to: " + destPath;
-                    m_presetBrowserCachedDir.clear();
+                    m_presetBrowser.refresh();
                 } else {
                     m_presetStatusMsg = "Export failed: " + ec.message();
                 }
@@ -220,7 +142,7 @@ namespace vkBasalt
             ImGui::SameLine();
             if (ImGui::Button("Delete")) {
                 m_pConfig->deletePreset(presets[i]);
-                m_presetBrowserCachedDir.clear();
+                m_presetBrowser.refresh();
             }
             ImGui::PopID();
         }

@@ -58,6 +58,7 @@ vkBasalt_src = [
     'imgui_shaders_tab.cpp',
     'imgui_theme.cpp',
     'imgui_widgets.cpp',
+    'imgui_file_browser.cpp',
     'imgui_input.cpp',
     'hooks_image.cpp',
     'hooks_surface.cpp',

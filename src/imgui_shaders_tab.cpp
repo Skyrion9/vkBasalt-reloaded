@@ -153,65 +153,57 @@ namespace vkBasalt
                 paramContextMenu();
                 break;
             }
-            case ParamType::FilePath: {
-                auto currentPath   = m_pConfig->getOption<std::string>(p->key, "");
-                char pathBuf[1024] = {};
-                strncpy(pathBuf, currentPath.c_str(), sizeof(pathBuf) - 1);
-                ImGui::Text("%s", p->label.c_str());
-                ImGui::PushItemWidth(-1.0f);
-                if (ImGui::InputText("##filepath", pathBuf, sizeof(pathBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    setConfigDebounced(p->key, std::string(pathBuf), true);
-                }
-                ImGui::PopItemWidth();
-
-                if (m_browserDir.empty()) {
-                    const char* home = getenv("HOME");
-                    m_browserDir     = home ? std::string(home) : ".";
-                }
-                if (ImGui::Button("Browse...")) {
-                    m_showBrowser = !m_showBrowser;
-                }
-                if (m_showBrowser) {
-                    if (m_browserDir != m_browserCachedDir) {
-                        m_browserEntries.clear();
-                        std::error_code ec;
-                        if (std::filesystem::exists(m_browserDir, ec)) {
-                            for (auto& entry : std::filesystem::directory_iterator(m_browserDir, ec)) {
-                                BrowserEntry be;
-                                be.path  = entry.path().string();
-                                be.name  = entry.path().filename().string();
-                                be.isDir = entry.is_directory();
-                                m_browserEntries.push_back(std::move(be));
-                            }
-                        }
-                        m_browserCachedDir = m_browserDir;
-                    }
-
-                    ImGui::BeginChild("##file_browser", ImVec2(0, kFileBrowserHeight), true);
-                    ImGui::Text("Directory: %s", m_browserDir.c_str());
-
-                    for (const auto& entry : m_browserEntries) {
-                        if (entry.isDir) {
-                            if (ImGui::Selectable(("[DIR] " + entry.name).c_str())) {
-                                m_browserDir = entry.path;
-                            }
-                        } else if (entry.name.size() > 5 && entry.name.substr(entry.name.size() - 5) == ".cube") {
-                            if (ImGui::Selectable(entry.name.c_str())) {
-                                setConfigImmediate(p->key, entry.path, true);
-                                g_triggerPreviewReload = true;
-                                m_showBrowser          = false;
-                            }
-                        }
-                    }
-                    if (ImGui::Button(".. (parent)")) {
-                        std::filesystem::path parent = std::filesystem::path(m_browserDir).parent_path();
-                        if (!parent.empty()) m_browserDir = parent.string();
-                    }
-                    ImGui::EndChild();
-                }
-                break;
-            }
+            case ParamType::FilePath: drawLutFileWidget(*p); break;
         }
+    }
+
+    void ImGuiOverlay::drawLutFileWidget(const EffectParamDesc& p)
+    {
+        namespace fs = std::filesystem;
+
+        const auto currentPath = m_pConfig->getOption<std::string>(p.key, "");
+        const auto choose      = [&](const std::string& path) {
+            setConfigImmediate(p.key, path, true);
+            g_triggerPreviewReload = true;
+        };
+
+        // The files in the LUT folder and next to the current one, one click each
+        const std::string currentFolder = fs::path(currentPath).parent_path().string();
+        const std::string currentName   = fs::path(currentPath).filename().string();
+        ImGui::PushItemWidth(kSliderWidth);
+        if (ImGui::BeginCombo("LUT", currentPath.empty() ? "None" : currentName.c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::IsWindowAppearing()) {
+                const std::vector<std::string> types = {".cube", ".png"};
+                m_lutChoices                         = FileBrowser::list(Config::lutDir(), types);
+                if (!currentFolder.empty() && currentFolder != Config::lutDir()) {
+                    for (FileBrowser::Entry& entry : FileBrowser::list(currentFolder, types))
+                        m_lutChoices.push_back(std::move(entry));
+                }
+                std::erase_if(m_lutChoices, [](const FileBrowser::Entry& entry) { return entry.isFolder; });
+            }
+            if (ImGui::Selectable("None", currentPath.empty())) choose("");
+            for (const FileBrowser::Entry& entry : m_lutChoices) {
+                ImGui::PushID(entry.path.c_str());
+                if (ImGui::Selectable(entry.name.c_str(), entry.path == currentPath)) choose(entry.path);
+                logTestWidget(entry.name.c_str());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", entry.path.c_str());
+                ImGui::PopID();
+            }
+            if (m_lutChoices.empty()) ImGui::TextDisabled("No files in %s", Config::lutDir().c_str());
+            ImGui::EndCombo();
+        }
+        ImGui::PopItemWidth();
+        logTestWidget("LUT list");
+        if (ImGui::IsItemHovered()) { // not while the list is open, it would cover the names
+            ImGui::SetTooltip(
+                "Color lookup table, .cube or .png (tiled 2D strip).\nPut your files into this folder to find them "
+                "here:\n%s",
+                Config::lutDir().c_str());
+        }
+
+        ImGui::SameLine();
+        m_lutBrowser.drawButton(Config::lutDir()); // the list above already has the files next to the current one
+        if (const auto picked = m_lutBrowser.draw(kFileBrowserHeight)) choose(*picked);
     }
 
     void ImGuiOverlay::drawShadersTab()

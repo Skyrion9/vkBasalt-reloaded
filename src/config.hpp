@@ -46,6 +46,9 @@ namespace vkBasalt
         bool loadPreset(const std::string& name);
         bool deletePreset(const std::string& name);
         std::vector<std::string> listPresets();
+        // Folder for the user's LUT files, the overlay offers everything in it
+        static std::string lutDir();
+        static std::string presetDir();
 
     private:
         std::unordered_map<std::string, std::string> m_global;
