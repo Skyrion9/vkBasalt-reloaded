@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <vulkan/vulkan_core.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -40,11 +41,11 @@ namespace vkBasalt
         auto overlay = std::make_shared<ImGuiOverlay>(pDevice, pSwapchain, pConfig);
         overlay->initImGui(format);
 
-        if (m_lastOverlayOpenState) {
-            overlay->toggleOverlay();
-            overlay->setActiveTab(m_lastActiveTab);
-            m_lastOverlayOpenState = false;
-        }
+        // The swapchain this one replaces is destroyed already, or will be soon when the game passed it as oldSwapchain
+        std::shared_ptr<ImGuiOverlay> previous = std::move(m_retiredOverlay);
+        for (const auto& [other, candidate] : m_overlayMap)
+            if (candidate && candidate->surface() == pSwapchain->surface) previous = candidate;
+        if (previous) previous->moveUiStateTo(*overlay);
 
         m_overlayMap[swapchain]        = overlay;
         m_commandBuffersMap[swapchain] = allocateCommandBuffer(pDevice, pSwapchain->imageCount);
@@ -116,14 +117,7 @@ namespace vkBasalt
 
     void OverlayManager::destroyOverlay(LogicalDevice* pDevice, VkSwapchainKHR swapchain)
     {
-        auto it = m_overlayMap.find(swapchain);
-        if (it != m_overlayMap.end() && it->second) {
-            m_lastOverlayOpenState = it->second->isOverlayOpen();
-            m_lastActiveTab        = it->second->getActiveTab();
-        }
-        m_overlayMap.erase(swapchain);
-
-        // Let in flight overlay submissions finish before their command buffers are freed.
+        // Let in flight overlay submissions finish before anything they use is freed.
         if (m_fencesMap.count(swapchain)) {
             auto& fences = m_fencesMap[swapchain];
             if (!fences.empty()) {
@@ -135,6 +129,17 @@ namespace vkBasalt
             }
             m_fencesMap.erase(swapchain);
         }
+
+        auto it = m_overlayMap.find(swapchain);
+        if (it != m_overlayMap.end() && it->second) {
+            // Kept for the next swapchain, unless one took over already
+            const bool replaced = std::ranges::any_of(m_overlayMap, [&](const auto& other) {
+                return other.first != swapchain && other.second && other.second->surface() == it->second->surface();
+            });
+            it->second->releaseResources();
+            if (!replaced) m_retiredOverlay = it->second;
+        }
+        m_overlayMap.erase(swapchain);
 
         if (m_commandBuffersMap.count(swapchain)) {
             auto& cmds = m_commandBuffersMap[swapchain];

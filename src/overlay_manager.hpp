@@ -62,8 +62,8 @@ namespace vkBasalt
         std::shared_ptr<ImGuiOverlay> getOverlay(VkSwapchainKHR swapchain) const;
 
     private:
-        bool m_lastOverlayOpenState = false;
-        int m_lastActiveTab         = 0;
+        // Overlay of the last destroyed swapchain, without Vulkan objects. Only holds what the user had on screen.
+        std::shared_ptr<ImGuiOverlay> m_retiredOverlay;
 
         std::unordered_map<VkSwapchainKHR, std::shared_ptr<ImGuiOverlay>> m_overlayMap;
         std::unordered_map<VkSwapchainKHR, std::vector<VkCommandBuffer>> m_commandBuffersMap;

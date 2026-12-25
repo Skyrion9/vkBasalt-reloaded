@@ -329,4 +329,29 @@ scopes pq_game pq 64 "flat_white*0.5" 1 92.2 "${BASE}effects=cas\n"
 scopes scrgb_output scrgb 97 flat_white 0 80 "${BASE}effects=cas\n"
 scopes scrgb_game scrgb 97 flat_white 1 80 "${BASE}effects=cas\n"
 
+echo "=== The overlay stays as it is when the swapchain is replaced ==="
+# The normal client passes the old swapchain along, the one like DXVK destroys it first
+for client in "" --dxvk; do
+    my_case || continue
+    name="overlay_state${client#-}"
+    # Headless KWin is slow with a game that waits for every present
+    [ -n "$client" ] && frames=40 || frames=120
+    # shellcheck disable=SC2086 # no argument when empty
+    VKBASALT_TEST_LOG_WIDGETS=1 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=10 VKBASALT_TEST_OVERLAY_TAB=1 \
+        VKBASALT_TEST_CLOSE_SECTION=Brightness \
+        run_game "$name" "${BASE}effects=cas\n" "" $client sdr8:$frames pq:$frames sdr8:$frames
+    problem="$(run_problem)"
+    if [ -z "$problem" ]; then
+        # Swapchains, those that showed the tab with the section closed, and with it open
+        read -r swapchains closed open < <(awk '
+            /CreateSwapchainKHR RESULT=0/ { n++ }
+            /Test text: Brightness: closed/ { c[n] = 1 }
+            /Test text: Brightness: open/ { o[n] = 1 }
+            END { print n + 0, length(c), length(o) }' "$DIR/log.txt")
+        [ "$swapchains" -ge 3 ] && [ "$closed" = "$swapchains" ] && [ "$open" = 0 ] \
+            || problem="of $swapchains swapchains the section was closed in $closed and open in $open"
+    fi
+    report "$name" "$problem"
+done
+
 finish_cases "HDR formats"

@@ -48,6 +48,12 @@ namespace vkBasalt
         }
 
         bool isOverlayOpen() const { return m_isOpen; }
+        // Hands everything the user sees over to the overlay of the swapchain that replaces this one's. ImGui's own state
+        // (open sections, scrolling, window) is in the shared context.
+        void moveUiStateTo(ImGuiOverlay& next);
+        // Destroys all Vulkan objects, what the user had on screen stays. The GPU must be done with them.
+        void releaseResources();
+        [[nodiscard]] VkSurfaceKHR surface() const { return m_surface; }
         void reopenAfterScreenshot()
         {
             if (m_reopenAfterScreenshot) m_isOpen = true;
@@ -160,6 +166,8 @@ namespace vkBasalt
 
         LogicalDevice* m_pDevice;
         LogicalSwapchain* m_pSwapchain;
+        VkSurfaceKHR m_surface;
+        bool m_released = false;
         Config* m_pConfig;
 
         // FP16 before/after comparison for the per effect precision control (Shaders tab). Raw GPU ms per effect

@@ -272,6 +272,14 @@ namespace vkBasalt
         Logger::debug(std::string("Test text: ") + name + ": " + text);
     }
 
+    bool testClosesSection(const char* label)
+    {
+        static const char* s_label = std::getenv("VKBASALT_TEST_CLOSE_SECTION");
+        if (!s_label || std::strcmp(s_label, label) != 0) return false;
+        s_label = nullptr;
+        return true;
+    }
+
     float testFp16Scale(size_t run)
     {
         // Test only: VKBASALT_TEST_FP16_SCALE=3:0.3:0.3 multiplies the measured FP16 time of the first, second and third run,

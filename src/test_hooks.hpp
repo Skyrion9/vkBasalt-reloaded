@@ -48,6 +48,8 @@ namespace vkBasalt
     void logTestWidget(const char* name);
     // Test only: with VKBASALT_TEST_LOG_WIDGETS set, logs a text the overlay shows, at most twice a second for each name.
     void logTestText(const char* name, const char* text);
+    // Test only: VKBASALT_TEST_CLOSE_SECTION=LABEL closes this section of the Auto HDR tab once, like a click
+    bool testClosesSection(const char* label);
 
     // Test only: factor for the FP16 time of the FP16 test's run number run (from 0), 0 without the hook.
     float testFp16Scale(size_t run);

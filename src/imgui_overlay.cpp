@@ -172,9 +172,34 @@ namespace vkBasalt
     }
 
     ImGuiOverlay::ImGuiOverlay(LogicalDevice* pDevice, LogicalSwapchain* pSwapchain, Config* pConfig) :
-        m_pDevice(pDevice), m_pSwapchain(pSwapchain), m_pConfig(pConfig)
+        m_pDevice(pDevice), m_pSwapchain(pSwapchain), m_surface(pSwapchain->surface), m_pConfig(pConfig)
     {
         s_instanceCount++;
+    }
+
+    void ImGuiOverlay::moveUiStateTo(ImGuiOverlay& next)
+    {
+        next.m_activeTab           = m_activeTab;
+        next.m_forceSelectTab      = true;
+        next.m_selectedEffectIndex = m_selectedEffectIndex;
+        next.m_selectedEffectName  = m_selectedEffectName;
+        std::ranges::copy(m_searchFilter, next.m_searchFilter);
+        next.m_hasUnsavedChanges  = m_hasUnsavedChanges;
+        next.m_hdrRebuildPending  = m_hdrRebuildPending;
+        next.m_lastHdrStatus      = m_lastHdrStatus;
+        next.m_hdrHistory         = m_hdrHistory;
+        next.m_lutBrowser         = std::move(m_lutBrowser);
+        next.m_presetBrowser      = std::move(m_presetBrowser);
+        next.m_presetImportFolder = std::move(m_presetImportFolder);
+        next.m_screenshotBrowser  = std::move(m_screenshotBrowser);
+        next.m_presetStatusMsg    = std::move(m_presetStatusMsg);
+        next.m_presetStatusTime   = m_presetStatusTime;
+        if (!m_isOpen) return;
+        if (m_released)
+            m_isOpen = false;
+        else
+            toggleOverlay();
+        next.toggleOverlay();
     }
 
     double ImGuiOverlay::getUIParam(const std::string& key, Effect* effect)
@@ -211,12 +236,27 @@ namespace vkBasalt
 
     ImGuiOverlay::~ImGuiOverlay()
     {
+        releaseResources();
+    }
+
+    void ImGuiOverlay::releaseResources()
+    {
+        if (m_released) return;
+        m_released   = true;
+        m_pSwapchain = nullptr; // destroyed already
+        if (ImGui::GetCurrentContext() && ImGui::GetIO().BackendRendererUserData) {
+            invalidateScopeTextures();
+            for (ImTextureID texture : m_pendingScopeTextureRemovals)
+                ImGui_ImplVulkan_RemoveTexture((VkDescriptorSet) static_cast<uintptr_t>(texture));
+        }
+        m_pendingScopeTextureRemovals.clear();
         destroyRenderResources();
         s_instanceCount--;
         if (s_instanceCount == 0) {
-            if (ImGui::GetCurrentContext()) {
+            if (ImGui::GetCurrentContext() && ImGui::GetIO().BackendRendererUserData) {
+                // The context stays: it knows what is open, scrolled and where the window is. Games replace their
+                // swapchain when the window loses focus, and the overlay has to look the same afterwards.
                 ImGui_ImplVulkan_Shutdown();
-                ImGui::DestroyContext();
             }
             if (s_descriptorPool) {
                 m_pDevice->vkd.DestroyDescriptorPool(m_pDevice->device, s_descriptorPool, nullptr);
@@ -275,28 +315,39 @@ namespace vkBasalt
 
     void ImGuiOverlay::initImGuiBackend()
     {
-        if (ImGui::GetCurrentContext()) return; // Context already exists from a previous overlay instance
+        // Another overlay uses it already
+        if (ImGui::GetCurrentContext() && ImGui::GetIO().BackendRendererUserData) return;
 
-        Logger::debug("initImGui: Creating ImGui Context...");
-        IMGUI_CHECKVERSION();
-        ImGui::CreateContext();
+        static float s_fontSize = 0.0f; // of the font in the context
+        if (!ImGui::GetCurrentContext()) {
+            Logger::debug("initImGui: Creating ImGui Context...");
+            IMGUI_CHECKVERSION();
+            ImGui::CreateContext();
+            s_fontSize = 0.0f;
+        }
         ImGuiIO& io    = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         // Wayland compositors report subpixel coordinate jitter even during a stationary click, imgui defaults to 6.0f
         io.MouseDragThreshold = 12.0f;
 
-        // Apply UI scale to padding/spacing/widget sizes (only on context creation)
+        // Apply UI scale to padding/spacing/widget sizes. The context can be an old one, so start from the unscaled style.
+        ImGui::GetStyle() = ImGuiStyle();
         if (m_uiScale > 0.5f) {
             ImGui::GetStyle().ScaleAllSizes(m_uiScale);
         }
 
         // Apply font scale (uiScale * fontScale)
-        float effectiveFont = m_uiScale * m_fontScale;
-        if (effectiveFont > kFontScaleThreshold) {
+        const float effectiveFont = m_uiScale * m_fontScale;
+        const float fontSize      = effectiveFont > kFontScaleThreshold
+                                        ? static_cast<float>(static_cast<int>(kBaseFontSize * effectiveFont + 0.5f))
+                                        : kBaseFontSize;
+        if (fontSize != s_fontSize) {
+            io.Fonts->Clear();
             ImFontConfig fc;
-            fc.SizePixels = static_cast<float>(static_cast<int>(kBaseFontSize * effectiveFont + 0.5f));
+            fc.SizePixels = fontSize;
             io.Fonts->AddFontDefault(&fc);
+            s_fontSize = fontSize;
         }
 
         applyThemeFromConfig(m_pConfig);
@@ -360,9 +411,7 @@ namespace vkBasalt
         }
         if (m_isInitialized) {
             destroyRenderResources();
-            if (ImGui::GetCurrentContext()) {
-                ImGui_ImplVulkan_Shutdown();
-            }
+            if (ImGui::GetCurrentContext() && ImGui::GetIO().BackendRendererUserData) ImGui_ImplVulkan_Shutdown();
             m_isInitialized = false;
         }
         m_format = format;
@@ -380,10 +429,7 @@ namespace vkBasalt
         // Destroy current ImGui state so initImGui() runs fresh with new scale
         destroyRenderResources();
 
-        if (ImGui::GetCurrentContext()) {
-            ImGui_ImplVulkan_Shutdown();
-            ImGui::DestroyContext();
-        }
+        if (ImGui::GetCurrentContext() && ImGui::GetIO().BackendRendererUserData) ImGui_ImplVulkan_Shutdown();
         // Reset backend flag so initImGui re-runs the full init path
         m_isInitialized = false;
         initImGui(m_format);

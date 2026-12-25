@@ -76,6 +76,7 @@ namespace vkBasalt
             std::max(ImGui::GetContentRegionAvail().y, ImGui::GetFrameHeightWithSpacing() * 8.0f);
         if (ImGui::BeginChild("##hdr_settings", ImVec2(0.0f, settingsHeight))) {
             const auto beginSection = [](const char* label, bool open) {
+                if (testClosesSection(label)) ImGui::SetNextItemOpen(false);
                 const bool isOpen = ImGui::CollapsingHeader(label, open ? ImGuiTreeNodeFlags_DefaultOpen : 0);
                 logTestWidget(label);
                 logTestText(label, isOpen ? "open" : "closed");
