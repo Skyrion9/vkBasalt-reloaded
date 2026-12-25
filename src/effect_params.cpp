@@ -4,6 +4,7 @@
 #include "logger.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 
@@ -24,10 +25,19 @@ namespace vkBasalt
             val = static_cast<double>(idx);
         } else if (p.type == ParamType::Float) {
             val = static_cast<double>(pConfig->getOption<float>(p.key, static_cast<float>(def)));
+            if (p.snapToStep) val = p.minVal + std::round((val - p.minVal) / p.step) * p.step;
         } else {
             val = static_cast<double>(pConfig->getOption<int32_t>(p.key, static_cast<int32_t>(def)));
         }
         return std::clamp(val, p.minVal, p.maxVal);
+    }
+
+    double
+    legacyPixelOffset(Config* pConfig, const std::string& radiusKey, const std::string& offsetKey, float defaultRadius)
+    {
+        const float radius = pConfig->getOption<float>(radiusKey, defaultRadius);
+        const float offset = pConfig->getOption<float>(offsetKey, 1.5f);
+        return std::floor(1.5f * radius * offset) + 0.5f;
     }
 
     void loadSpecParams(

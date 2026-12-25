@@ -85,7 +85,11 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size());
 
-        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues);
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, [&](const EffectParamDesc& p) {
+            return p.key == "crystalclearPixelOffset"
+                       ? legacyPixelOffset(pConfig, "crystalclearBilateralRadius", "crystalclearBilateralOffset", 2.5f)
+                       : p.defaultVal;
+        });
 
         {
             float shadowNeutral = (specData.stShadowR + specData.stShadowG + specData.stShadowB) * 0.33333333f;
@@ -116,19 +120,13 @@ namespace vkBasalt
         mapEntries.push_back(
             {.constantID = 65535, .offset = offsetof(CrystalClearSpecData, colorSpaceMode), .size = sizeof(int32_t)});
 
-        this->radius = specData.radius;
-        this->offset = specData.offset;
-
         float texelSizeX = 1.0f / static_cast<float>(imageExtent.width);
         float texelSizeY = 1.0f / static_cast<float>(imageExtent.height);
 
-        float rawOffset  = 1.5f * radius * offset;
-        float baseOffset = std::floor(rawOffset) + 0.5f;
-
-        specData.step1_x     = baseOffset * texelSizeX;
-        specData.step1_y     = baseOffset * texelSizeY;
-        specData.step2_x     = specData.step1_x * 3.0f;
-        specData.step2_y     = specData.step1_y * 3.0f;
+        specData.step1_x     = specData.pixelOffset * texelSizeX;
+        specData.step1_y     = specData.pixelOffset * texelSizeY;
+        specData.step2_x     = specData.step1_x * kFarOffsetScale;
+        specData.step2_y     = specData.step1_y * kFarOffsetScale;
         specData.pixelSize_x = texelSizeX;
         specData.pixelSize_y = texelSizeY;
 

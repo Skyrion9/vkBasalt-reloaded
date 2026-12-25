@@ -17,9 +17,20 @@ namespace vkBasalt
     // native effect so the read, clamp and spec write rules are the same everywhere.
 
     // Value of p from the config, clamped to [minVal, maxVal]: Combo by option name, Int and Bool as int32 and Float
-    // as float. A missing value, or a Combo value that is not one of its options, falls back to def, so a config
-    // without the key runs what the UI shows as the default.
+    // as float, rounded to a multiple of p.step above minVal with snapToStep. A missing value, or a Combo value that is
+    // not one of its options, falls back to def, so a config without the key runs what the UI shows as the default.
     double readParamValue(Config* pConfig, const EffectParamDesc& p, double def);
+
+    // Pixel offset of the near clarity reads (Clarity, ClarityRCAS, CrystalClear). Halfway between two pixels, so that one
+    // bilinear read averages both. Below the minimum the reads reach the pixels the sharpening part already handles.
+    constexpr double kMinPixelOffset = 3.5;
+    constexpr double kMaxPixelOffset = 9.5;
+    constexpr float kFarOffsetScale  = 3.0f; // the far reads follow the near ones, and stay halfway between pixels
+
+    // The pixel offset that configs of older versions meant with their radius and offset multiplier. Used as the default,
+    // so that such a config keeps its look. Not clamped.
+    double
+    legacyPixelOffset(Config* pConfig, const std::string& radiusKey, const std::string& offsetKey, float defaultRadius);
 
     // For every param with a spec constant: reads it (readParamValue), records it in paramValues, writes it into
     // specData at p.specOffset (float for Float, int32 otherwise) and appends its map entry. defaultFor, when set,

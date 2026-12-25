@@ -73,8 +73,6 @@
 
 layout(set = 0, binding = 0) uniform sampler2D img;
 
-layout(constant_id = 0) const float radius                    = 2.5;
-layout(constant_id = 1) const float offset                    = 1.5;
 layout(constant_id = 2) const float clarityStrength           = 5.0;
 layout(constant_id = 3) const int blendMode                   = 5;
 layout(constant_id = 4) const int blendIfDark                 = 8;

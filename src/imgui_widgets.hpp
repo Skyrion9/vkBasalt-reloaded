@@ -9,5 +9,7 @@ namespace vkBasalt
     // afterwards still refer to the drag widget.
     bool dragFloatWithArrowKeys(
         const char* label, float& val, float dragSpeed, float minVal, float maxVal, float step, const char* fmt);
+    // Only the values minVal + n * step
+    bool dragStepsWithArrowKeys(const char* label, float& val, float minVal, float maxVal, float step);
     bool dragIntWithArrowKeys(const char* label, int& val, float dragSpeed, int minVal, int maxVal, int step);
 } // namespace vkBasalt

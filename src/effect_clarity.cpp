@@ -54,7 +54,10 @@ namespace vkBasalt
         std::vector<VkSpecializationMapEntry> mapEntries;
         mapEntries.reserve(params.size() + 1);
 
-        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues);
+        loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, [&](const EffectParamDesc& p) {
+            return p.key == "clarityPixelOffset" ? legacyPixelOffset(pConfig, "clarityRadius", "clarityOffset", 2.0f)
+                                                 : p.defaultVal;
+        });
 
         mapEntries.push_back({.constantID = 9, .offset = offsetof(ClaritySpecData, step1_x), .size = sizeof(float)});
         mapEntries.push_back({.constantID = 10, .offset = offsetof(ClaritySpecData, step1_y), .size = sizeof(float)});
@@ -65,18 +68,12 @@ namespace vkBasalt
         mapEntries.push_back(
             {.constantID = 65535, .offset = offsetof(ClaritySpecData, colorSpaceMode), .size = sizeof(int32_t)});
 
-        this->radius = specData.radius;
-        this->offset = specData.offset;
-
         float texelSizeX = 1.0f / static_cast<float>(imageExtent.width);
         float texelSizeY = 1.0f / static_cast<float>(imageExtent.height);
-        float rawOffset  = 1.5f * radius * offset;
-        float baseOffset = std::floor(rawOffset) + 0.5f;
-
-        specData.step1_x = baseOffset * texelSizeX;
-        specData.step1_y = baseOffset * texelSizeY;
-        specData.step2_x = specData.step1_x * 3.0f;
-        specData.step2_y = specData.step1_y * 3.0f;
+        specData.step1_x = specData.pixelOffset * texelSizeX;
+        specData.step1_y = specData.pixelOffset * texelSizeY;
+        specData.step2_x = specData.step1_x * kFarOffsetScale;
+        specData.step2_y = specData.step1_y * kFarOffsetScale;
 
         VkSpecializationInfo specializationInfo;
         specializationInfo.mapEntryCount = static_cast<uint32_t>(mapEntries.size());
@@ -110,29 +107,19 @@ namespace vkBasalt
                            "delta is applied. Default 1.0.",
              SPEC(2, strength)},
 
-            {.key        = "clarityRadius",
-             .label      = "Radius",
+            {.key        = "clarityPixelOffset",
+             .label      = "Pixel Offset",
              .type       = ParamType::Float,
-             .defaultVal = 2.0,
-             .minVal     = 1.0,
-             .maxVal     = 8.0,
+             .defaultVal = 4.5,
+             .minVal     = kMinPixelOffset,
+             .maxVal     = kMaxPixelOffset,
              .step       = 1.0,
              .category   = "Sharpening",
-             .tooltip    = "Radius of the bilateral contrast kernel. Larger = boosts wider features. Smaller = fine "
-                           "detail only. Default 2.0.",
-             SPEC(0, radius)},
-
-            {.key        = "clarityOffset",
-             .label      = "Offset",
-             .type       = ParamType::Float,
-             .defaultVal = 1.5,
-             .minVal     = 0.5,
-             .maxVal     = 3.0,
-             .step       = 0.1,
-             .category   = "Sharpening",
-             .tooltip = "Multiplier on the bilateral sample offset. Combined with Radius to determine fetch distance. "
-                        "Default 1.5.",
-             SPEC(1, offset)},
+             .tooltip =
+                 "Distance in pixels of the near contrast reads. The far reads are always three times as far away. "
+                 "Larger = boosts wider features. Default 4.5.",
+             .snapToStep = true,
+             SPEC(0, pixelOffset)},
 
             {.key        = "clarityBlendMode",
              .label      = "Blend Mode",

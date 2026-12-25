@@ -1,4 +1,5 @@
 #include "effect_crystalclear.hpp"
+#include "effect_params.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -84,29 +85,19 @@ namespace vkBasalt
              SPEC(72, qualityLevel)},
 
             // Sharpening & Contrast
-            {.key        = "crystalclearBilateralRadius",
-             .label      = "Bilateral Radius",
+            {.key        = "crystalclearPixelOffset",
+             .label      = "Pixel Offset",
              .type       = ParamType::Float,
-             .defaultVal = 2.5,
-             .minVal     = 0.5,
-             .maxVal     = 8.0,
-             .step       = 0.1,
+             .defaultVal = 5.5,
+             .minVal     = kMinPixelOffset,
+             .maxVal     = kMaxPixelOffset,
+             .step       = 1.0,
              .category   = "Sharpening & Contrast",
-             .tooltip    = "Radius of the bilateral macro-contrast kernel. Larger values boost wider features "
-                           "(large-scale contrast). Smaller values focus on fine detail. Default 2.5.",
-             SPEC(0, radius)},
-
-            {.key        = "crystalclearBilateralOffset",
-             .label      = "Bilateral Offset",
-             .type       = ParamType::Float,
-             .defaultVal = 1.5,
-             .minVal     = 0.5,
-             .maxVal     = 3.0,
-             .step       = 0.1,
-             .category   = "Sharpening & Contrast",
-             .tooltip    = "Multiplier on the bilateral sample offset. Combined with Radius to determine actual fetch "
-                           "distance. Higher = wider contrast evaluation. Default 1.5.",
-             SPEC(1, offset)},
+             .tooltip =
+                 "Distance in pixels of the near contrast reads. The far reads are always three times as far away. "
+                 "Larger = boosts wider features. Default 5.5.",
+             .snapToStep = true,
+             SPEC(0, pixelOffset)},
 
             {.key        = "crystalclearSharpStrength",
              .label      = "Sharp Strength",

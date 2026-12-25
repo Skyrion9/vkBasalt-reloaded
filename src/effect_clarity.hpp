@@ -26,8 +26,7 @@ namespace vkBasalt
     private:
         struct ClaritySpecData
         {
-            float radius;
-            float offset;
+            float pixelOffset;
             float strength;
             int32_t blendMode;
             int32_t blendIfDark;
@@ -41,8 +40,5 @@ namespace vkBasalt
             float step2_y;
             int32_t colorSpaceMode;
         };
-
-        float radius;
-        float offset;
     };
 } // namespace vkBasalt

@@ -80,9 +80,12 @@ namespace vkBasalt
                 auto range      = static_cast<float>(p->maxVal - p->minVal);
                 float dragSpeed = range / kDragSpeedDivisor;
                 ImGui::PushItemWidth(ImGui::CalcItemWidth());
-                bool changed = dragFloatWithArrowKeys(
-                    p->label.c_str(), val, dragSpeed, static_cast<float>(p->minVal), static_cast<float>(p->maxVal),
-                    step, "%.3f");
+                bool changed = p->snapToStep ? dragStepsWithArrowKeys(
+                                                   p->label.c_str(), val, static_cast<float>(p->minVal),
+                                                   static_cast<float>(p->maxVal), step)
+                                             : dragFloatWithArrowKeys(
+                                                   p->label.c_str(), val, dragSpeed, static_cast<float>(p->minVal),
+                                                   static_cast<float>(p->maxVal), step, "%.3f");
                 ImGui::PopItemWidth();
                 if (changed) {
                     setUIParam(p->key, static_cast<double>(val));
