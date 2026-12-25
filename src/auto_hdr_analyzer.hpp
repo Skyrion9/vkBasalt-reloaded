@@ -21,6 +21,9 @@ namespace vkBasalt
         float average  = 0.0f;
         float p99      = 0.0f; // the brightest 1 % starts here
         float stops    = 0.0f; // average compared with mid grey
+        float eyeStops    = 0.0f; // what the eye is used to with eye adaptation, otherwise the same as stops
+        float usedStops   = 0.0f; // what the lift and the highlights react to, between the two
+        float eyeExposure = 0.0f; // stops the eye adaptation adds or takes away
         float gamePeak = 0.0f; // brightest level of a native HDR game including the gain, 0 = unknown
 
         float whitePoint = 0.0f; // before the lift
@@ -32,6 +35,7 @@ namespace vkBasalt
         float highlightStrength    = 0.0f; // option in use
         float peakStability        = 0.0f; // option in use
         float midtoneRange         = 0.0f; // option in use
+        float eyeAdaptation        = 0.0f; // option in use
         float highlightReduction   = 0.0f; // share of the expansion that is taken away, 0 to 1
         float possibleReduction    = 0.0f; // the same with a peak stability of 0
         float metadataPeak         = 0.0f; // MaxCLL
@@ -51,6 +55,7 @@ namespace vkBasalt
             ContentPeakPq,
             FastCompression,
             HighlightGain,
+            EyeStops,
             MetricCount
         };
         using Metrics = std::array<float, MetricCount>;
@@ -73,6 +78,12 @@ namespace vkBasalt
         // Share of the way from SDR white to the display peak that white is expanded by. 0 = off.
         static constexpr AdaptiveRange kHighlightStrength{1.0f, 0.0f, 1.0f};
 
+        // Eye adaptation of SDR games. 0 = off, the image then only follows the scene. The seconds are time constants
+        // toward dark and toward bright scenes.
+        static constexpr AdaptiveRange kEyeAdaptation{0.0f, 0.0f, 1.0f};
+        static constexpr AdaptiveRange kEyeSeconds{4.0f, 0.5f, 20.0f};
+        static constexpr AdaptiveRange kEyeBrightSeconds{0.3f, 0.03f, 3.0f};
+
         // The settings that apply while the game runs, without a rebuild. Layout shared with auto_hdr_reduce.comp.glsl.
         struct Tuning
         {
@@ -81,6 +92,9 @@ namespace vkBasalt
             float peakScale;
             float midtoneRange;
             float highlightStrength;
+            float eyeAdaptation;
+            float eyeSeconds;
+            float eyeBrightSeconds;
         };
 
         AutoHdrAnalyzer(
@@ -165,7 +179,7 @@ namespace vkBasalt
         VkBuffer m_stagingMetricsBuffer       = VK_NULL_HANDLE;
         VkDeviceMemory m_stagingMetricsMemory = VK_NULL_HANDLE;
         void* m_mappedMetrics                 = nullptr; // kMetricsSlotSize bytes per swapchain image
-        static constexpr VkDeviceSize kMetricsSlotSize = 32;
+        static constexpr VkDeviceSize kMetricsSlotSize = sizeof(Metrics);
         // CPU written per frame data, one slot per swapchain image like the readback above. The command buffers are
         // prerecorded, so a frame skips the measurement through indirect dispatches of zero workgroups.
         struct FrameSlot

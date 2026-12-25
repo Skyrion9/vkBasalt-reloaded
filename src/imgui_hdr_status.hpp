@@ -12,6 +12,7 @@ namespace vkBasalt
     // What a control of the AutoHDR tab does right now, or why it does nothing. Call right after the control.
     void drawHighlightNote(const HdrStatus& s);
     void drawPeakStabilityNote(const HdrStatus& s);
+    void drawEyeNote(const HdrStatus& s);
     void drawMidtoneNote(const HdrStatus& s);
     void drawRollOffNote(const HdrStatus& s);
 } // namespace vkBasalt

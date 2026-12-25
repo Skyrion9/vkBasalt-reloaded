@@ -273,12 +273,26 @@ namespace vkBasalt
             sliderNote(kName, "no effect: Highlight Expansion is off");
         else if (s.peak - s.white < kVisibleNits)
             sliderNote(kName, "no effect now: white is already at the peak");
-        else if (s.stops <= 0.0f)
-            sliderNote(kName, "no effect now: starts %.1f stops brighter than this scene", -s.stops);
+        else if (s.usedStops <= 0.0f)
+            sliderNote(
+                kName, "no effect now: starts %.1f stops brighter than %s", -s.usedStops,
+                s.eyeAdaptation > 0.0f ? "what the eye is used to" : "this scene");
         else
             sliderNote(
                 kName, "takes %.0f%% off the highlights now (%.0f%% at 0.00)", s.highlightReduction * 100.0f,
                 s.possibleReduction * 100.0f);
+    }
+
+    void drawEyeNote(const HdrStatus& s)
+    {
+        constexpr const char* kName = "Eye Adaptation";
+        if (s.nativeHdr) return sliderNote(kName, "only for SDR games");
+        if (!s.ready) return;
+        if (s.eyeAdaptation <= 0.0f) return sliderNote(kName, "off");
+        if (std::abs(s.eyeExposure) < 0.05f)
+            sliderNote(kName, "normal exposure");
+        else
+            sliderNote(kName, "%+.1f stops %s", s.eyeExposure, s.eyeExposure > 0.0f ? "for the dark" : "against glare");
     }
 
     void drawMidtoneNote(const HdrStatus& s)

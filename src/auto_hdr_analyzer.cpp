@@ -95,8 +95,8 @@ namespace vkBasalt
         m_temporalBuffer = createBuffer(
             16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, m_temporalMemory,
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        m_metricsBuffer =
-            createBuffer(32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, m_metricsMemory);
+        m_metricsBuffer = createBuffer(
+            kMetricsSlotSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, m_metricsMemory);
 
         // Staging buffer for CPU readback of dynamic HDR metadata
         // One slot per swapchain image: each frame copies into its own slot, so the CPU never reads memory an
@@ -416,7 +416,10 @@ namespace vkBasalt
             .midtoneRange = read(
                 "hdrAdaptiveMidtoneRange", kAdaptiveMidtoneRange,
                 nativeHdr ? kNativeHdrMidtoneRange : kAdaptiveMidtoneRange.defaultVal),
-            .highlightStrength = readHighlightStrength(pConfig)};
+            .highlightStrength = readHighlightStrength(pConfig),
+            .eyeAdaptation     = nativeHdr ? 0.0f : read("hdrEyeAdaptation", kEyeAdaptation, kEyeAdaptation.defaultVal),
+            .eyeSeconds        = read("hdrEyeAdaptationTime", kEyeSeconds, kEyeSeconds.defaultVal),
+            .eyeBrightSeconds  = read("hdrEyeAdaptationBrightTime", kEyeBrightSeconds, kEyeBrightSeconds.defaultVal)};
     }
 
     float AutoHdrAnalyzer::readHighlightStrength(Config* pConfig)
@@ -480,6 +483,7 @@ namespace vkBasalt
         s.highlightStrength = m_tuning.highlightStrength;
         s.peakStability     = m_tuning.peakScale;
         s.midtoneRange      = m_tuning.midtoneRange;
+        s.eyeAdaptation     = m_tuning.eyeAdaptation;
         // Same check as in readbackMetrics
         s.ready = m_metrics[TargetWhite] != 0.0f || m_metrics[TargetPeak] != 0.0f;
         if (!s.ready) return s;
@@ -496,7 +500,13 @@ namespace vkBasalt
         s.stops                       = std::log2(std::max(s.average / s.whitePoint, 1e-5f) / kMidGrey);
         s.white                       = m_metrics[TargetWhite] * 100.0f;
         if (!s.nativeHdr) {
-            const float t        = std::clamp(s.stops * 0.5f, 0.0f, 1.0f);
+            s.eyeStops  = m_metrics[EyeStops];
+            s.usedStops = s.stops + (s.eyeStops - s.stops) * s.eyeAdaptation;
+            // eyeExposure() in the shader
+            const float outside = std::max(std::abs(s.eyeStops) - 0.5f, 0.0f);
+            s.eyeExposure = s.eyeAdaptation
+                            * (s.eyeStops < 0.0f ? std::min(outside * 0.5f, 2.0f) : -std::min(outside * 0.65f, 1.25f));
+            const float t = std::clamp(s.usedStops * 0.5f, 0.0f, 1.0f);
             s.possibleReduction  = kMaxReduction * t * t * (3.0f - 2.0f * t);
             s.highlightReduction = 1.0f - m_metrics[SceneExpansion];
             s.highlights         = m_metrics[HighlightGain] * 100.0f;

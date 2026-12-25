@@ -11,7 +11,7 @@ layout(set = 0, binding = 1) buffer TemporalBuffer
     float smoothedP99;
     float smoothedAvg;
     float contentPeak; // brightest level the native HDR game showed, 1.0 = 100 nits
-    float padding2;
+    float eyeLevel;    // scene brightness the eye is used to, in stops from mid grey plus EYE_OFFSET
 }
 temporal;
 layout(set = 0, binding = 2) buffer MetricsBuffer
@@ -24,6 +24,7 @@ layout(set = 0, binding = 2) buffer MetricsBuffer
     float contentPeakPq;    // [5] For the native HDR roll off, contentPeak after the calibration gain, PQ encoded
     float fastCompression;  // [6] For the fast tone mapper, targetWhite^2 / (4 * targetPeak)
     float highlightGain;    // [7] For tone mapper, extra gain of SDR white over targetWhite
+    float eyeStops;         // [8] For UI, what the eye is used to, in stops from mid grey
 }
 metrics;
 
@@ -45,8 +46,47 @@ layout(set = 0, binding = 3) readonly buffer FrameSlot
     float peakScale;
     float midtoneRange;
     float highlightStrength;
+    float eyeAdaptation; // 0 in native HDR games
+    float eyeSeconds;    // time constant toward dark scenes
+    float eyeBrightSeconds;
 }
 frame;
+
+// Eye adaptation: what the eye is used to follows the scene, quickly toward bright scenes and slowly toward dark ones. It sets
+// the exposure of the whole image: more light for an eye used to the dark, less in glaring scenes, where it also takes over what
+// Peak Stability does. White never passes the display's peak (shoulderToPeak), so extra light goes to dark and middle tones.
+const float EYE_OFFSET         = 32.0; // zeroed memory must not look like a valid level
+const float EYE_DARKEST        = -5.0; // a black loading screen counts as this, or the way back would take long
+const float EYE_BRIGHTEST      = 2.5;
+const float EYE_NORMAL_RANGE   = 0.5; // stops around mid grey with the usual exposure
+const float EYE_DARK_SLOPE     = 0.5; // stops of exposure for each stop outside of that
+const float EYE_BRIGHT_SLOPE   = 0.65;
+const float EYE_MAX_EXPOSURE   = 2.0;  // stops
+const float EYE_MIN_EXPOSURE   = -1.25;
+const float EYE_GLARE          = 2.0; // stops above mid grey, from here on a scene is glaring
+const float EYE_CALM_FACTOR    = 5.0; // times as long toward a scene at mid grey as toward a glaring one
+const float EYE_RECOVERY_SPEED = 4.0; // back from glare to normal compared with getting used to the dark. A short flash must
+                                      // not leave the image dim for seconds
+
+float eyeExposure(float eye)
+{
+    if (eye < 0.0) return min(max(-eye - EYE_NORMAL_RANGE, 0.0) * EYE_DARK_SLOPE, EYE_MAX_EXPOSURE);
+    return max(-max(eye - EYE_NORMAL_RANGE, 0.0) * EYE_BRIGHT_SLOPE, EYE_MIN_EXPOSURE);
+}
+
+float followScene(float avgLuma)
+{
+    float now  = clamp(log2(max(avgLuma, 1e-5) / MID_GREY), EYE_DARKEST, EYE_BRIGHTEST);
+    float eye  = temporal.eyeLevel - EYE_OFFSET;
+    if (!(eye >= EYE_DARKEST - 0.01 && eye <= EYE_BRIGHTEST + 0.01)) eye = now; // first frame, or garbage and NaN
+    // Glare is dimmed quickly. The less bright the new scene, the more time the eye takes.
+    float brightSeconds = frame.eyeBrightSeconds * pow(EYE_CALM_FACTOR, 1.0 - smoothstep(0.0, EYE_GLARE, now));
+    float seconds       = (now > eye) ? brightSeconds : frame.eyeSeconds;
+    if (now < eye && eye > 0.0) seconds /= EYE_RECOVERY_SPEED;
+    eye += (1.0 - exp(-frame.deltaTime / seconds)) * (now - eye);
+    temporal.eyeLevel = eye + EYE_OFFSET;
+    return eye;
+}
 
 // Two level sum over the 256 bins: each of the 16 threads sums one block of 16 bins, then thread 0 combines the blocks and
 // walks them to the P99 bin. One barrier instead of a prefix sum's 16, and no subgroup support needed.
@@ -160,23 +200,37 @@ void main()
         } else {
             // Adaptive: Modulate gain based on scene brightness
             // The scene average is compared with mid grey in stops, because perceived brightness is logarithmic and real
-            // averages stay far below white. Adaptation only ever adds light: midtoneRange is the lift of normal and bright
+            // averages stay far below white. Without eye adaptation this only ever adds light: midtoneRange is the lift of normal and bright
             // scenes, and scenes two stops darker get twice that.
             float relativeToNits = (sdrSource == 1) ? frame.targetWhite : 1.0;
             float avgLinear      = temporal.smoothedAvg * relativeToNits;
             float p99Linear      = temporal.smoothedP99 * relativeToNits;
             float stops          = log2(max(avgLinear / frame.targetWhite, 1e-5) / MID_GREY);
-            float midtoneBias    = 1.0 + frame.midtoneRange * (2.0 - smoothstep(-2.0, 0.0, stops));
+            float peakStability  = frame.peakScale;
+            float eyeGain        = 1.0;
+            metrics.eyeStops     = stops;
+            if (sdrSource == 1) { // also while it is off, turning it on then starts from the right level
+                float eye        = followScene(avgLuma);
+                metrics.eyeStops = eye;
+                stops            = mix(stops, eye, frame.eyeAdaptation);
+                eyeGain          = exp2(frame.eyeAdaptation * eyeExposure(eye));
+                peakStability *= 1.0 - frame.eyeAdaptation;
+            }
+            float midtoneBias = 1.0 + frame.midtoneRange * (2.0 - smoothstep(-2.0, 0.0, stops));
 
             // SDR highlights expand toward the peak. Scenes that are bright all over (two stops above mid grey) get a
             // quarter of it, which avoids glare without making anything darker. peakScale 1 turns that reduction off.
             float sceneExpansion =
-                (sdrSource == 1) ? mix(mix(1.0, 0.25, smoothstep(0.0, 2.0, stops)), 1.0, frame.peakScale) : 1.0;
+                (sdrSource == 1) ? mix(mix(1.0, 0.25, smoothstep(0.0, 2.0, stops)), 1.0, peakStability) : 1.0;
 
-            metrics.targetWhite   = frame.targetWhite * midtoneBias;
+            // More exposure uses up the room for highlights, less dims them with the rest of the image
+            float dimmed          = min(eyeGain, 1.0);
+            float undimmedWhite   = frame.targetWhite * midtoneBias * max(eyeGain, 1.0);
+            metrics.targetWhite   = undimmedWhite * dimmed;
             metrics.targetPeak    = targetPeak;
             metrics.intensity     = sceneExpansion;
-            metrics.highlightGain = frame.highlightStrength * sceneExpansion * max(targetPeak - metrics.targetWhite, 0.0);
+            metrics.highlightGain =
+                frame.highlightStrength * sceneExpansion * max(targetPeak - undimmedWhite, 0.0) * dimmed;
 
             // Measured values for UI, in units of 100 nits
             metrics.measuredWhite = avgLinear;
@@ -198,6 +252,7 @@ void main()
             metrics.contentPeakPq = linearToPq(temporal.contentPeak * gain);
         }
         // Same for every pixel of the frame, so the tone mapper reads them instead of deriving them per pixel.
-        metrics.fastCompression  = metrics.targetWhite * metrics.targetWhite / (4.0 * metrics.targetPeak);
+        // The limit keeps its curve rising up to white when the lift goes beyond twice the peak.
+        metrics.fastCompression  = min(metrics.targetWhite * metrics.targetWhite / (4.0 * metrics.targetPeak), 0.5 * metrics.targetWhite);
     }
 }

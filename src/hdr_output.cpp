@@ -131,7 +131,7 @@ namespace vkBasalt
 
         // Written once here, so every frame finds the values and needs no barrier. In video memory where the CPU can reach it.
         VkBufferCreateInfo bufInfo = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bufInfo.size               = 32;
+        bufInfo.size               = sizeof(m_fixedMetrics);
         bufInfo.usage              = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         pLogicalDevice->vkd.CreateBuffer(pLogicalDevice->device, &bufInfo, nullptr, &m_fixedBuffer);
         VkMemoryRequirements memReqs;
@@ -199,8 +199,8 @@ namespace vkBasalt
         // passthrough the game is expected to be set up for the display, so only what exceeds it is cut.
         const float contentPeak = m_passthrough ? peak : std::max(10.0f, peak) * white / 2.03f;
         // Same layout as the metrics the reduce shader writes; [5] contentPeakPq, [6] fastCompression, [7] highlightGain.
-        m_fixedMetrics = {white,    peak, 1.0f, 0.0f, 0.0f, linearToPq(contentPeak), white * white / (4.0f * peak),
-                          highlight};
+        m_fixedMetrics = {white,     peak, 1.0f, 0.0f, 0.0f, linearToPq(contentPeak), white * white / (4.0f * peak),
+                          highlight, 0.0f};
         void* data = nullptr;
         VkResult result =
             pLogicalDevice->vkd.MapMemory(pLogicalDevice->device, m_fixedMemory, 0, sizeof(m_fixedMetrics), 0, &data);

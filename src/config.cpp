@@ -190,6 +190,8 @@ namespace vkBasalt
         out << "# hdrAdaptiveSpeed = 4.0\n";
         out << "# hdrAdaptivePeakScale = 0.3\n";
         out << "# hdrAdaptiveMidtoneRange = 0.5\n";
+        out << "# Imitates how eyes get used to dark and bright scenes, 0 = off, 1 = full.\n";
+        out << "# hdrEyeAdaptation = 0\n";
         out << "# Screenshot format: png, jpg, bmp, tga, hdr\n";
         out << "screenshotFormat = png\n";
         out << "screenshotQuality = 95\n";

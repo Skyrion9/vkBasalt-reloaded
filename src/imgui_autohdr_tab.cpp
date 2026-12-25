@@ -459,15 +459,43 @@ namespace vkBasalt
                 // The highlights of a native HDR game are its own
                 ImGui::BeginDisabled(gameIsHDR);
                 drawAdaptiveSlider(
-                    "hdrAdaptivePeakScale", "Peak Stability", "hdrAdaptivePeakScale",
-                    AutoHdrAnalyzer::kAdaptivePeakScale.defaultVal, AutoHdrAnalyzer::kAdaptivePeakScale.minVal,
-                    AutoHdrAnalyzer::kAdaptivePeakScale.maxVal, "%.2f",
-                    "How steady highlights stay when the whole scene gets bright.\n"
-                    "1.0 = always the full highlight brightness.\n"
-                    "0.0 = highlights ease off in very bright scenes, which avoids glare. Default: 0.3.\n"
-                    "Only for SDR games, and only in scenes that are bright on average.",
+                    "hdrEyeAdaptation", "Eye Adaptation", "hdrEyeAdaptation",
+                    AutoHdrAnalyzer::kEyeAdaptation.defaultVal, AutoHdrAnalyzer::kEyeAdaptation.minVal,
+                    AutoHdrAnalyzer::kEyeAdaptation.maxVal, "%.2f",
+                    "Adjusts the exposure of the whole image like an eye, in SDR games.\n"
+                    "Glaring scenes are dimmed quickly, by up to 1.25 stops. Dark scenes brighten slowly, by up to 2.\n"
+                    "Takes the place of Peak Stability. 0.0 = off (default), 1.0 = full.",
                     perGameCalib);
-                drawPeakStabilityNote(hdrStatus);
+                drawEyeNote(hdrStatus);
+                if (m_pConfig->getOption<float>("hdrEyeAdaptation", AutoHdrAnalyzer::kEyeAdaptation.defaultVal)
+                    > 0.0f) {
+                    drawAdaptiveSlider(
+                        "hdrEyeAdaptationTime", "Time to Dark", "hdrEyeAdaptationTime",
+                        AutoHdrAnalyzer::kEyeSeconds.defaultVal, AutoHdrAnalyzer::kEyeSeconds.minVal,
+                        AutoHdrAnalyzer::kEyeSeconds.maxVal, "%.1f s",
+                        "How long the eye takes to get used to the dark, most of it happens in this time.\n"
+                        "Back from a glaring scene to a normal one takes a quarter of it. Default: 4 seconds.",
+                        perGameCalib);
+                    drawAdaptiveSlider(
+                        "hdrEyeAdaptationBrightTime", "Time to Bright", "hdrEyeAdaptationBrightTime",
+                        AutoHdrAnalyzer::kEyeBrightSeconds.defaultVal, AutoHdrAnalyzer::kEyeBrightSeconds.minVal,
+                        AutoHdrAnalyzer::kEyeBrightSeconds.maxVal, "%.2f s",
+                        "How long the eye takes to get used to a glaring scene. Longer lets it dazzle first.\n"
+                        "Scenes that are less bright take up to five times as long.\n"
+                        "Default: 0.3 seconds.",
+                        perGameCalib);
+                } else {
+                    drawAdaptiveSlider(
+                        "hdrAdaptivePeakScale", "Peak Stability", "hdrAdaptivePeakScale",
+                        AutoHdrAnalyzer::kAdaptivePeakScale.defaultVal, AutoHdrAnalyzer::kAdaptivePeakScale.minVal,
+                        AutoHdrAnalyzer::kAdaptivePeakScale.maxVal, "%.2f",
+                        "How steady highlights stay when the whole scene gets bright.\n"
+                        "1.0 = always the full highlight brightness.\n"
+                        "0.0 = highlights ease off in very bright scenes, which avoids glare. Default: 0.3.\n"
+                        "Only for SDR games, and only in scenes that are bright on average.",
+                        perGameCalib);
+                    drawPeakStabilityNote(hdrStatus);
+                }
                 ImGui::EndDisabled();
                 drawAdaptiveSlider(
                     "hdrAdaptiveMidtoneRange", "Midtone Bias Range", "hdrAdaptiveMidtoneRange",
