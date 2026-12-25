@@ -581,6 +581,15 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     rm -f "$PER_GAME_CONF"
     press_keys "Overlay closed after the LUT" "Overlay state is now: CLOSED" Home
     rm -f "$PER_GAME_CONF"
+    # Auto-Sort on a chain in the opposite order
+    run_stage "Interactive Auto-Sort" "effects=lut:crystalclear:clarityrcas:dls:cas:clarity:deband:fxaa:smaa:cmaa2\nautoHdr=false\nenableOnLaunch=true" \
+        "lut crystalclear clarityrcas dls cas clarity deband fxaa smaa cmaa2"
+    press_keys "Overlay open for Auto-Sort" "Overlay state is now: OPEN" Home
+    click_widget "Auto-Sort" "created crystalclear effect \(applies the LUT\)"
+    check "Auto-Sort: the order is saved" \
+        grep -Eq "^effects *= *\"?cmaa2:smaa:fxaa:deband:clarity:cas:dls:clarityrcas:crystalclear:lut\"?$" "$PER_GAME_CONF"
+    press_keys "Overlay closed after Auto-Sort" "Overlay state is now: CLOSED" Home
+    rm -f "$PER_GAME_CONF"
     # Two effects, so that the empty chain below recreates the smaller pool and gets into passthrough without waiting
     run_stage "Interactive FXAA + CAS" "effects=fxaa:cas\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" "fxaa cas"
     press_keys "Effects off" "effects disabled" Insert

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -36,29 +37,28 @@ namespace vkBasalt
     static constexpr auto kBuiltInEffects = std::to_array<const char*>(
         {"fxaa", "cas", "deband", "smaa", "cmaa2", "lut", "dls", "clarity", "clarityrcas", "crystalclear"});
 
-    // Effect category priority for auto sort
+    // Position of an effect after Auto-Sort
     static int getEffectSortPriority(const std::string& name)
     {
-        // 0. Conservative AA (safe to combine with SMAA or FXAA e.g. SMAA tuned for diagonals only)
-        if (name == "cmaa2") return 0;
-        // 1. Semi-conservative AA
-        if (name == "smaa") return 1;
-        // 2. Non-conservative AA
-        if (name == "fxaa") return 2;
-        // 3. Debanding
-        if (name == "deband") return 3;
-        // 4. Color grading / LUT
-        if (name == "lut") return 4;
-        // 5. Standalone sharpening (contrast aware)
-        if (name == "cas") return 5;
-        // 5. Standalone sharpening (contrast aware, more heuristics)
-        if (name == "clarity" || name == "clarityrcas") return 6;
-        // 6. CrystalClear (well gated sharp., colorgraded, avoid use with other sharp.)
-        if (name == "crystalclear") return 7;
-        // 7. Aggressive sharpening (Limited only by noise)
-        if (name == "dls") return 8;
-        // 8. Unknown / ReShade effects
-        return 9;
+        static constexpr auto kOrder = std::to_array<std::string_view>({
+            // Anti aliasing needs the game's untouched edges. The most conservative first, FXAA blurs the most.
+            "cmaa2",
+            "smaa",
+            "fxaa",
+            // Before sharpening, which makes the steps it looks for bigger
+            "deband",
+            // Sharpening from wide to fine
+            "clarity",
+            "cas",
+            "dls",
+            // These can add film grain, which a sharpener after them would amplify
+            "clarityrcas",
+            "crystalclear",
+            // Last of the native effects: the one before it does the lookup in its own shader (planPasses)
+            "lut",
+        });
+        // ReShade effects come last, what they do is unknown
+        return static_cast<int>(std::ranges::find(kOrder, name) - kOrder.begin());
     }
 
     void ImGuiOverlay::drawParamWidget(const EffectParamDesc* p, Effect* selectedEffect)
@@ -404,12 +404,18 @@ namespace vkBasalt
 
         ImGui::Separator();
 
-        if (ImGui::Button("Auto-Sort (AA > Deband > Color > Contrast > Sharpen)") && allowChainEdit) {
+        if (ImGui::Button("Auto-Sort") && allowChainEdit) {
             auto next = chainList;
             std::ranges::stable_sort(next, [](const std::string& a, const std::string& b) {
                 return getEffectSortPriority(a) < getEffectSortPriority(b);
             });
             queueChainEdit(std::move(next));
+        }
+        logTestWidget("Auto-Sort");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Order: anti aliasing, deband, sharpening, LUT, ReShade effects.\nA LUT right after a built in effect "
+                "needs no pass of its own.");
         }
 
         ImGui::EndChild();
