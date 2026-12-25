@@ -33,6 +33,7 @@ namespace vkBasalt
     std::atomic<bool> g_triggerScreenshot{false};
     std::atomic<bool> g_hdrDebugToolActive{false};
     std::atomic<int> g_testScene{0};
+    std::atomic<uint32_t> g_hdrTuningRevision{0};
     std::atomic<bool> g_manualCalibrationPaused{false};
     std::atomic<bool> g_configDirty{true};
     std::atomic<bool> g_frameAnalyzerRequested{false};

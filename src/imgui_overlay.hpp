@@ -114,6 +114,8 @@ namespace vkBasalt
         void setScopesEnabled(bool enabled);
         void invalidateScopeTextures();
         void setConfigDebounced(const std::string& key, const std::string& value, bool perGame);
+        // For the settings in AutoHdrAnalyzer::Tuning: they apply in the next frames, normally without a rebuild
+        void setHdrTuning(const std::string& key, const std::string& value, bool perGame);
         void setConfigImmediate(const std::string& key, const std::string& value, bool perGame);
         // Writes the live values of effect into the config, for saving. effect may be null.
         void storeParamsInConfig(const Effect* effect);
@@ -202,6 +204,7 @@ namespace vkBasalt
 
         bool m_hasUnsavedChanges      = false;
         bool m_previewDirty           = false;
+        bool m_hdrRebuildPending      = false; // something changed that Apply HDR Changes has to rebuild for
         float m_lastChangeTime        = 0.0f;
         bool m_chainCacheDirty        = true;
         bool m_showCloseWarning       = false;

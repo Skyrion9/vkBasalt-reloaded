@@ -65,6 +65,7 @@ namespace vkBasalt
             }
         }
 
+        m_tuningRevision            = g_hdrTuningRevision.load(std::memory_order_relaxed);
         m_expandsHighlights         = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) > 0.0f;
         const auto imageCount       = static_cast<uint32_t>(info.inputImages.size());
         const ColorSpaceMode srcCsm = getColorSpaceMode(info.sourceFormat, info.sourceColorSpace);
@@ -208,6 +209,11 @@ namespace vkBasalt
         pLogicalDevice->vkd.UnmapMemory(pLogicalDevice->device, m_fixedMemory);
     }
 
+    bool HdrOutput::canTuneLive() const
+    {
+        return m_analyzer && m_expandsHighlights == (AutoHdrAnalyzer::readHighlightStrength(m_pConfig) > 0.0f);
+    }
+
     HdrStatus HdrOutput::status() const
     {
         using A = AutoHdrAnalyzer;
@@ -271,6 +277,11 @@ namespace vkBasalt
     {
         // Read back even without HDR metadata support: the AutoHDR tab shows the same cached metrics.
         if (m_analyzer) {
+            const uint32_t revision = g_hdrTuningRevision.load(std::memory_order_relaxed);
+            if (revision != m_tuningRevision) {
+                m_tuningRevision = revision;
+                m_analyzer->readTuning(m_pConfig);
+            }
             m_analyzer->readbackMetrics(imageIndex);
             m_analyzer->updateFrameSlot(imageIndex);
         }

@@ -56,6 +56,9 @@ namespace vkBasalt
         [[nodiscard]] bool clipsHighlights() const { return m_clipsHighlights; }
         [[nodiscard]] VkDescriptorSetLayout metricsSetLayout() const;
         [[nodiscard]] VkDescriptorSet metricsSet(uint32_t imageIndex) const;
+        // Whether the current settings of AutoHdrAnalyzer::Tuning can apply without a rebuild. Not without the analyzer, and not
+        // when the highlight expansion was turned on or off: the shader is built without it at 0, so that it costs nothing.
+        [[nodiscard]] bool canTuneLive() const;
         // For the AutoHDR tab, measured or fixed
         [[nodiscard]] HdrStatus status() const;
 
@@ -79,6 +82,7 @@ namespace vkBasalt
         bool m_passthrough;       // native HDR shown as is, only measured
         bool m_nativeHdr = false; // the game itself outputs HDR
         VkFormat m_destFormat;
+        uint32_t m_tuningRevision = 0;
         int32_t m_toneMapperMode;
         bool m_expandsHighlights = true;
         bool m_clipsHighlights   = false; // native HDR above the display peak: clip instead of roll off

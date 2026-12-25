@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "buffer.hpp"
+#include "config.hpp"
 #include "format.hpp"
 #include "imgui.h"
 #include "layer_globals.hpp"
@@ -130,6 +131,18 @@ namespace vkBasalt
         if (s_scene != 0 && frameNumber == 30) {
             g_testScene.store(s_scene);
             g_triggerSoftReload = true;
+        }
+
+        // Test only: VKBASALT_TEST_TUNE_HDR=KEY=VALUE changes a setting that applies without a rebuild
+        static const std::string s_tuning = []() -> std::string {
+            const char* v = std::getenv("VKBASALT_TEST_TUNE_HDR");
+            return v ? v : "";
+        }();
+        if (frameNumber == 200 && s_tuning.find('=') != std::string::npos) {
+            const size_t split = s_tuning.find('=');
+            pConfig->setOption(s_tuning.substr(0, split), s_tuning.substr(split + 1));
+            g_hdrTuningRevision.fetch_add(1);
+            Logger::debug("Test: tuned " + s_tuning);
         }
 
         if (s_realQueueSubmit && frameNumber % kSubmitWindow == 0) {

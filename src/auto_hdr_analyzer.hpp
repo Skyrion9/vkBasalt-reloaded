@@ -73,6 +73,16 @@ namespace vkBasalt
         // Share of the way from SDR white to the display peak that white is expanded by. 0 = off.
         static constexpr AdaptiveRange kHighlightStrength{1.0f, 0.0f, 1.0f};
 
+        // The settings that apply while the game runs, without a rebuild. Layout shared with auto_hdr_reduce.comp.glsl.
+        struct Tuning
+        {
+            float adaptationSpeed; // rate (1/tau) per second
+            float targetWhite;     // 1.0 = 100 nits
+            float peakScale;
+            float midtoneRange;
+            float highlightStrength;
+        };
+
         AutoHdrAnalyzer(
             LogicalDevice* pDevice,
             VkExtent2D extent,
@@ -94,6 +104,8 @@ namespace vkBasalt
         // Decides whether imageIndex's next submission measures the scene and stores the time since the last measurement
         // for its adaptation step. Call before submitting imageIndex.
         void updateFrameSlot(uint32_t imageIndex);
+        // Takes over changed settings, from the next measurement on
+        void readTuning(Config* pConfig);
         static float readHighlightStrength(Config* pConfig);
         // Highlights of native HDR games above the display's peak: true = cut off, false = BT.2390 roll off.
         static bool readHighlightClip(Config* pConfig);
@@ -125,17 +137,13 @@ namespace vkBasalt
         };
         struct ReduceSpecData
         {
-            float adaptationSpeed;
-            float targetWhite;
             float targetPeak;
-            float peakScale;
-            float midtoneRange;
             int32_t calibrationMode;
             int32_t sdrSource;
-            float highlightStrength;
             int32_t trackContentPeak;
         };
 
+        Tuning m_tuning{};
         AccumulateSpecData m_accSpecData{};
         std::vector<VkSpecializationMapEntry> m_accSpecMapEntries;
         VkSpecializationInfo m_accSpecInfo{};
@@ -167,6 +175,7 @@ namespace vkBasalt
             VkDispatchIndirectCommand reduce;
             uint32_t padding1;
             float deltaTime; // layout shared with auto_hdr_reduce.comp.glsl
+            Tuning tuning;
         };
         VkDispatchIndirectCommand m_accumulateGroups{};
         VkBuffer m_frameSlotBuffer       = VK_NULL_HANDLE;

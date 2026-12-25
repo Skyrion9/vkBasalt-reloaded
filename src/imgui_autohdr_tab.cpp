@@ -567,7 +567,7 @@ namespace vkBasalt
                 if (dragFloatWithArrowKeys(
                         "SDR White Point", percent, (kMaxWhitePercent - kMinWhitePercent) / kDragSpeedDivisor,
                         kMinWhitePercent, kMaxWhitePercent, 1.0f, "%.0f%% of desktop white")) {
-                    setConfigDebounced(p.key, whitePercentToConfig(percent), perGameCalib);
+                    setHdrTuning(p.key, whitePercentToConfig(percent), perGameCalib);
                 }
                 ImGui::PopItemWidth();
                 if (ImGui::BeginPopupContextItem()) {
@@ -649,7 +649,10 @@ namespace vkBasalt
                         ImGui::PopItemWidth();
 
                         if (changed) {
-                            setConfigDebounced(p.key, doubleToConfigString(val), perGameCalib);
+                            if (isWhitePoint)
+                                setHdrTuning(p.key, doubleToConfigString(val), perGameCalib);
+                            else
+                                setConfigDebounced(p.key, doubleToConfigString(val), perGameCalib);
                         }
                         break;
                     }

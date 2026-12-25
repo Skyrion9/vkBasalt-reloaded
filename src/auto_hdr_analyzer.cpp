@@ -71,33 +71,16 @@ namespace vkBasalt
 
         const bool nativeHdr = sourceColorSpace != static_cast<int32_t>(ColorSpaceMode::SDR_SRGB);
         m_redSpecData        = {
-            // adaptationSpeed acts as the rate (1/tau) per second.
-            .adaptationSpeed = std::clamp(
-                pConfig->getOption<float>("hdrAdaptiveSpeed", nativeHdr ? kNativeHdrSpeed : kAdaptiveSpeed.defaultVal),
-                kAdaptiveSpeed.minVal, kAdaptiveSpeed.maxVal),
-            .targetWhite = resolveWhiteNits(pConfig, nativeHdr) * 0.01f,
-            .targetPeak  = peakNits * 0.01f,
-            .peakScale   = std::clamp(
-                pConfig->getOption<float>("hdrAdaptivePeakScale", kAdaptivePeakScale.defaultVal),
-                kAdaptivePeakScale.minVal, kAdaptivePeakScale.maxVal),
-            .midtoneRange = std::clamp(
-                pConfig->getOption<float>(
-                    "hdrAdaptiveMidtoneRange", nativeHdr ? kNativeHdrMidtoneRange : kAdaptiveMidtoneRange.defaultVal),
-                kAdaptiveMidtoneRange.minVal, kAdaptiveMidtoneRange.maxVal),
-            .calibrationMode   = calibrationMode,
-            .sdrSource         = nativeHdr ? 0 : 1,
-            .highlightStrength = readHighlightStrength(pConfig),
-            .trackContentPeak  = (nativeHdr && !readHighlightClip(pConfig)) ? 1 : 0};
+            .targetPeak       = peakNits * 0.01f,
+            .calibrationMode  = calibrationMode,
+            .sdrSource        = nativeHdr ? 0 : 1,
+            .trackContentPeak = (nativeHdr && !readHighlightClip(pConfig)) ? 1 : 0};
         m_redSpecMapEntries = {
-            {.constantID = 10, .offset = offsetof(ReduceSpecData, adaptationSpeed), .size = sizeof(float)},
-            {.constantID = 11, .offset = offsetof(ReduceSpecData, targetWhite), .size = sizeof(float)},
             {.constantID = 12, .offset = offsetof(ReduceSpecData, targetPeak), .size = sizeof(float)},
-            {.constantID = 13, .offset = offsetof(ReduceSpecData, peakScale), .size = sizeof(float)},
-            {.constantID = 14, .offset = offsetof(ReduceSpecData, midtoneRange), .size = sizeof(float)},
             {.constantID = 15, .offset = offsetof(ReduceSpecData, calibrationMode), .size = sizeof(int32_t)},
             {.constantID = 16, .offset = offsetof(ReduceSpecData, sdrSource), .size = sizeof(int32_t)},
-            {.constantID = 17, .offset = offsetof(ReduceSpecData, highlightStrength), .size = sizeof(float)},
             {.constantID = 18, .offset = offsetof(ReduceSpecData, trackContentPeak), .size = sizeof(int32_t)}};
+        readTuning(pConfig);
         m_redSpecInfo = {
             .mapEntryCount = static_cast<uint32_t>(m_redSpecMapEntries.size()),
             .pMapEntries   = m_redSpecMapEntries.data(),
@@ -145,7 +128,10 @@ namespace vkBasalt
             pLogicalDevice->device, m_frameSlotMemory, 0, VK_WHOLE_SIZE, 0, &m_mappedFrameSlots);
         // Every slot starts out measuring, so a submit before the first updateFrameSlot never reads empty metrics.
         const FrameSlot firstSlot = {
-            .accumulate = m_accumulateGroups, .reduce = {.x = 1, .y = 1, .z = 1}, .deltaTime = 0.1f};
+            .accumulate = m_accumulateGroups,
+            .reduce     = {.x = 1, .y = 1, .z = 1},
+            .deltaTime  = 0.1f,
+            .tuning     = m_tuning};
         for (uint32_t i = 0; m_mappedFrameSlots && i < m_imageCount; i++) {
             std::memcpy(
                 static_cast<uint8_t*>(m_mappedFrameSlots) + i * m_frameSlotStride, &firstSlot, sizeof(firstSlot));
@@ -416,6 +402,23 @@ namespace vkBasalt
         Logger::debug("AutoHdrAnalyzer initialized");
     }
 
+    void AutoHdrAnalyzer::readTuning(Config* pConfig)
+    {
+        const bool nativeHdr = m_redSpecData.sdrSource == 0;
+        const auto read      = [pConfig](const char* key, const AdaptiveRange& range, float defaultVal) {
+            return std::clamp(pConfig->getOption<float>(key, defaultVal), range.minVal, range.maxVal);
+        };
+        m_tuning = {
+            .adaptationSpeed =
+                read("hdrAdaptiveSpeed", kAdaptiveSpeed, nativeHdr ? kNativeHdrSpeed : kAdaptiveSpeed.defaultVal),
+            .targetWhite  = resolveWhiteNits(pConfig, nativeHdr) * 0.01f,
+            .peakScale    = read("hdrAdaptivePeakScale", kAdaptivePeakScale, kAdaptivePeakScale.defaultVal),
+            .midtoneRange = read(
+                "hdrAdaptiveMidtoneRange", kAdaptiveMidtoneRange,
+                nativeHdr ? kNativeHdrMidtoneRange : kAdaptiveMidtoneRange.defaultVal),
+            .highlightStrength = readHighlightStrength(pConfig)};
+    }
+
     float AutoHdrAnalyzer::readHighlightStrength(Config* pConfig)
     {
         return std::clamp(
@@ -461,6 +464,7 @@ namespace vkBasalt
             // The cap keeps a loading screen or a paused game from turning into one visible brightness jump.
             // The first call is measured from the clock's epoch, so it lands on the cap as well.
             slot.deltaTime = std::clamp(sinceScene, 0.0f, 0.1f);
+            slot.tuning    = m_tuning;
         }
         std::memcpy(static_cast<uint8_t*>(m_mappedFrameSlots) + imageIndex * m_frameSlotStride, &slot, sizeof(slot));
     }
@@ -471,11 +475,11 @@ namespace vkBasalt
         s.measured          = true;
         s.nativeHdr         = m_redSpecData.sdrSource == 0;
         s.passthrough       = m_redSpecData.calibrationMode == 1;
-        s.whitePoint        = m_redSpecData.targetWhite * 100.0f;
+        s.whitePoint        = m_tuning.targetWhite * 100.0f;
         s.peak              = m_redSpecData.targetPeak * 100.0f;
-        s.highlightStrength = m_redSpecData.highlightStrength;
-        s.peakStability     = m_redSpecData.peakScale;
-        s.midtoneRange      = m_redSpecData.midtoneRange;
+        s.highlightStrength = m_tuning.highlightStrength;
+        s.peakStability     = m_tuning.peakScale;
+        s.midtoneRange      = m_tuning.midtoneRange;
         // Same check as in readbackMetrics
         s.ready = m_metrics[TargetWhite] != 0.0f || m_metrics[TargetPeak] != 0.0f;
         if (!s.ready) return s;

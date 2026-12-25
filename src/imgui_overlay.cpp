@@ -1,4 +1,5 @@
 #include "imgui_overlay.hpp"
+#include "hdr_output.hpp"
 #include "effect_chain.hpp"
 
 #include <algorithm>
@@ -54,7 +55,22 @@ namespace vkBasalt
         }
         m_hasUnsavedChanges = true;
         m_previewDirty      = true;
+        m_hdrRebuildPending = true;
         m_lastChangeTime    = ImGui::GetTime();
+    }
+
+    void ImGuiOverlay::setHdrTuning(const std::string& key, const std::string& value, bool perGame)
+    {
+        const bool otherChanges = m_previewDirty;
+        const bool rebuildOwed  = m_hdrRebuildPending;
+        setConfigDebounced(key, value, perGame);
+        if (!m_pSwapchain) return;
+        const Effect* effect =
+            g_effectsEnabled.load() ? m_pSwapchain->nitCalibrationEffect : m_pSwapchain->defaultHdrEffect.get();
+        const HdrOutput* output = effect ? effect->getHdrOutput() : nullptr;
+        g_hdrTuningRevision.fetch_add(1);
+        m_hdrRebuildPending = rebuildOwed; // a rebuild of the chain is enough, if one is needed at all
+        if (output && output->canTuneLive()) m_previewDirty = otherChanges;
     }
 
     void ImGuiOverlay::setConfigImmediate(const std::string& key, const std::string& value, bool perGame)
@@ -68,6 +84,7 @@ namespace vkBasalt
             m_pConfig->savePerGame();
             m_pConfig->saveGlobal();
         }
+        m_hdrRebuildPending = true;
         m_hasUnsavedChanges = true;
     }
 
@@ -136,18 +153,14 @@ namespace vkBasalt
         ImGui::PushItemWidth(kSliderWidth);
         const bool changed = dragFloatWithArrowKeys(label, val, dragSpeed, minVal, maxVal, step, fmt);
         ImGui::PopItemWidth();
+        logTestWidget(label);
 
         if (changed) {
-            setConfigDebounced(key, doubleToConfigString(val), perGameCalib);
+            setHdrTuning(key, doubleToConfigString(val), perGameCalib);
         }
         if (ImGui::BeginPopupContextItem()) {
             if (ImGui::MenuItem("Reset to Default")) {
-                EffectParamDesc p;
-                p.key        = key;
-                p.type       = ParamType::Float;
-                p.defaultVal = defaultVal;
-                resetParamToConfig(p, perGameCalib);
-                g_triggerSoftReload = true;
+                setHdrTuning(key, doubleToConfigString(defaultVal), perGameCalib);
             }
             ImGui::EndPopup();
         }
@@ -597,13 +610,16 @@ namespace vkBasalt
                 }
                 m_hasUnsavedChanges = false;
                 // Auto HDR requires a swapchain reset+format mutation (SDR->HDR or HDR->SDR). Overlay state is preserved via OverlayManager::m_lastOverlayOpenState.
-                if (m_pSwapchain) {
+                // Settings that already apply live only had to be saved.
+                if (m_pSwapchain && m_hdrRebuildPending) {
                     m_pSwapchain->forceSwapchainRebuild = true;
                 }
+                m_hdrRebuildPending = false;
             }
             if (m_hasUnsavedChanges) {
                 ImGui::SameLine();
-                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "(pending swapchain rebuild)");
+                ImGui::TextColored(
+                    ImVec4(1.0f, 0.8f, 0.2f, 1.0f), m_hdrRebuildPending ? "(pending swapchain rebuild)" : "(unsaved)");
             } else {
                 ImGui::SameLine();
                 ImGui::TextDisabled("Sliders apply in real-time");
@@ -769,7 +785,9 @@ namespace vkBasalt
         // Live Preview Debounce applies to all tabs
         if (m_previewDirty && m_hasUnsavedChanges) {
             float elapsed = ImGui::GetTime() - m_lastChangeTime;
-            if (elapsed > kDebounceDelay) {
+            // A rebuild interrupts dragging, in the Auto HDR tab it waits for the mouse button
+            const bool dragging = m_activeTab == 1 && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+            if (elapsed > kDebounceDelay && !dragging) {
                 g_triggerPreviewReload = true;
                 m_previewDirty         = false;
             }

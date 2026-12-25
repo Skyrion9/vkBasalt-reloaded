@@ -660,6 +660,22 @@ if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
     check "Test pattern: the effect still writes the HDR output" wait_for_log 0 "created cas effect \(converts to HDR\)"
     check "Test pattern: dark" wait_for_log 0 "Test text: HDR scene: Scene: [3-9]\.[0-9] stops darker"
     check "Test pattern: bright" wait_for_log 0 "Test text: HDR scene: Scene: [12]\.[0-9] stops brighter"
+    # The notes changed from dark to bright, the sliders below them must have stayed where they were. Not counting the start,
+    # where the scopes recreate the swapchain and with it the overlay.
+    check "Auto HDR tab: the layout stands still" awk \
+        '/wrote CommandBuffers/ { dark = 0; moved = 0 } /HDR scene: .* darker/ { dark++ }
+         dark > 1 && /Test widget: Midtone Bias Range at/ { moved = 1 } END { exit moved || dark < 2 }' "$STDERR_LOG"
+    check_validation 0
+
+    # Dragging a slider of the Auto HDR tab must not rebuild anything, that would interrupt it and reset the adaptation
+    start_extra_vkcube tune_hdr VKBASALT_TEST_SCENE=1 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=60 \
+        VKBASALT_TEST_OVERLAY_TAB=1 VKBASALT_TEST_LOG_WIDGETS=1 VKBASALT_TEST_TUNE_HDR=hdrAdaptiveMidtoneRange=0
+    check "HDR slider: starts with the default" wait_for_log 0 "Test text: HDR white: .* x 2\.00 lift"
+    check "HDR slider: changed" wait_for_log 0 "Test: tuned hdrAdaptiveMidtoneRange=0"
+    from=$(grep -n "Test: tuned" "$STDERR_LOG" | tail -1 | cut -d: -f1)
+    check "HDR slider: applies" wait_for_log "$from" "Test text: HDR white: .* x 1\.00 lift"
+    check "HDR slider: without a rebuild" awk -v from="$from" \
+        'NR > from && /Rebuilding effects|CreateSwapchainKHR|wrote CommandBuffers/ { bad = 1 } END { exit bad }' "$STDERR_LOG"
     check_validation 0
 else
     echo "  [SKIP] needs the private Wayland server"
