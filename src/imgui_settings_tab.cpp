@@ -307,6 +307,17 @@ namespace vkBasalt
                 "LUT and HDR output are always merged where possible, that does not change the picture.");
         }
         logTestWidget("Approximate Merge");
+        bool bothFxaa = m_pConfig->getOption<bool>("fxaaWithCrystalClear", false);
+        if (ImGui::Checkbox("Allow FXAA next to CrystalClear", &bothFxaa)) {
+            setConfigImmediate("fxaaWithCrystalClear", bothFxaa ? "true" : "false", true);
+            g_triggerSoftReload = true; // loading the config replaces the combination
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Off: FXAA right before or after CrystalClear is replaced by the FXAA that is built into "
+                "CrystalClear.\n"
+                "On: both run as separate shaders. Applies to this game.");
+        }
         ImGui::Spacing();
         ImGui::Separator();
 

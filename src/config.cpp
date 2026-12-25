@@ -98,6 +98,8 @@ namespace vkBasalt
                 "white point");
         }
 
+        replaceFxaaNextToCrystalClear();
+
         Logger::debug("Config global:  " + m_globalPath);
         Logger::debug("Config pergame: " + m_gamePath);
     }
@@ -468,12 +470,82 @@ namespace vkBasalt
         std::string path = presetDir() + "/" + name + ".conf";
         std::ifstream f(path);
         if (!f.good()) return false;
-        std::scoped_lock lock(m_mutex);
-        m_game.clear();
-        readConfigFile(f, m_game);
-        g_configDirty = true;
+        {
+            std::scoped_lock lock(m_mutex);
+            m_game.clear();
+            readConfigFile(f, m_game);
+            g_configDirty = true;
+        }
+        replaceFxaaNextToCrystalClear();
         Logger::info("Loaded preset: " + path);
         return true;
+    }
+
+    namespace
+    {
+        constexpr const char* kAllowFxaaKey      = "fxaaWithCrystalClear";
+        constexpr const char* kCrystalClearAaKey = "crystalclearEnableAA";
+
+        std::string joinChain(const std::vector<std::string>& chain)
+        {
+            std::string result;
+            for (const std::string& name : chain)
+                result += (result.empty() ? "" : ":") + name;
+            return result;
+        }
+    } // namespace
+
+    Config::FxaaReplacement Config::s_fxaaReplacement;
+
+    bool Config::replaceFxaaNextToCrystalClear()
+    {
+        if (getOption<bool>(kAllowFxaaKey, false)) return false;
+        auto chain       = getOption<std::vector<std::string>>("effects", {});
+        const auto fxaa  = std::ranges::find(chain, "fxaa");
+        const auto other = std::ranges::find(chain, "crystalclear");
+        // The order doesn't matter, and a lut between them doesn't either: it runs in the shader before it
+        const bool nextToEachOther =
+            fxaa != chain.end() && other != chain.end()
+            && std::all_of(
+                std::min(fxaa, other) + 1, std::max(fxaa, other), [](const auto& name) { return name == "lut"; });
+        if (!nextToEachOther) {
+            // Another chain was loaded before the user answered, so there is nothing to ask any more
+            if (std::ranges::find(chain, "crystalclear") == chain.end() || !getOption<bool>(kCrystalClearAaKey, false))
+                s_fxaaReplacement.pending = false;
+            return false;
+        }
+        s_fxaaReplacement.pending  = true;
+        s_fxaaReplacement.position = static_cast<size_t>(fxaa - chain.begin());
+        chain.erase(fxaa);
+
+        s_fxaaReplacement.previousAa.reset();
+        if (hasPerGameOption(kCrystalClearAaKey))
+            s_fxaaReplacement.previousAa = getOption<std::string>(kCrystalClearAaKey, "0");
+        setOption("effects", joinChain(chain));
+        setOption(kCrystalClearAaKey, "1");
+        m_aaReplacesFxaa = true;
+        Logger::info("Replaced fxaa next to crystalclear by its built in FXAA, fxaaWithCrystalClear=true keeps both");
+        return true;
+    }
+
+    void Config::keepFxaaNextToCrystalClear()
+    {
+        setOption(kAllowFxaaKey, "true");
+        auto chain = getOption<std::vector<std::string>>("effects", {});
+        chain.insert(
+            chain.begin() + static_cast<std::ptrdiff_t>(std::min(s_fxaaReplacement.position, chain.size())), "fxaa");
+        setOption("effects", joinChain(chain));
+        if (s_fxaaReplacement.previousAa)
+            setOption(kCrystalClearAaKey, *s_fxaaReplacement.previousAa);
+        else
+            removePerGameOption(kCrystalClearAaKey);
+        acceptFxaaReplacement();
+    }
+
+    void Config::acceptFxaaReplacement()
+    {
+        s_fxaaReplacement.pending = false;
+        m_aaReplacesFxaa          = false;
     }
 
     bool Config::deletePreset(const std::string& name)

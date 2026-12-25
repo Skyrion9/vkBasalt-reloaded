@@ -55,6 +55,8 @@ namespace vkBasalt
 
         style.Colors[ImGuiCol_WindowBg]             = bgDark;
         style.Colors[ImGuiCol_ChildBg]              = ImVec4(bg[0] * 1.2f, bg[1] * 1.4f, bg[2] * 1.1f, bgAlpha);
+        // Behind a question. ImGui's own color is a light grey, which glares in HDR
+        style.Colors[ImGuiCol_ModalWindowDimBg]     = ImVec4(0.0f, 0.0f, 0.0f, 0.5f);
         style.Colors[ImGuiCol_PopupBg]              = ImVec4(bg[0] * 0.8f, bg[1] * 0.8f, bg[2] * 0.8f, 0.95f);
         style.Colors[ImGuiCol_TitleBg]              = ImVec4(bg[0] * 0.8f, bg[1] * 0.8f, bg[2] * 0.8f, bgAlpha);
         style.Colors[ImGuiCol_TitleBgActive]        = bgMid;

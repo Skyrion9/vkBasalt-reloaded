@@ -54,6 +54,8 @@ namespace vkBasalt
         // Destroys all Vulkan objects, what the user had on screen stays. The GPU must be done with them.
         void releaseResources();
         [[nodiscard]] VkSurfaceKHR surface() const { return m_surface; }
+        // The message is drawn over the game for some seconds while the overlay is closed
+        [[nodiscard]] bool showsMessage() const;
         void reopenAfterScreenshot()
         {
             if (m_reopenAfterScreenshot) m_isOpen = true;
@@ -135,6 +137,9 @@ namespace vkBasalt
         void updateWindowLayout();
         void drawFooterButtons();
         void drawLegend();
+        // imgui_fxaa_notice.cpp: tells that fxaa next to crystalclear was replaced, see Config::FxaaReplacement
+        void drawFxaaQuestion();
+        void drawFxaaMessage();
         void applyKeybind(int field, ImGuiKey key);
         void destroyRenderResources();
         void disableScopesOnClose();

@@ -77,9 +77,11 @@ namespace vkBasalt
         // Read config, apply presets once, clamp, write to specData by offset, and build mapEntries
         const auto& params = getParamDescs();
 
+        std::vector<std::string_view> notFromPreset = {"crystalclearPreset"};
+        if (pConfig->crystalClearAaReplacesFxaa()) notFromPreset.emplace_back("crystalclearEnableAA");
         applyPresetBaseline(
             pConfig, params, presetIt != presetTable.end() ? &presetIt->second : nullptr, preset,
-            "crystalclearPresetApplied", {"crystalclearPreset"});
+            "crystalclearPresetApplied", notFromPreset);
 
         CrystalClearSpecData specData = {};
         std::vector<VkSpecializationMapEntry> mapEntries;

@@ -76,7 +76,7 @@ namespace vkBasalt
         const std::unordered_map<std::string, double>* presetValues,
         const std::string& preset,
         const std::string& appliedKey,
-        std::initializer_list<std::string_view> skipKeys)
+        const std::vector<std::string_view>& skipKeys)
     {
         if (preset == pConfig->getOption<std::string>(appliedKey, "")) return;
         Logger::debug("Applying preset baseline " + preset + " (" + appliedKey + ")");

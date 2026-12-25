@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <cstdlib>
 #include <mutex>
+#include <optional>
 #include <atomic>
 
 namespace vkBasalt
@@ -45,6 +46,23 @@ namespace vkBasalt
         bool savePreset(const std::string& name);
         bool loadPreset(const std::string& name);
         bool deletePreset(const std::string& name);
+
+        // An fxaa next to crystalclear is replaced by CrystalClear's built in FXAA (user decision), unless the option
+        // fxaaWithCrystalClear allows both. Happens in memory for every config that is loaded, the file only changes when
+        // something is saved. The overlay tells the user and offers the way back.
+        struct FxaaReplacement
+        {
+            bool pending    = false;               // the user has not answered yet
+            size_t position = 0;                   // of fxaa in the chain
+            bool announced  = false;               // the message without the overlay was shown
+            std::optional<std::string> previousAa; // crystalclearEnableAA of the game's config
+        };
+        static FxaaReplacement s_fxaaReplacement; // one for the process, a reload creates a new Config
+        bool replaceFxaaNextToCrystalClear();
+        void keepFxaaNextToCrystalClear(); // the way back
+        void acceptFxaaReplacement();
+        // CrystalClear's preset must not turn the AA off again that took the place of fxaa
+        bool crystalClearAaReplacesFxaa() const { return m_aaReplacesFxaa; }
         std::vector<std::string> listPresets();
         // Folder for the user's LUT files, the overlay offers everything in it
         static std::string lutDir();
@@ -54,6 +72,7 @@ namespace vkBasalt
         std::unordered_map<std::string, std::string> m_global;
         std::unordered_map<std::string, std::string> m_game;
 
+        bool m_aaReplacesFxaa = false; // until the user answers
         std::string m_globalPath;
         std::string m_gamePath;
 

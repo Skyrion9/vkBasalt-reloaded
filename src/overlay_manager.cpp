@@ -76,7 +76,7 @@ namespace vkBasalt
         }
 
         // Closed: nothing to draw, the present waits on the effect chain's semaphore directly
-        if (!overlayOpen) return false;
+        if (!overlayOpen && !overlayIt->second->showsMessage()) return false;
 
         VkCommandBuffer overlayCmdBuf = m_commandBuffersMap[swapchain][imageIndex];
         // Normally already signaled (the image's previous frame finished long ago), so this costs nothing; it only

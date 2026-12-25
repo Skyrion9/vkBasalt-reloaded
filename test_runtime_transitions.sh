@@ -602,6 +602,24 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
         grep -Eq "^effects *= *\"?cmaa2:smaa:fxaa:deband:clarity:cas:dls:clarityrcas:crystalclear:lut\"?$" "$PER_GAME_CONF"
     press_keys "Overlay closed after Auto-Sort" "Overlay state is now: CLOSED" Home
     rm -f "$PER_GAME_CONF"
+    # FXAA next to CrystalClear: from a config file with a message over the game, then the way back in the overlay
+    run_stage "Interactive FXAA + CrystalClear" "effects=fxaa:crystalclear\nautoHdr=false\nenableOnLaunch=true" "crystalclear"
+    check "FXAA replaced: message while the overlay is closed" wait_for_log 0 "Test text: FXAA message: shown"
+    press_keys "Overlay open for the FXAA question" "Test widget: Use both anyway at" Home
+    click_widget "Use both anyway" "created fxaa effect"
+    check "FXAA kept: the chain is saved" grep -Eq "^effects *= *\"?fxaa:crystalclear\"?$" "$PER_GAME_CONF"
+    check "FXAA kept: the choice is saved" grep -Eq "^fxaaWithCrystalClear *= *\"?true\"?$" "$PER_GAME_CONF"
+    check "FXAA kept: CrystalClear's own AA is as before" bash -c '! grep -q "^crystalclearEnableAA" "$1"' _ "$PER_GAME_CONF"
+    press_keys "Overlay closed after the FXAA question" "Overlay state is now: CLOSED" Home
+    rm -f "$PER_GAME_CONF"
+    # In the other order, with a LUT between them
+    run_stage "Interactive FXAA + CrystalClear, built in" "effects=crystalclear:lut:fxaa\nautoHdr=false\nenableOnLaunch=true" "crystalclear"
+    press_keys "Overlay open for the FXAA question" "Test widget: Use the built in FXAA at" Home
+    click_widget "Use the built in FXAA" "DrawData"
+    check "FXAA replaced: the chain is saved" grep -Eq "^effects *= *\"?crystalclear:lut\"?$" "$PER_GAME_CONF"
+    check "FXAA replaced: CrystalClear's AA is saved" grep -Eq "^crystalclearEnableAA *= *\"?1\"?$" "$PER_GAME_CONF"
+    press_keys "Overlay closed after the FXAA question" "Overlay state is now: CLOSED" Home
+    rm -f "$PER_GAME_CONF"
     # Two effects, so that the empty chain below recreates the smaller pool and gets into passthrough without waiting
     run_stage "Interactive FXAA + CAS" "effects=fxaa:cas\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" "fxaa cas"
     press_keys "Effects off" "effects disabled" Insert

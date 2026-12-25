@@ -439,7 +439,8 @@ namespace vkBasalt
     void ImGuiOverlay::processFrame(
         VkCommandBuffer cmdBuf, uint32_t imageIndex, VkFormat format, uint32_t width, uint32_t height)
     {
-        if (!m_isOpen || !m_isInitialized) {
+        const bool messageOnly = !m_isOpen && showsMessage();
+        if ((!m_isOpen && !messageOnly) || !m_isInitialized) {
             Logger::debug(
                 "processFrame SKIPPED: isOpen=" + std::to_string(m_isOpen)
                 + ", isInitialized=" + std::to_string(m_isInitialized));
@@ -492,16 +493,27 @@ namespace vkBasalt
             cmdBuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0,
             nullptr, 1, &barrier);
 
-        updateInput(width, height);
+        if (messageOnly) {
+            // The input belongs to the game
+            ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+            ImGui::GetIO().DeltaTime   = 1.0f / 60.0f;
+        } else {
+            updateInput(width, height);
+        }
 
         ImGui_ImplVulkan_NewFrame();
         ImGui::NewFrame();
 
         // Games that hide the system cursor (FPS titles, pointer confinement) leave no visible cursor unless we render one ourselves.
-        ImGui::GetIO().MouseDrawCursor = true;
+        ImGui::GetIO().MouseDrawCursor = !messageOnly;
 
-        sampleEffectTimings();
-        drawUI();
+        if (messageOnly) {
+            drawFxaaMessage();
+        } else {
+            sampleEffectTimings();
+            drawUI();
+            drawFxaaQuestion();
+        }
 
         ImGui::Render();
         ImDrawData* draw_data = ImGui::GetDrawData();

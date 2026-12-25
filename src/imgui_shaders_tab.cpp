@@ -5,6 +5,7 @@
 #include "overlay_manager.hpp"
 #include "logical_swapchain.hpp"
 #include "config.hpp"
+#include "effect_params.hpp"
 #include "effect.hpp"
 
 #include "imgui.h"
@@ -225,6 +226,9 @@ namespace vkBasalt
             m_chainEditKeyLatch      = true;
             m_chainEditCooldownUntil = static_cast<float>(ImGui::GetTime()) + 0.20f;
             setConfigImmediate("effects", serializeChain(m_pendingChainList), true);
+            // In memory only, the file follows with the user's answer
+            if (m_pConfig->replaceFxaaNextToCrystalClear())
+                m_uiParamCache.clear(); // would still show CrystalClear's AA as off
             g_triggerPreviewReload = true;
             m_chainCacheDirty      = true;
         }
