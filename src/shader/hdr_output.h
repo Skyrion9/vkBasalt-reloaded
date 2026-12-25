@@ -175,15 +175,21 @@ vec3 fitNativeHdr(vec3 linear)
     return (highlightClip == 0) ? bt2390RollOff(linear, displayPeak) : maxRgbPeakClamp(linear, displayPeak);
 }
 
+// For pixels that change anyway. The error stays below a quarter of a 10 bit code value.
+vec3 decodeNativePq(vec3 c)
+{
+    return (hdrFastPq != 0) ? pq_to_linear_fast(c) : pq_to_linear(c);
+}
+
 // HDR10 code values of a native HDR10 game to the ones of the output.
 vec3 calibrateHdr10(vec3 c)
 {
-    if (displayCodeNits > 0.0) return encodeAutoHdr(max(fitNativeHdr(pq_to_linear(c)) * autoHdrScale(), vec3(0.0)));
+    if (displayCodeNits > 0.0) return encodeAutoHdr(max(fitNativeHdr(decodeNativePq(c)) * autoHdrScale(), vec3(0.0)));
 
     // Scene Analysis Only: most pixels need no change, which the PQ code already tells. They skip the decode and the encode,
     // and stay bit exact.
     if (applyGain == 0 && max(c.r, max(c.g, c.b)) <= unchangedUpToPq()) return c;
-    return linear_to_pq(fitNativeHdr(pq_to_linear(c)));
+    return linear_to_pq(fitNativeHdr(decodeNativePq(c)));
 }
 
 // scRGB of a native HDR game to the output, which is scRGB as well or encoded for the display.

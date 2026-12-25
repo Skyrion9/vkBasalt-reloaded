@@ -20,7 +20,7 @@ layout(location = 0) out vec4 fragColor;
 vec3 decodeSource(vec3 c)
 {
     if (hardwareDecoded == 1) return c;
-    if (sourceColorSpace == CSP_HDR10_PQ) return pq_to_linear(c);
+    if (sourceColorSpace == CSP_HDR10_PQ) return decodeNativePq(c);
     if (sourceColorSpace == CSP_HDR_HLG) return hlg_to_linear(c);
     if (sourceColorSpace == CSP_SDR_SRGB || sourceColorSpace == CSP_DISPLAY_P3_NONLINEAR) {
         return (hdrToneMapperMode == HDR_TM_FAST) ? srgb_to_linear_fast(c) : srgb_to_linear(c);

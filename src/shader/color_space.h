@@ -11,8 +11,8 @@
 #define CSP_DISPLAY_GAMMA22       7 // output only: ready for the display, see displayCodeNits in hdr_output.h
 
 layout(constant_id = 65535) const int colorSpaceMode = CSP_SDR_SRGB;
-layout(constant_id = 65530) const
-    int hdrFastPq = 0; // 1 = approximate PQ decode in the spatial filters. PQ_ALWAYS_EXACT ignores it
+layout(constant_id = 65530) const int hdrFastPq =
+    0; // 1 = approximate PQ decode in the spatial filters and the HDR output. PQ_ALWAYS_EXACT ignores it
 
 const bool isHDR = (colorSpaceMode != CSP_SDR_SRGB && colorSpaceMode != CSP_DISPLAY_P3_NONLINEAR);
 
