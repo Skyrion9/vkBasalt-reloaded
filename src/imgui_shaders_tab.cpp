@@ -128,6 +128,15 @@ namespace vkBasalt
                 int currentIdx      = static_cast<int>(getUIParam(p->key, selectedEffect));
                 currentIdx          = std::clamp(currentIdx, 0, static_cast<int>(p->comboOptions.size()) - 1);
                 const char* preview = p->comboOptions.empty() ? "" : p->comboOptions[currentIdx].c_str();
+                std::string custom;
+                if (selectedEffect && p->key == selectedEffect->getPresetKey()) {
+                    // A preset that was just picked has its values after the next rebuild
+                    if (!m_pendingCacheClear && differsFromPreset(*selectedEffect)) {
+                        custom  = std::string("(Custom, from ") + preview + ")";
+                        preview = custom.c_str();
+                    }
+                    logTestText("Preset", preview);
+                }
                 if (ImGui::BeginCombo(p->label.c_str(), preview)) {
                     bool justOpened = ImGui::IsWindowAppearing();
                     for (size_t ci = 0; ci < p->comboOptions.size(); ci++) {

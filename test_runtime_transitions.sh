@@ -620,6 +620,20 @@ if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && co
     check "FXAA replaced: CrystalClear's AA is saved" grep -Eq "^crystalclearEnableAA *= *\"?1\"?$" "$PER_GAME_CONF"
     press_keys "Overlay closed after the FXAA question" "Overlay state is now: CLOSED" Home
     rm -f "$PER_GAME_CONF"
+    # The name of the preset only shows while nothing was changed after picking it
+    for effect in "crystalclear crystalclearPreset devfav crystalclearVibrance=0.9" "smaa smaaPreset high smaaThreshold=0.2"; do
+        read -r name key preset change <<< "$effect"
+        run_stage "Preset of $name" "effects=$name\n$key=$preset\nautoHdr=false\nenableOnLaunch=true" "$name"
+        press_keys "$name: overlay open" "Overlay state is now: OPEN" Home
+        click_widget "$name" "Test text: Preset: $preset$" # the overlay remembers what was selected before
+        press_keys "$name: overlay closed" "Overlay state is now: CLOSED" Home
+        run_stage "Preset of $name, changed" \
+            "effects=$name\n$key=$preset\n${key%%Preset}PresetApplied=$preset\n$change\nautoHdr=false\nenableOnLaunch=true" "$name"
+        press_keys "$name: overlay open" "Overlay state is now: OPEN" Home
+        click_widget "$name" "Test text: Preset: \(Custom, from $preset\)" # the overlay remembers what was selected before
+        press_keys "$name: overlay closed again" "Overlay state is now: CLOSED" Home
+        rm -f "$PER_GAME_CONF"
+    done
     # Two effects, so that the empty chain below recreates the smaller pool and gets into passthrough without waiting
     run_stage "Interactive FXAA + CAS" "effects=fxaa:cas\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" "fxaa cas"
     press_keys "Effects off" "effects disabled" Insert

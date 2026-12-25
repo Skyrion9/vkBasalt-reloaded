@@ -70,6 +70,28 @@ namespace vkBasalt
         }
     }
 
+    bool differsFromPreset(const Effect& effect)
+    {
+        const std::string presetKey = effect.getPresetKey();
+        const auto& params          = effect.getParamDescs();
+        const auto presetParam      = std::ranges::find(params, presetKey, &EffectParamDesc::key);
+        if (presetKey.empty() || presetParam == params.end()) return false;
+        const auto index = static_cast<size_t>(effect.getParam(presetKey));
+        if (index >= presetParam->comboOptions.size()) return false;
+        const auto* values = effect.getPresetValues(presetParam->comboOptions[index]);
+
+        return std::ranges::any_of(params, [&](const EffectParamDesc& p) {
+            // Without a constant it is not part of the presets
+            if (p.specId < 0 || p.key == presetKey) return false;
+            double expected = p.defaultVal;
+            if (values) {
+                if (const auto it = values->find(p.key); it != values->end())
+                    expected = std::clamp(it->second, p.minVal, p.maxVal);
+            }
+            return std::abs(effect.getParam(p.key) - expected) > 1e-4; // the config stores six digits
+        });
+    }
+
     void applyPresetBaseline(
         Config* pConfig,
         const std::vector<EffectParamDesc>& params,

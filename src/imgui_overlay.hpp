@@ -39,7 +39,13 @@ namespace vkBasalt
         }
         void initImGui(VkFormat format);
         void reinitImGui();
-        void updateConfig(Config* pConfig) { m_pConfig = pConfig; }
+        void updateConfig(Config* pConfig)
+        {
+            m_pConfig = pConfig;
+            // Both still show the old config
+            m_chainCacheDirty   = true;
+            m_pendingCacheClear = true;
+        }
         void clearUnsavedChanges()
         {
             m_hasUnsavedChanges = false;

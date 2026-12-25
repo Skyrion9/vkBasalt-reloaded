@@ -21,6 +21,12 @@
 namespace vkBasalt
 {
 
+    const std::unordered_map<std::string, double>* CrystalClearEffect::getPresetValues(const std::string& preset) const
+    {
+        const auto it = getPresetTable().find(preset);
+        return it != getPresetTable().end() ? &it->second : nullptr;
+    }
+
     CrystalClearEffect::CrystalClearEffect(
         LogicalDevice* pLogicalDevice,
         VkFormat format,

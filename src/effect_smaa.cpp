@@ -77,6 +77,12 @@ namespace vkBasalt
         return table;
     }
 
+    const std::unordered_map<std::string, double>* SmaaEffect::getPresetValues(const std::string& preset) const
+    {
+        const auto it = getPresetTable().find(preset);
+        return it != getPresetTable().end() ? &it->second : nullptr;
+    }
+
     SmaaEffect::SmaaEffect(
         LogicalDevice* pLogicalDevice,
         VkFormat format,

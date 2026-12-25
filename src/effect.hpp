@@ -89,6 +89,14 @@ namespace vkBasalt
         // Returns the maximum quality level at which a parameter is active. If current quality level > returned value, the param is disabled in UI. Default 4 = always active (iGPU minimum). Effects override as needed.
         virtual int minQualityForParam(const std::string& /*key*/) const { return 4; }
 
+        // Key of the param that picks a preset, empty when the effect has none
+        virtual std::string getPresetKey() const { return ""; }
+        // Values of a preset. Params it does not name have their default, null = all of them.
+        virtual const std::unordered_map<std::string, double>* getPresetValues(const std::string& /*preset*/) const
+        {
+            return nullptr;
+        }
+
         virtual bool setParam(const std::string& key, double value)
         {
             auto it = m_paramValues.find(key);

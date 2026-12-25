@@ -36,6 +36,8 @@ namespace vkBasalt
 
         std::string getName() const override { return "smaa"; }
         const std::vector<EffectParamDesc>& getParamDescs() const override;
+        std::string getPresetKey() const override { return "smaaPreset"; }
+        const std::unordered_map<std::string, double>* getPresetValues(const std::string& preset) const override;
 
         using PresetMap = std::unordered_map<std::string, double>;
 

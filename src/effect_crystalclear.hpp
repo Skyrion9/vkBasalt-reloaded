@@ -32,6 +32,8 @@ namespace vkBasalt
         // Declarative parameter interface
         std::string getName() const override { return "crystalclear"; }
         const std::vector<EffectParamDesc>& getParamDescs() const override;
+        std::string getPresetKey() const override { return "crystalclearPreset"; }
+        const std::unordered_map<std::string, double>* getPresetValues(const std::string& preset) const override;
 
         int minQualityForParam(const std::string& key) const override;
 

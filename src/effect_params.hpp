@@ -43,6 +43,9 @@ namespace vkBasalt
         std::unordered_map<std::string, double>& paramValues,
         const std::function<double(const EffectParamDesc&)>& defaultFor = nullptr);
 
+    // Whether a value was changed after the preset was picked
+    bool differsFromPreset(const Effect& effect);
+
     // When preset differs from the one recorded under appliedKey, writes the preset's values (presetValues, or each
     // param's default when it has none or presetValues is null) into the config for every param except skipKeys,
     // then records preset under appliedKey. Later per key edits survive until the preset changes again.

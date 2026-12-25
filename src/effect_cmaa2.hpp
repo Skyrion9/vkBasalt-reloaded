@@ -58,6 +58,8 @@ namespace vkBasalt
         std::string getName() const override { return "cmaa2"; }
         bool supportsInPlace() const override { return true; }
         const std::vector<EffectParamDesc>& getParamDescs() const override;
+        std::string getPresetKey() const override { return "cmaa2QualityPreset"; }
+        const std::unordered_map<std::string, double>* getPresetValues(const std::string& preset) const override;
 
         ~Cmaa2Effect() override;
 
