@@ -1462,6 +1462,8 @@ namespace vkBasalt
                 ChainTiming& cpuTiming = pLogicalSwapchain->timingMain;
                 const bool sampleCpu   = g_effectsEnabled.load() && cpuTiming.active();
 
+                if (pLogicalSwapchain->testScene) pLogicalSwapchain->testScene->update(index);
+
                 for (size_t ei = 0; ei < pLogicalSwapchain->effects.size(); ei++) {
                     auto t0 = std::chrono::steady_clock::now();
                     pLogicalSwapchain->effects[ei]->updateEffect(index);

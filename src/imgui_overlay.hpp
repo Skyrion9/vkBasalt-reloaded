@@ -88,6 +88,7 @@ namespace vkBasalt
         void drawShadersTab();
         void drawSettingsTab();
         void drawAutoHdrTab();
+        void drawTestSceneControl();
         // imgui_hdr_status.cpp: what the HDR conversion does right now
         [[nodiscard]] HdrStatus currentHdrStatus() const;
         void drawHdrStatus(const HdrStatus& s);

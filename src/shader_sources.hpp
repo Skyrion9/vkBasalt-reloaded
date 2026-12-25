@@ -91,6 +91,7 @@ namespace vkBasalt
     extern const CompressedShader auto_hdr_accumulate_comp;
     extern const CompressedShader auto_hdr_reduce_comp;
     extern const CompressedShader hdr_debug_pattern_comp;
+    extern const CompressedShader test_scene_frag;
     extern const CompressedShader cas_lut_frag;
     extern const CompressedShader cas_lut_hdr_frag;
     extern const CompressedShader cas_fp16_lut_frag;

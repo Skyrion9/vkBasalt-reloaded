@@ -49,6 +49,7 @@
 #include "auto_hdr_accumulate.comp.h"
 #include "auto_hdr_reduce.comp.h"
 #include "hdr_debug_pattern.comp.h"
+#include "test_scene.frag.h"
 #include "cas_lut.frag.h"
 #include "cas_lut_hdr.frag.h"
 #include "cas_fp16_lut.frag.h"
@@ -254,6 +255,7 @@ namespace vkBasalt
     SHADER(fxaa_lut_hdr_frag);
     SHADER(smaa_neighbor_lut_frag);
     SHADER(smaa_neighbor_lut_hdr_frag);
+    SHADER(test_scene_frag);
 #undef SHADER
 
     namespace

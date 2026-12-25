@@ -16,6 +16,7 @@
 #include "logical_device.hpp"
 #include "compute_pass.hpp"
 #include "effect_timing.hpp"
+#include "test_scene.hpp"
 
 namespace vkBasalt
 {
@@ -73,6 +74,7 @@ namespace vkBasalt
         std::shared_ptr<Effect> defaultTransfer;
         std::shared_ptr<Effect> defaultHdrEffect; // HDR conversion for empty/disabled chain when Auto HDR is active
         std::shared_ptr<Effect> defaultHdrDebugEffect; // HDR debug pattern for bypassed chain
+        std::shared_ptr<TestScene> testScene;          // drawn over the game's image, null without one
         VkDeviceMemory fakeImageMemory{};
         bool fakeImagesHaveStorage = false; // whether the pool can be written by compute effects
 

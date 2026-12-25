@@ -122,6 +122,16 @@ namespace vkBasalt
             g_triggerSoftReload = true;
         }
 
+        // Test only: VKBASALT_TEST_SCENE=N shows a scene of the Auto HDR tab
+        static const int s_scene = []() -> int {
+            const char* v = std::getenv("VKBASALT_TEST_SCENE");
+            return v ? std::atoi(v) : 0;
+        }();
+        if (s_scene != 0 && frameNumber == 30) {
+            g_testScene.store(s_scene);
+            g_triggerSoftReload = true;
+        }
+
         if (s_realQueueSubmit && frameNumber % kSubmitWindow == 0) {
             Logger::debug(
                 "Test: " + std::to_string(s_submits.exchange(0)) + " submits in " + std::to_string(kSubmitWindow)

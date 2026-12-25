@@ -147,6 +147,8 @@ namespace vkBasalt
             }
 
             if (!effects.empty()) recordTestPicture(pLogicalDevice, pLogicalSwapchain, commandBuffers[i], i);
+            if (!effects.empty() && pLogicalSwapchain && pLogicalSwapchain->testScene)
+                pLogicalSwapchain->testScene->record(commandBuffers[i], i);
 
             for (size_t ei = 0; ei < effects.size(); ei++) {
                 Logger::debug("before applying effect " + convertToString(effects[ei]));

@@ -649,7 +649,23 @@ else
     echo "  [SKIP] needs the private Wayland server"
 fi
 
-echo "=== Scenario 17: FP16 Test ==="
+echo "=== Scenario 17: Test Patterns ==="
+if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
+    echo "=== Stage: Test patterns ===" >> "$STAGE_LOG"
+    printf 'effects=cas\nautoHdr=true\nenableOnLaunch=true\nfp16AutoTest=off\n' > "$CONFIG_PATH"
+    # Starts dark and changes to bright after 10 s, without a rebuild in between
+    start_extra_vkcube test_scene VKBASALT_TEST_SCENE=4 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=60 \
+        VKBASALT_TEST_OVERLAY_TAB=1 VKBASALT_TEST_LOG_WIDGETS=1
+    check "Test pattern: replaces the game's image" wait_for_log 0 "created test scene"
+    check "Test pattern: the effect still writes the HDR output" wait_for_log 0 "created cas effect \(converts to HDR\)"
+    check "Test pattern: dark" wait_for_log 0 "Test text: HDR scene: Scene: [3-9]\.[0-9] stops darker"
+    check "Test pattern: bright" wait_for_log 0 "Test text: HDR scene: Scene: [12]\.[0-9] stops brighter"
+    check_validation 0
+else
+    echo "  [SKIP] needs the private Wayland server"
+fi
+
+echo "=== Scenario 18: FP16 Test ==="
 # Software drivers would need minutes for it, and vkcube has to run at a known speed to rebuild the swapchain in the middle.
 if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ] && [ -z "${VK_ICD_FILENAMES:-}" ]; then
     FP16_RESULTS="$CONFIG_DIR/fp16_test_results"

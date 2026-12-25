@@ -9,6 +9,7 @@
 #include <string>
 #include <algorithm>
 #include <future>
+#include <iterator>
 #include <utility>
 
 #include "logical_device.hpp"
@@ -23,6 +24,7 @@
 #include "imgui_hdr_status.hpp"
 #include "display_info.hpp"
 #include "effect_hdr_debug.hpp"
+#include "test_scene.hpp"
 
 namespace vkBasalt
 {
@@ -32,6 +34,35 @@ namespace vkBasalt
         constexpr float kMinWhitePercent = 50.0f;
         constexpr float kMaxWhitePercent = 200.0f;
     } // namespace
+
+    void ImGuiOverlay::drawTestSceneControl()
+    {
+        static constexpr const char* kNames[] = {"Off", "Dark", "Normal", "Bright", "Dark and bright, 10 s each"};
+        const int current = std::clamp(g_testScene.load(), 0, static_cast<int>(std::size(kNames)) - 1);
+        ImGui::PushItemWidth(kSliderWidth);
+        if (ImGui::BeginCombo("Test Pattern##scene", kNames[current])) {
+            for (int i = 0; i < static_cast<int>(std::size(kNames)); i++) {
+                if (ImGui::Selectable(kNames[i], i == current) && i != current) {
+                    g_testScene.store(i);
+                    // Between two scenes nothing is rebuilt, so the adaptation goes on
+                    if (i == TestSceneOff || current == TestSceneOff) g_triggerSoftReload = true;
+                }
+                if (i == current) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::PopItemWidth();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
+            ImGui::SetTooltip(
+                "Shows a dark, medium or bright field with a white window and a grey ramp instead of the game,\n"
+                "to try the settings below.\n"
+                "Stays on when you close the overlay, until you turn it off here or end the game.");
+        }
+        if (current != TestSceneOff) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.2f, 1.0f), "replaces the game's image");
+        }
+    }
 
     void ImGuiOverlay::drawAutoHdrTab()
     {
@@ -376,6 +407,7 @@ namespace vkBasalt
 
             if (isCalibrationActive) {
                 drawHdrStatus(hdrStatus);
+                drawTestSceneControl();
                 ImGui::Spacing();
             }
 

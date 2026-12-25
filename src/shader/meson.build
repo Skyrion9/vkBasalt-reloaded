@@ -24,6 +24,7 @@ shader_src = [
     'auto_hdr_accumulate.comp.glsl',
     'auto_hdr_reduce.comp.glsl',
     'hdr_debug_pattern.comp.glsl',
+    'test_scene.frag.glsl',
 ]
 
 # Shaders that also get an FP16 variant (compiled again with VKB_FP16, see precision16.h). Each must be in

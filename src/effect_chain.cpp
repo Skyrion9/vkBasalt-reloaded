@@ -404,6 +404,17 @@ namespace vkBasalt
             srgbFormat  = pLogicalSwapchain->sourceFormat;
         }
 
+        // Both chains draw it, the one without effects is recorded further down
+        pLogicalSwapchain->testScene.reset();
+        if (g_testScene.load() != TestSceneOff && shouldAppendHdrOutput) {
+            pLogicalSwapchain->testScene = std::make_shared<TestScene>(
+                pLogicalDevice, unormFormat, effectColorSpace(pLogicalSwapchain->sourceColorSpace),
+                pLogicalSwapchain->imageExtent,
+                std::vector<VkImage>(
+                    pLogicalSwapchain->fakeImages.begin(),
+                    pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount));
+        }
+
         // computeSrcSlice is set after the effect loop using pLogicalSwapchain->lastEffectWroteToReal and finalFakeSlice.
         // We initialize it to 0 here; it will be updated below after the loop completes.
         pLogicalSwapchain->computeSrcSlice = 0;

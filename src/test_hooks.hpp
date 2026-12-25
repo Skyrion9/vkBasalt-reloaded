@@ -18,6 +18,7 @@ namespace vkBasalt
     //   VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=N open the overlay at frame N (Wayland, where no key can be sent)
     //   VKBASALT_TEST_OVERLAY_TAB=N           with this tab, 0 = Shaders, 1 = Auto HDR and so on
     //   VKBASALT_TEST_HDR_DEBUG_EVERY=N       toggle the HDR debug pattern every N frames, like its checkbox
+    //   VKBASALT_TEST_SCENE=N                 show test scene N (TestSceneMode) from frame 30 on, like the Auto HDR tab
     //   VKBASALT_TEST_COUNT_SUBMITS=1         log the layer's own queue submits every 30 frames (countSubmitsForTest)
     //   VKBASALT_TEST_PICTURE=FILE            replace the game's image before the first effect (recordTestPicture)
     //   VKBASALT_TEST_LOG_WIDGETS=1           log where overlay widgets are, so scripts can click them (logTestWidget)

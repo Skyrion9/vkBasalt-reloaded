@@ -11,6 +11,7 @@ namespace vkBasalt
         defaultTransfer.reset();
         defaultHdrEffect.reset();
         defaultHdrDebugEffect.reset();
+        testScene.reset();
         nitCalibrationEffect = nullptr;
 
         timingMain.destroy(pLogicalDevice);

@@ -63,6 +63,7 @@ vkBasalt_src = [
     'hooks_image.cpp',
     'hooks_surface.cpp',
     'test_hooks.cpp',
+    'test_scene.cpp',
     'effect_registry.cpp',
     'game_launchers.cpp',
     'md5.cpp',

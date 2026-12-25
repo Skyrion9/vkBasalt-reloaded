@@ -64,6 +64,7 @@ namespace vkBasalt
     extern std::atomic<bool> g_triggerFp16Bench;      // Settings tab: run the CrystalClear FP32 vs FP16 test
     extern std::atomic<bool> g_triggerOverlayRescale; // auto UI scale corrected once the display sizes arrived
     extern std::atomic<bool> g_hdrDebugToolActive;
+    extern std::atomic<int> g_testScene; // TestSceneMode, session only
     // AutoHDR hotkey in native HDR games: shows the game's own HDR in place of Manual Calibration. Session only, so
     // the mode chosen in the Auto HDR tab is never overwritten.
     extern std::atomic<bool> g_manualCalibrationPaused;
