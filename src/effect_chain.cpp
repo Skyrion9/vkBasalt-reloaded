@@ -25,7 +25,7 @@
 #include "command_buffer.hpp"
 #include "format.hpp"
 #include "effect_registry.hpp"
-#include "hdr_output.hpp"
+#include "output_stages.hpp"
 #include "effect_reshade.hpp"
 #include "effect_transfer.hpp"
 #include "pipeline_cache.hpp"
@@ -58,6 +58,45 @@ namespace vkBasalt
         effectStrings.erase(
             std::remove_if(effectStrings.begin(), effectStrings.end(), [](const std::string& s) { return s.empty(); }),
             effectStrings.end());
+    }
+
+    Effect* findEffect(const LogicalSwapchain& swapchain, const std::string& name)
+    {
+        for (const auto& effect : swapchain.effects) {
+            if (effect->getName() == name) return effect.get();
+            Effect* merged = effect->getMergedEffect();
+            if (merged && merged->getName() == name) return merged;
+        }
+        return nullptr;
+    }
+
+    namespace
+    {
+        // One pass of the chain: a configured effect, and whether its shader also does the lut that comes right after it
+        struct ChainPass
+        {
+            std::string effect;
+            bool appliesLut = false;
+        };
+    } // namespace
+
+    // A lut only changes each pixel on its own, so the effect before it can do the lookup at the end of its shader, which saves
+    // writing and reading a full screen image. A lut before another effect stays a pass: effects read their neighbors too, each
+    // of those reads would need a lookup.
+    static std::vector<ChainPass> planPasses(Config* pConfig, const std::vector<std::string>& effectStrings)
+    {
+        const bool mergeLut = pConfig->getOption<bool>("lutMerge", true);
+        std::vector<ChainPass> passes;
+        passes.reserve(effectStrings.size());
+        for (const std::string& name : effectStrings) {
+            if (mergeLut && name == "lut" && !passes.empty() && !passes.back().appliesLut
+                && effectSupportsLutOutput(passes.back().effect)) {
+                passes.back().appliesLut = true;
+            } else {
+                passes.push_back({.effect = name});
+            }
+        }
+        return passes;
     }
 
     static HdrPeak currentHdrPeak(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
@@ -318,8 +357,9 @@ namespace vkBasalt
     {
         if (effectsBypassed || effectStrings.empty()) return 1;
 
-        if (effectStrings.size() == 1) {
-            const std::string& name = effectStrings[0];
+        const std::vector<ChainPass> passes = planPasses(pConfig, effectStrings);
+        if (passes.size() == 1) {
+            const std::string& name = passes[0].effect;
             if (!hdrOutputNeeded && canWriteDirectToRealSwapchain(pLogicalDevice, pLogicalSwapchain->format, name))
                 return 1;
             if (hdrOutputNeeded && canMergeHdrOutput(pConfig, pLogicalSwapchain, effectStrings)) return 1;
@@ -379,19 +419,21 @@ namespace vkBasalt
 
         // A pool of one slice was sized for merging. Stick to that even if the scopes were opened since, the separate pass
         // would index past the pool.
+        const std::vector<ChainPass> passes = planPasses(pConfig, effectStrings);
         const bool singleSlicePool =
-            effectStrings.size() == 1 && pLogicalSwapchain->fakeImages.size() < pLogicalSwapchain->imageCount * 2;
+            passes.size() == 1 && pLogicalSwapchain->fakeImages.size() < pLogicalSwapchain->imageCount * 2;
         const bool mergeHdrOutput = shouldAppendHdrOutput
                                     && (canMergeHdrOutput(pConfig, pLogicalSwapchain, effectStrings)
-                                        || (singleSlicePool && !effectSupportsInPlace(effectStrings[0])));
-        Effect* mergedHdrEffect = nullptr;
+                                        || (singleSlicePool && !effectSupportsInPlace(passes[0].effect)));
+        Effect* mergedHdrEffect   = nullptr;
 
         if (!bypassedAndReclaimed) {
             uint32_t currentFakeSlice = 0;
-            for (uint32_t i = 0; i < effectStrings.size(); i++) {
-                Logger::debug("current effectString " + effectStrings[i]);
-                bool isLast    = (i == effectStrings.size() - 1);
-                bool isInPlace = effectSupportsInPlace(effectStrings[i]);
+            for (uint32_t i = 0; i < passes.size(); i++) {
+                const std::string& effectName = passes[i].effect;
+                Logger::debug("current effectString " + effectName);
+                bool isLast    = (i == passes.size() - 1);
+                bool isInPlace = effectSupportsInPlace(effectName);
 
                 // Direct write is only safe for the last effect. A mid-chain write would clobber the presentable image before the chain finished.
                 // The next effect would have to sample a real image in destFormat while the chain works in sourceFormat. It's also skipped when
@@ -400,7 +442,7 @@ namespace vkBasalt
                 bool canDirectWrite = false;
                 if (isLast && !shouldAppendHdrOutput) {
                     canDirectWrite =
-                        canWriteDirectToRealSwapchain(pLogicalDevice, pLogicalSwapchain->format, effectStrings[i]);
+                        canWriteDirectToRealSwapchain(pLogicalDevice, pLogicalSwapchain->format, effectName);
                 }
 
                 const bool writesHdr = isLast && mergeHdrOutput;
@@ -429,9 +471,10 @@ namespace vkBasalt
                 }
                 Logger::debug(std::to_string(secondImages.size()) + " images in secondImages");
 
-                std::shared_ptr<HdrOutput> hdrOutput;
+                OutputStages stages;
+                if (passes[i].appliesLut) stages.lut = std::make_shared<LutStage>(pLogicalDevice, pConfig);
                 if (writesHdr) {
-                    hdrOutput = std::make_shared<HdrOutput>(HdrOutput::Info{
+                    stages.hdr = std::make_shared<HdrOutput>(HdrOutput::Info{
                         .pLogicalDevice   = pLogicalDevice,
                         .pConfig          = pConfig,
                         .sourceFormat     = pLogicalSwapchain->sourceFormat,
@@ -445,15 +488,15 @@ namespace vkBasalt
 
                 // Dispatch via factory map
                 if (auto effect = createBuiltinEffect(
-                        effectStrings[i], pLogicalDevice, unormFormat, srgbFormat, pLogicalSwapchain->imageExtent,
+                        effectName, pLogicalDevice, unormFormat, srgbFormat, pLogicalSwapchain->imageExtent,
                         firstImages, secondImages, pConfig, effectColorSpace(pLogicalSwapchain->sourceColorSpace),
-                        hdrOutput)) {
+                        stages)) {
                     effect->setInPlace(isInPlace);
                     pLogicalSwapchain->effects.push_back(effect);
                     if (writesHdr) mergedHdrEffect = effect.get();
                     Logger::debug(
-                        "created " + effectStrings[i] + " effect" + (isInPlace ? " (in-place)" : "")
-                        + (writesHdr ? " (converts to HDR)" : ""));
+                        "created " + effectName + " effect" + (isInPlace ? " (in-place)" : "")
+                        + (passes[i].appliesLut ? " (applies the LUT)" : "") + (writesHdr ? " (converts to HDR)" : ""));
                 } else {
                     // ReShade fallback
                     auto shaderPath = pConfig->getOption<std::string>("reshadeShaderPath", "");
@@ -463,7 +506,7 @@ namespace vkBasalt
                     bool fileExists = false;
                     if (!shaderPath.empty()) {
                         if (shaderPath.back() != '/') shaderPath += '/';
-                        std::string fullPath = shaderPath + effectStrings[i] + ".fx";
+                        std::string fullPath = shaderPath + effectName + ".fx";
                         std::ifstream f(fullPath.c_str());
                         fileExists = f.good();
                     }
@@ -472,10 +515,10 @@ namespace vkBasalt
                         pLogicalSwapchain->effects.push_back(
                             std::make_shared<ReshadeEffect>(
                                 pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->imageExtent,
-                                firstImages, secondImages, pConfig, effectStrings[i]));
-                        Logger::debug("created ReshadeEffect for " + effectStrings[i]);
+                                firstImages, secondImages, pConfig, effectName));
+                        Logger::debug("created ReshadeEffect for " + effectName);
                     } else {
-                        Logger::err("Unknown or missing effect: '" + effectStrings[i] + "'. Skipping.");
+                        Logger::err("Unknown or missing effect: '" + effectName + "'. Skipping.");
                     }
                 }
 

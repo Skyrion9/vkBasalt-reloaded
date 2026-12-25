@@ -24,7 +24,7 @@ namespace vkBasalt
             std::vector<VkImage> outputImages,
             Config* pConfig,
             VkColorSpaceKHR colorSpace,
-            std::shared_ptr<HdrOutput> hdr = nullptr);
+            OutputStages stages = {});
         ~DlsEffect() override;
 
         std::string getName() const override { return "dls"; }

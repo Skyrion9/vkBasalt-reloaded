@@ -483,6 +483,15 @@ for effect in fxaa cas deband smaa lut dls clarity clarityrcas crystalclear cmaa
     run_stage "Boot $effect" "effects=$effect\nautoHdr=false\nenableOnLaunch=true" "$effect"
 done
 
+# A LUT right after an effect is done by that effect's shader. That needs one image per frame instead of two, so switching it
+# resizes the image pool.
+run_stage "Merged LUT" "effects=cas:lut\nautoHdr=false\nenableOnLaunch=true" "cas"
+check "Merged LUT: CAS applies it" grep -q "created cas effect (applies the LUT)" "$STDERR_LOG"
+run_stage "Separate LUT" "effects=cas:lut\nlutMerge=false\nautoHdr=false\nenableOnLaunch=true" "cas lut"
+run_stage "Merged LUT mid chain" "effects=smaa:lut:crystalclear\nautoHdr=false\nenableOnLaunch=true" "smaa crystalclear"
+run_stage "LUT first and last" "effects=lut:fxaa:lut\nautoHdr=false\nenableOnLaunch=true" "lut fxaa"
+run_stage "Merged LUT + HDR + Scopes" "effects=crystalclear:lut\nautoHdr=true\nscopesEnabled=true\nenableOnLaunch=true" "crystalclear"
+
 echo "=== Scenario 7: HDR Calibration Modes ==="
 run_stage "Manual Calibration" "effects=cas\nautoHdr=true\nhdrCalibrationMode=manual\nsdrWhitePointOverride=150\nhdrPeakOverride=800\nenableOnLaunch=true" "cas"
 run_stage "Passthrough Mode" "effects=cas\nautoHdr=true\nhdrCalibrationMode=passthrough\nenableOnLaunch=true" "cas"

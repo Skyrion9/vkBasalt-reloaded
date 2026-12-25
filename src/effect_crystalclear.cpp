@@ -29,16 +29,22 @@ namespace vkBasalt
         std::vector<VkImage> outputImages,
         Config* pConfig,
         VkColorSpaceKHR colorSpace,
-        std::shared_ptr<HdrOutput> hdr)
+        OutputStages stages)
     {
-        hdrOutput = std::move(hdr);
+        outputStages = std::move(stages);
 
         Logger::debug("in creating CrystalClearEffect");
 
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode = decompressShaderCached(pickFp16Shader(
-            pLogicalDevice, pConfig, "crystalclear", hdrOutput ? crystalclear_hdr_frag : crystalclear_frag,
-            hdrOutput ? crystalclear_fp16_hdr_frag : crystalclear_fp16_frag, &m_usesFp16));
+            pLogicalDevice, pConfig, "crystalclear",
+            pickOutputShader(
+                outputStages, crystalclear_frag, crystalclear_hdr_frag, crystalclear_lut_frag,
+                crystalclear_lut_hdr_frag),
+            pickOutputShader(
+                outputStages, crystalclear_fp16_frag, crystalclear_fp16_hdr_frag, crystalclear_fp16_lut_frag,
+                crystalclear_fp16_lut_hdr_frag),
+            &m_usesFp16));
 
         this->pushConstantSize = 0;
         needsUniformBuffer     = true;

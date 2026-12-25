@@ -8,22 +8,22 @@
 namespace vkBasalt
 {
     class Config;
-    class HdrOutput;
+    struct OutputStages;
 
     // An effect's fragment specialization constants plus the ones shared by all fragment effects: pixel size
-    // (filter_math.h), hdrFastPq (color_space.h) and, when the effect converts to HDR itself, the tone mapper, highlight
-    // expansion and native HDR calibration (hdr_output.h). Constants the effect sets itself win.
+    // (filter_math.h), hdrFastPq (color_space.h) and, for the output stages the effect does itself, the size of the LUT
+    // (lut_output.h) or the tone mapper, highlight expansion and native HDR calibration (hdr_output.h). Constants the
+    // effect sets itself win.
     // Must outlive the pipeline creation.
     class FragmentSpecialization
     {
     public:
-        // hdrOutput may be null
         VkSpecializationInfo* extend(
             const VkSpecializationInfo* pInfo,
             VkFormat format,
             VkExtent2D imageExtent,
             Config* pConfig,
-            const HdrOutput* hdrOutput);
+            const OutputStages& stages);
 
     private:
         void addUnlessPresent(uint32_t id, const void* value, size_t size);

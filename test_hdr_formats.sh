@@ -116,6 +116,10 @@ for source in sdr8 sdr8srgb sdr10r; do
 done
 picture sdr10_to_pq sdr10 pq $PEAK "${NORMAL}effects=\n"
 picture sdr10_to_pq_merged sdr10 pq $PEAK "${NORMAL}effects=cas\n"
+# Without a file the LUT changes nothing. The effect does its lookup and the HDR output in one shader.
+picture sdr8_to_display_lut sdr8 display $PEAK "${BASE}effects=cas:lut\n"
+picture sdr8_to_pq_lut sdr8 pq $PEAK "${NORMAL}effects=cas:lut\n"
+picture sdr10_to_pq_lut sdr10 pq $PEAK "${NORMAL}effects=cas:lut\n"
 # The other targets are only picked when the surface offers nothing better
 picture sdr8_to_scrgb sdr8 scrgb $PEAK "${NORMAL}effects=cas\n" 1000104002
 picture sdr8_to_hlg sdr8 hlg $PEAK "${NORMAL}effects=cas\n" 1000104010
@@ -145,6 +149,7 @@ for source in pq scrgb; do
         picture "${source}_to_display_$mode" $source display $PEAK "$config"
     done
     picture "${source}_to_display_effect" $source display $PEAK "${BASE}effects=cas\n"
+    picture "${source}_to_display_lut" $source display $PEAK "${BASE}effects=cas:lut\n"
     picture "${source}_normal" $source $source $PEAK "${NORMAL}effects=\n"
     picture "${source}_normal_effect" $source $source $PEAK "${NORMAL}effects=cas\n"
     picture "${source}_normal_off" $source $source 10000 "${NORMAL}effects=cas\nhdrCalibrationMode=off\n"

@@ -85,9 +85,9 @@ namespace vkBasalt
         const std::vector<VkImage>& outputImages,
         Config* pConfig,
         VkColorSpaceKHR colorSpace,
-        std::shared_ptr<HdrOutput> hdr) :
-        hdrOutput(std::move(hdr)), pLogicalDevice(pLogicalDevice), inputImages(inputImages), outputImages(outputImages),
-        imageExtent(imageExtent), sampler(createSampler(pLogicalDevice))
+        OutputStages stages) :
+        outputStages(std::move(stages)), pLogicalDevice(pLogicalDevice), inputImages(inputImages),
+        outputImages(outputImages), imageExtent(imageExtent), sampler(createSampler(pLogicalDevice))
     {
         Logger::debug("in creating SmaaEffect");
         ColorSpaceMode csm = getColorSpaceMode(format, colorSpace);
@@ -109,7 +109,7 @@ namespace vkBasalt
         Logger::debug("created edge  ImageViews");
         blendImageViews = createImageViews(pLogicalDevice, VK_FORMAT_B8G8R8A8_UNORM, blendImages);
         Logger::debug("created blend ImageViews");
-        const VkFormat outputFormat = hdrOutput ? hdrOutput->destFormat() : format;
+        const VkFormat outputFormat = outputStages.hdr ? outputStages.hdr->destFormat() : format;
         outputImageViews            = createImageViews(pLogicalDevice, outputFormat, outputImages);
         Logger::debug("created output ImageViews");
 
@@ -215,7 +215,11 @@ namespace vkBasalt
 
         createShaderModule(pLogicalDevice, smaa_blend_frag, &blendFragmentModule);
         createShaderModule(
-            pLogicalDevice, hdrOutput ? smaa_neighbor_hdr_frag : smaa_neighbor_frag, &neighborFragmentModule);
+            pLogicalDevice,
+            pickOutputShader(
+                outputStages, smaa_neighbor_frag, smaa_neighbor_hdr_frag, smaa_neighbor_lut_frag,
+                smaa_neighbor_lut_hdr_frag),
+            &neighborFragmentModule);
 
         renderPass = createRenderPass(pLogicalDevice, outputFormat, false, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         // Opt: 'false' sets LOAD_OP_DONT_CARE. The edge and blend shaders explicitly write 0.0 to non edge pixels, the hardware clear is redundant here.
@@ -223,7 +227,9 @@ namespace vkBasalt
             createRenderPass(pLogicalDevice, VK_FORMAT_B8G8R8A8_UNORM, false, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
         std::vector<VkDescriptorSetLayout> descriptorSetLayouts = {imageSamplerDescriptorSetLayout};
-        if (hdrOutput) descriptorSetLayouts.push_back(hdrOutput->metricsSetLayout()); // set 1, neighbor pass only
+        // Only the neighbor pass uses the sets of the stages: 1 is the LUT, the last one the HDR metrics
+        if (outputStages.lut) descriptorSetLayouts.push_back(outputStages.lut->setLayout());
+        if (outputStages.hdr) descriptorSetLayouts.push_back(outputStages.hdr->metricsSetLayout());
         pipelineLayout = createGraphicsPipelineLayout(pLogicalDevice, descriptorSetLayouts);
 
         VkSpecializationInfo specializationInfo;
@@ -234,7 +240,7 @@ namespace vkBasalt
 
         FragmentSpecialization fragmentSpecialization;
         VkSpecializationInfo* pFragmentSpecInfo =
-            fragmentSpecialization.extend(&specializationInfo, format, imageExtent, pConfig, hdrOutput.get());
+            fragmentSpecialization.extend(&specializationInfo, format, imageExtent, pConfig, outputStages);
 
         edgePipeline = createGraphicsPipeline(
             pLogicalDevice, vertexModule, nullptr, "main", edgeFragmentModule, pFragmentSpecInfo, "main", imageExtent,
@@ -287,10 +293,10 @@ namespace vkBasalt
             isFirstInChain ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
                            : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
                               | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT),
-            hdrOutput ? (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
-                      : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            outputStages.hdr ? (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
+                             : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             0, 0, nullptr, 0, nullptr, 1, &barrier1);
-        if (hdrOutput) hdrOutput->recordAnalysis(commandBuffer, imageIndex); // reads the input too
+        if (outputStages.hdr) outputStages.hdr->recordAnalysis(commandBuffer, imageIndex); // reads the input too
 
         VkRenderPassBeginInfo renderPassBeginInfo = {};
         renderPassBeginInfo.sType                 = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
@@ -368,10 +374,16 @@ namespace vkBasalt
         renderPassBeginInfo.pClearValues    = nullptr;
         pLogicalDevice->vkd.CmdBeginRenderPass(commandBuffer, &renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
         pLogicalDevice->vkd.CmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, neighborPipeline);
-        if (hdrOutput) {
-            VkDescriptorSet metricsSet = hdrOutput->metricsSet(imageIndex);
+        if (outputStages.lut) {
+            VkDescriptorSet lutSet = outputStages.lut->set();
             pLogicalDevice->vkd.CmdBindDescriptorSets(
-                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1, &metricsSet, 0, nullptr);
+                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1, &lutSet, 0, nullptr);
+        }
+        if (outputStages.hdr) {
+            VkDescriptorSet metricsSet = outputStages.hdr->metricsSet(imageIndex);
+            pLogicalDevice->vkd.CmdBindDescriptorSets(
+                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, outputStages.lut ? 2 : 1, 1,
+                &metricsSet, 0, nullptr);
         }
         pLogicalDevice->vkd.CmdDraw(commandBuffer, 3, 1, 0, 0);
         pLogicalDevice->vkd.CmdEndRenderPass(commandBuffer);

@@ -505,7 +505,9 @@ for spec in "${CASES[@]}"; do
     missing=""
     IFS=':' read -ra parts <<< "$chain"
     for e in "${parts[@]}"; do
-        grep -q "current effectString $e" "$log" || missing+=" $e"
+        grep -q "current effectString $e" "$log" && continue
+        # The effect before a lut does the lookup itself
+        [ "$e" = lut ] && grep -q "(applies the LUT)" "$log" || missing+=" $e"
     done
     if [ -n "$missing" ]; then
         echo "FAILED (effect not created:$missing)"

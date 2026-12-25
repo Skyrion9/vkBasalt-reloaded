@@ -26,27 +26,10 @@ namespace vkBasalt
             std::vector<VkImage> outputImages,
             Config* pConfig,
             VkColorSpaceKHR colorSpace,
-            std::shared_ptr<HdrOutput> hdr = nullptr);
-        ~LutEffect() override;
-        void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
+            OutputStages stages = {});
 
         std::string getName() const override { return "lut"; }
-        const std::vector<EffectParamDesc>& getParamDescs() const override;
-
-    private:
-        struct LutSpecData
-        {
-            int32_t lutSize;
-            int32_t flipGB;
-            int32_t colorSpaceMode;
-        };
-
-        VkImage lutImage;
-        VkDeviceMemory lutMemory{};
-        VkImageView lutImageView;
-        VkDescriptorSetLayout lutDescriptorSetLayout;
-        VkDescriptorPool lutDescriptorPool;
-        VkDescriptorSet lutDescriptorSet;
+        const std::vector<EffectParamDesc>& getParamDescs() const override { return LutStage::paramDescs(); }
     };
 } // namespace vkBasalt
 

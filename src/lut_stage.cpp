@@ -1,0 +1,138 @@
+#include "lut_stage.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "stb_image.h"
+#include <vulkan/vulkan_core.h>
+
+#include "config.hpp"
+#include "descriptor_set.hpp"
+#include "image.hpp"
+#include "image_view.hpp"
+#include "logger.hpp"
+#include "logical_device.hpp"
+#include "lut_cube.hpp"
+#include "sampler.hpp"
+
+namespace vkBasalt
+{
+    LutStage::LutStage(LogicalDevice* pLogicalDevice, Config* pConfig) : pLogicalDevice(pLogicalDevice)
+    {
+        auto lutFile             = pConfig->getOption<std::string>("lutFile", "");
+        m_paramValues["lutFile"] = 0.0; // FilePath type, value unused in m_paramValues
+
+        int height = 0;
+        LutCube lutCube;
+        stbi_uc* pixels = nullptr;
+        bool freePixels = false;
+        bool fileValid  = false;
+
+        if (!lutFile.empty()) {
+            std::ifstream testFile(lutFile);
+            fileValid = testFile.good();
+        }
+
+        // 2x2x2 LUT pass through fallback when no file is configured or when loading/parsing fails.
+        static stbi_uc identityLut[2 * 2 * 2 * 4] = {0,   0,   0,   255, 255, 0,   0,   255, 0,   255, 0,
+                                                     255, 255, 255, 0,   255, 0,   0,   255, 255, 255, 0,
+                                                     255, 255, 0,   255, 255, 255, 255, 255, 255, 255};
+
+        auto useIdentityLut = [&]() {
+            pixels     = identityLut;
+            height     = 2;
+            freePixels = false;
+        };
+
+        if (!fileValid) {
+            if (lutFile.empty()) {
+                Logger::warn("LUT effect enabled but no lutFile configured. Using identity LUT (pass-through).");
+            } else {
+                Logger::warn("LUT file not found: " + lutFile + ". Using identity LUT (pass-through).");
+            }
+            useIdentityLut();
+        } else {
+            const bool isCube =
+                lutFile.find(".cube") != std::string::npos || lutFile.find(".CUBE") != std::string::npos;
+            if (isCube) {
+                lutCube = LutCube(lutFile);
+                if (lutCube.size == 0) {
+                    Logger::err("Failed to parse LUT cube: " + lutFile + ". Falling back to identity LUT.");
+                    useIdentityLut();
+                } else {
+                    pixels = lutCube.colorCube.data();
+                    height = lutCube.size;
+                }
+            } else {
+                int channels = 0, width = 0;
+                pixels = stbi_load(lutFile.c_str(), &width, &height, &channels, STBI_rgb_alpha);
+                if (!pixels) {
+                    Logger::err("Failed to load LUT PNG: " + lutFile + ". Falling back to identity LUT.");
+                    useIdentityLut();
+                } else if (width != height * height) {
+                    Logger::err(
+                        "Invalid LUT PNG dimensions (width must equal height * height). Falling back to identity LUT.");
+                    stbi_image_free(pixels);
+                    useIdentityLut();
+                } else {
+                    freePixels = true;
+                }
+            }
+        }
+
+        m_size = height;
+
+        const auto edge         = static_cast<uint32_t>(height);
+        const VkExtent3D extent = {.width = edge, .height = edge, .depth = edge};
+        m_image                 = createImages(
+            pLogicalDevice, 1, extent, VK_FORMAT_R8G8B8A8_UNORM,
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            m_memory)[0];
+        uploadToImage(pLogicalDevice, m_image, extent, edge * edge * edge * 4, pixels);
+        if (freePixels) stbi_image_free(pixels);
+
+        m_view = createImageViews(
+            pLogicalDevice, VK_FORMAT_R8G8B8A8_UNORM, std::vector<VkImage>(1, m_image), VK_IMAGE_VIEW_TYPE_3D)[0];
+        m_sampler   = createSampler(pLogicalDevice);
+        m_setLayout = createImageSamplerDescriptorSetLayout(pLogicalDevice, 1);
+
+        const std::vector<VkDescriptorPoolSize> poolSizes = {
+            {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1}};
+        m_pool = createDescriptorPool(pLogicalDevice, poolSizes);
+        m_set  = allocateAndWriteImageSamplerDescriptorSets(
+            pLogicalDevice, m_pool, m_setLayout, {m_sampler},
+            std::vector<std::vector<VkImageView>>(1, std::vector<VkImageView>(1, m_view)))[0];
+    }
+
+    LutStage::~LutStage()
+    {
+        pLogicalDevice->vkd.DestroyDescriptorPool(pLogicalDevice->device, m_pool, nullptr);
+        pLogicalDevice->vkd.DestroyDescriptorSetLayout(pLogicalDevice->device, m_setLayout, nullptr);
+        pLogicalDevice->vkd.DestroySampler(pLogicalDevice->device, m_sampler, nullptr);
+        pLogicalDevice->vkd.DestroyImageView(pLogicalDevice->device, m_view, nullptr);
+        pLogicalDevice->vkd.DestroyImage(pLogicalDevice->device, m_image, nullptr);
+        pLogicalDevice->vkd.FreeMemory(pLogicalDevice->device, m_memory, nullptr);
+    }
+
+    const std::vector<EffectParamDesc>& LutStage::paramDescs()
+    {
+        static const std::vector<EffectParamDesc> params = {
+            {.key        = "lutFile",
+             .label      = "LUT File (.cube/.png)",
+             .type       = ParamType::FilePath,
+             .defaultVal = 0.0,
+             .minVal     = 0.0,
+             .maxVal     = 0.0,
+             .step       = 0.0,
+             .category   = "Color Grading",
+             .tooltip = "Path to a color lookup table file. Supports .cube (ReShade-compatible 3D LUT) and .png (tiled "
+                        "2D strip). "
+                        "Apply cinematic color grades, film emulation, or per-game color correction. "
+                        "If empty or invalid, the effect acts as a pass-through (identity LUT)."},
+        };
+        return params;
+    }
+} // namespace vkBasalt

@@ -1,4 +1,5 @@
 #include "imgui_overlay.hpp"
+#include "effect_chain.hpp"
 #include "overlay_manager.hpp"
 #include "logical_swapchain.hpp"
 #include "config.hpp"
@@ -32,17 +33,7 @@ namespace vkBasalt
                 // Resolve selected effect by name from the unified allEffects list
                 if (m_pSwapchain && m_selectedEffectIndex < m_cachedAllEffects.size()) {
                     std::string selectedName = m_cachedAllEffects[m_selectedEffectIndex];
-                    for (auto& eff : m_pSwapchain->effects) {
-                        if (eff->getName() == selectedName) {
-                            const auto& params = eff->getParamDescs();
-                            for (const auto& p : params) {
-                                if (p.type == ParamType::Combo) continue;
-                                double val = eff->getParam(p.key);
-                                m_pConfig->setOption(p.key, doubleToConfigString(val));
-                            }
-                            break;
-                        }
-                    }
+                    storeParamsInConfig(findEffect(*m_pSwapchain, selectedName));
                 }
                 std::string nameStr = presetName;
                 m_pConfig->savePreset(nameStr);

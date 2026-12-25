@@ -11,6 +11,7 @@ namespace vkBasalt
     struct LogicalSwapchain;
     class Config;
     class OverlayManager;
+    class Effect;
 
     // Build the full effect chain for a swapchain. Called from vkBasalt_GetSwapchainImagesKHR on initial creation, swapchain != VK_NULL_HANDLE triggers overlay initialization.
     void buildEffectChain(
@@ -27,6 +28,9 @@ namespace vkBasalt
         Config* pConfig,
         OverlayManager& overlayManager,
         bool waitForIdle = true);
+
+    // The live effect called name, also when another effect does its work (a merged lut). Null when it is not in the chain.
+    Effect* findEffect(const LogicalSwapchain& swapchain, const std::string& name);
 
     // Check if HDR output effect (Auto HDR or Calibration) is needed for the given swapchain.
     bool isHdrOutputNeeded(Config* pConfig, LogicalSwapchain* pLogicalSwapchain);

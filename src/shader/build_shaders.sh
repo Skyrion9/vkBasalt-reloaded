@@ -12,7 +12,9 @@ OUTDIR="$5"
 FP16_LIST=",$6,"
 # Same for the variants that convert to HDR10 themselves (VKB_HDR_OUTPUT): <name>_hdr and, with FP16, <name>_fp16_hdr.
 HDR_LIST=",$7,"
-shift 7
+# And for the ones that also do the color lookup of a LUT effect (VKB_LUT_OUTPUT): <name>[_fp16]_lut and <name>[_fp16]_lut_hdr.
+LUT_LIST=",$8,"
+shift 8
 
 GLSL_FILES=("$@")
 
@@ -99,18 +101,28 @@ compile_shader() {
     SPV_FILES+=("$OPT_SPV")
 }
 
-for INPUT in "${GLSL_FILES[@]}"; do
-    BASENAME=$(basename "$INPUT" .glsl)
-    compile_shader "$INPUT" "$BASENAME"
-    if [[ "$FP16_LIST" == *",$(basename "$INPUT"),"* ]]; then
-        # crystalclear.frag -> crystalclear_fp16.frag, so the header and symbol become crystalclear_fp16_frag
-        compile_shader "$INPUT" "${BASENAME%%.*}_fp16.${BASENAME#*.}" -DVKB_FP16=1
+# compile_variants INPUT SUFFIX [glslang args...]: crystalclear.frag with _fp16 -> crystalclear_fp16.frag, so the header and
+# symbol become crystalclear_fp16_frag. The variants with output stages come on top.
+compile_variants() {
+    local INPUT="$1" SUFFIX="$2" FILE BASENAME NAME STAGE
+    shift 2
+    FILE="$(basename "$INPUT")"
+    BASENAME="${FILE%.glsl}"
+    NAME="${BASENAME%%.*}$SUFFIX" STAGE="${BASENAME#*.}"
+    compile_shader "$INPUT" "$NAME.$STAGE" "$@"
+    if [[ "$HDR_LIST" == *",$FILE,"* ]]; then
+        compile_shader "$INPUT" "${NAME}_hdr.$STAGE" "$@" -DVKB_HDR_OUTPUT=1
     fi
-    if [[ "$HDR_LIST" == *",$(basename "$INPUT"),"* ]]; then
-        compile_shader "$INPUT" "${BASENAME%%.*}_hdr.${BASENAME#*.}" -DVKB_HDR_OUTPUT=1
-        if [[ "$FP16_LIST" == *",$(basename "$INPUT"),"* ]]; then
-            compile_shader "$INPUT" "${BASENAME%%.*}_fp16_hdr.${BASENAME#*.}" -DVKB_FP16=1 -DVKB_HDR_OUTPUT=1
-        fi
+    if [[ "$LUT_LIST" == *",$FILE,"* ]]; then
+        compile_shader "$INPUT" "${NAME}_lut.$STAGE" "$@" -DVKB_LUT_OUTPUT=1
+        compile_shader "$INPUT" "${NAME}_lut_hdr.$STAGE" "$@" -DVKB_LUT_OUTPUT=1 -DVKB_HDR_OUTPUT=1
+    fi
+}
+
+for INPUT in "${GLSL_FILES[@]}"; do
+    compile_variants "$INPUT" ""
+    if [[ "$FP16_LIST" == *",$(basename "$INPUT"),"* ]]; then
+        compile_variants "$INPUT" _fp16 -DVKB_FP16=1
     fi
 done
 

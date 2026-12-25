@@ -58,7 +58,7 @@ namespace vkBasalt
             inputImageViews = createImageViews(pLogicalDevice, format, inputImages);
         }
         Logger::debug("created input ImageViews");
-        const VkFormat outputFormat = hdrOutput ? hdrOutput->destFormat() : format;
+        const VkFormat outputFormat = outputStages.hdr ? outputStages.hdr->destFormat() : format;
         outputImageViews            = createImageViews(pLogicalDevice, outputFormat, outputImages);
         Logger::debug("created ImageViews");
         sampler = createSampler(pLogicalDevice);
@@ -91,8 +91,8 @@ namespace vkBasalt
             Logger::debug("created descriptorSetLayout with UBO");
 
             // Create UBO: one aligned slot per swapchain image (one descriptor set per input image).
-            const VkDeviceSize align =
-                std::max<VkDeviceSize>(pLogicalDevice->physicalDeviceProperties.limits.minUniformBufferOffsetAlignment, 1);
+            const VkDeviceSize align = std::max<VkDeviceSize>(
+                pLogicalDevice->physicalDeviceProperties.limits.minUniformBufferOffsetAlignment, 1);
             uniformStride    = (uniformSize + align - 1) / align * align;
             uniformSlotCount = static_cast<uint32_t>(inputImages.size());
 
@@ -158,13 +158,17 @@ namespace vkBasalt
         renderPass = createRenderPass(pLogicalDevice, outputFormat, needsClear, finalLayout);
 
         descriptorSetLayouts.insert(descriptorSetLayouts.begin(), imageSamplerDescriptorSetLayout);
-        if (hdrOutput) {
+        if (outputStages.lut) {
+            lutSetIndex = static_cast<uint32_t>(descriptorSetLayouts.size());
+            descriptorSetLayouts.push_back(outputStages.lut->setLayout());
+        }
+        if (outputStages.hdr) {
             hdrMetricsSetIndex = static_cast<uint32_t>(descriptorSetLayouts.size());
-            descriptorSetLayouts.push_back(hdrOutput->metricsSetLayout());
+            descriptorSetLayouts.push_back(outputStages.hdr->metricsSetLayout());
         }
         FragmentSpecialization fragmentSpecialization;
         pFragmentSpecInfo =
-            fragmentSpecialization.extend(pFragmentSpecInfo, format, imageExtent, pConfig, hdrOutput.get());
+            fragmentSpecialization.extend(pFragmentSpecInfo, format, imageExtent, pConfig, outputStages);
 
         // Pass the dynamic pushConstantSize to the layout creator
         pipelineLayout = createGraphicsPipelineLayout(pLogicalDevice, descriptorSetLayouts, this->pushConstantSize);
@@ -320,13 +324,18 @@ namespace vkBasalt
     void SimpleEffect::applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer)
     {
         VkPipelineStageFlags readStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        if (hdrOutput) readStages |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT; // the analyzer reads the input too
+        if (outputStages.hdr) readStages |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT; // the analyzer reads the input too
         recordInputAcquireBarrier(commandBuffer, imageIndex, readStages);
-        if (hdrOutput) hdrOutput->recordAnalysis(commandBuffer, imageIndex);
+        if (outputStages.hdr) outputStages.hdr->recordAnalysis(commandBuffer, imageIndex);
 
         beginRenderPass(commandBuffer, imageIndex);
-        if (hdrOutput) {
-            VkDescriptorSet metricsSet = hdrOutput->metricsSet(imageIndex);
+        if (outputStages.lut) {
+            VkDescriptorSet lutSet = outputStages.lut->set();
+            pLogicalDevice->vkd.CmdBindDescriptorSets(
+                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, lutSetIndex, 1, &lutSet, 0, nullptr);
+        }
+        if (outputStages.hdr) {
+            VkDescriptorSet metricsSet = outputStages.hdr->metricsSet(imageIndex);
             pLogicalDevice->vkd.CmdBindDescriptorSets(
                 commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, hdrMetricsSetIndex, 1, &metricsSet, 0,
                 nullptr);
@@ -345,7 +354,7 @@ namespace vkBasalt
         // No barrier 3 for the HDR output when last: the render pass already leaves the real swapchain image in PRESENT_SRC
         // and the present (or the overlay's ALL_COMMANDS barrier) is ordered by the submit semaphore. Clean under
         // synchronization validation (2026-12-02).
-        if (!hdrOutput || !isLastInChain) recordOutputBarrier(commandBuffer, imageIndex);
+        if (!outputStages.hdr || !isLastInChain) recordOutputBarrier(commandBuffer, imageIndex);
     }
 
     SimpleEffect::~SimpleEffect()

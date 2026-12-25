@@ -31,13 +31,15 @@ namespace vkBasalt
         std::vector<VkImage> outputImages,
         Config* pConfig,
         VkColorSpaceKHR colorSpace,
-        std::shared_ptr<HdrOutput> hdr)
+        OutputStages stages)
     {
-        hdrOutput              = std::move(hdr);
-        vertexCode   = decompressShaderCached(full_screen_triangle_vert);
+        outputStages           = std::move(stages);
+        vertexCode             = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode           = decompressShaderCached(pickFp16Shader(
-            pLogicalDevice, pConfig, "cas", hdrOutput ? cas_hdr_frag : cas_frag,
-            hdrOutput ? cas_fp16_hdr_frag : cas_fp16_frag, &m_usesFp16));
+            pLogicalDevice, pConfig, "cas",
+            pickOutputShader(outputStages, cas_frag, cas_hdr_frag, cas_lut_frag, cas_lut_hdr_frag),
+            pickOutputShader(outputStages, cas_fp16_frag, cas_fp16_hdr_frag, cas_fp16_lut_frag, cas_fp16_lut_hdr_frag),
+            &m_usesFp16));
         this->pushConstantSize = 0;
 
         ColorSpaceMode csm = getColorSpaceMode(format, colorSpace);

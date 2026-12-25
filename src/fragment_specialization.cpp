@@ -2,7 +2,7 @@
 
 #include "config.hpp"
 #include "format.hpp"
-#include "hdr_output.hpp"
+#include "output_stages.hpp"
 
 namespace vkBasalt
 {
@@ -27,7 +27,7 @@ namespace vkBasalt
         VkFormat format,
         VkExtent2D imageExtent,
         Config* pConfig,
-        const HdrOutput* hdrOutput)
+        const OutputStages& stages)
     {
         if (pInfo) {
             const auto* data = static_cast<const uint8_t*>(pInfo->pData);
@@ -42,7 +42,12 @@ namespace vkBasalt
         addUnlessPresent(65529, &pixelHeight, sizeof(pixelHeight));
         addUnlessPresent(65530, &fastPq, sizeof(fastPq));
 
-        if (hdrOutput) {
+        if (stages.lut) {
+            const int32_t lutSize = stages.lut->size();
+            addUnlessPresent(65523, &lutSize, sizeof(lutSize));
+        }
+
+        if (const HdrOutput* hdrOutput = stages.hdr.get()) {
             const int32_t toneMapper = hdrOutput->toneMapperMode();
             const int32_t highlights = hdrOutput->expandsHighlights() ? 1 : 0;
             addUnlessPresent(65532, &toneMapper, sizeof(toneMapper));

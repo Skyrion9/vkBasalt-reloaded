@@ -15,11 +15,10 @@ namespace vkBasalt
             std::vector<VkImage> inputImages,
             std::vector<VkImage> outputImages,
             Config* pConfig,
-            VkColorSpaceKHR colorSpace     = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
-            std::shared_ptr<HdrOutput> hdr = nullptr);
+            VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            OutputStages stages        = {});
 
         ~ClarityRcasEffect() override;
-
 
         // Override to update UBO every frame
         void updateEffect(uint32_t imageIndex) override;

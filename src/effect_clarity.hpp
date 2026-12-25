@@ -14,11 +14,10 @@ namespace vkBasalt
             std::vector<VkImage> inputImages,
             std::vector<VkImage> outputImages,
             Config* pConfig,
-            VkColorSpaceKHR colorSpace     = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
-            std::shared_ptr<HdrOutput> hdr = nullptr);
+            VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            OutputStages stages        = {});
 
         ~ClarityEffect() override;
-
 
         // Declarative parameter interface
         std::string getName() const override { return "clarity"; }

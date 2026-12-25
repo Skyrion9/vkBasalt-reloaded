@@ -112,6 +112,8 @@ namespace vkBasalt
         void invalidateScopeTextures();
         void setConfigDebounced(const std::string& key, const std::string& value, bool perGame);
         void setConfigImmediate(const std::string& key, const std::string& value, bool perGame);
+        // Writes the live values of effect into the config, for saving. effect may be null.
+        void storeParamsInConfig(const Effect* effect);
         void resetParamToConfig(const EffectParamDesc& p, bool perGame, Effect* effect = nullptr);
         void drawAdaptiveSlider(
             const char* id,

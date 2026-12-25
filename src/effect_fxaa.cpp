@@ -31,12 +31,13 @@ namespace vkBasalt
         std::vector<VkImage> outputImages,
         Config* pConfig,
         VkColorSpaceKHR colorSpace,
-        std::shared_ptr<HdrOutput> hdr)
+        OutputStages stages)
     {
-        hdrOutput = std::move(hdr);
+        outputStages = std::move(stages);
 
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
-        fragmentCode = decompressShaderCached(hdrOutput ? fxaa_hdr_frag : fxaa_frag);
+        fragmentCode = decompressShaderCached(
+            pickOutputShader(outputStages, fxaa_frag, fxaa_hdr_frag, fxaa_lut_frag, fxaa_lut_hdr_frag));
 
         // Prevent the pipeline layout from allocating a push constant range, tells SimpleEffect::applyEffect to skip the CmdPushConstants API call.
         this->pushConstantSize = 0;

@@ -1,4 +1,5 @@
 #include "imgui_overlay.hpp"
+#include "effect_chain.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -68,6 +69,15 @@ namespace vkBasalt
             m_pConfig->saveGlobal();
         }
         m_hasUnsavedChanges = true;
+    }
+
+    void ImGuiOverlay::storeParamsInConfig(const Effect* effect)
+    {
+        if (!effect) return;
+        for (const auto& p : effect->getParamDescs()) {
+            if (p.type == ParamType::Combo) continue;
+            m_pConfig->setOption(p.key, doubleToConfigString(effect->getParam(p.key)));
+        }
     }
 
     void ImGuiOverlay::resetParamToConfig(const EffectParamDesc& p, bool perGame, Effect* effect)
@@ -540,17 +550,7 @@ namespace vkBasalt
                 // Resolve selected effect by name from the full cached list (includes inactive effects)
                 if (m_pSwapchain && m_selectedEffectIndex < m_cachedAllEffects.size()) {
                     std::string selectedName = m_cachedAllEffects[m_selectedEffectIndex];
-                    for (auto& eff : m_pSwapchain->effects) {
-                        if (eff->getName() == selectedName) {
-                            const auto& params = eff->getParamDescs();
-                            for (const auto& p : params) {
-                                if (p.type == ParamType::Combo) continue;
-                                double val = eff->getParam(p.key);
-                                m_pConfig->setOption(p.key, doubleToConfigString(val));
-                            }
-                            break;
-                        }
-                    }
+                    storeParamsInConfig(findEffect(*m_pSwapchain, selectedName));
                 }
                 m_pConfig->savePerGame();
                 m_hasUnsavedChanges = false;

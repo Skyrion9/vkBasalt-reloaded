@@ -1,4 +1,5 @@
 #include "imgui_overlay.hpp"
+#include "effect_chain.hpp"
 #include "imgui_widgets.hpp"
 #include "overlay_manager.hpp"
 #include "logical_swapchain.hpp"
@@ -444,12 +445,7 @@ namespace vkBasalt
         }
 
         // Find the live effect object
-        Effect* selectedEffect = nullptr;
-        for (auto& eff : m_pSwapchain->effects)
-            if (eff->getName() == selectedName) {
-                selectedEffect = eff.get();
-                break;
-            }
+        Effect* selectedEffect = findEffect(*m_pSwapchain, selectedName);
 
         // Clear stale UI cache after a preset-triggered reload has recreated the effect, put here as reload happens between frames.
         if (m_pendingCacheClear) {

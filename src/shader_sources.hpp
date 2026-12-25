@@ -7,6 +7,7 @@ namespace vkBasalt
 {
     struct LogicalDevice;
     class Config;
+    struct OutputStages;
 
     // Effects that ship an FP16 shader variant (shader_fp16_src in src/shader/meson.build).
     bool effectHasFp16Variant(const std::string& effectName);
@@ -28,6 +29,14 @@ namespace vkBasalt
         const CompressedShader& fp32,
         const CompressedShader& fp16,
         bool* usesFp16 = nullptr);
+
+    // Picks the variant of a shader that does the given output stages itself (see hdr_output_begin.h).
+    const CompressedShader& pickOutputShader(
+        const OutputStages& stages,
+        const CompressedShader& plain,
+        const CompressedShader& hdr,
+        const CompressedShader& lut,
+        const CompressedShader& lutHdr);
 
     // Forces the variant of effects created on this thread while alive (Fp16Benchmark builds one effect per
     // variant). Thread local, so a chain built on another thread at the same time is unaffected.
@@ -82,4 +91,28 @@ namespace vkBasalt
     extern const CompressedShader auto_hdr_accumulate_comp;
     extern const CompressedShader auto_hdr_reduce_comp;
     extern const CompressedShader hdr_debug_pattern_comp;
+    extern const CompressedShader cas_lut_frag;
+    extern const CompressedShader cas_lut_hdr_frag;
+    extern const CompressedShader cas_fp16_lut_frag;
+    extern const CompressedShader cas_fp16_lut_hdr_frag;
+    extern const CompressedShader clarity_lut_frag;
+    extern const CompressedShader clarity_lut_hdr_frag;
+    extern const CompressedShader clarity_fp16_lut_frag;
+    extern const CompressedShader clarity_fp16_lut_hdr_frag;
+    extern const CompressedShader clarityrcas_lut_frag;
+    extern const CompressedShader clarityrcas_lut_hdr_frag;
+    extern const CompressedShader clarityrcas_fp16_lut_frag;
+    extern const CompressedShader clarityrcas_fp16_lut_hdr_frag;
+    extern const CompressedShader crystalclear_lut_frag;
+    extern const CompressedShader crystalclear_lut_hdr_frag;
+    extern const CompressedShader crystalclear_fp16_lut_frag;
+    extern const CompressedShader crystalclear_fp16_lut_hdr_frag;
+    extern const CompressedShader deband_lut_frag;
+    extern const CompressedShader deband_lut_hdr_frag;
+    extern const CompressedShader dls_lut_frag;
+    extern const CompressedShader dls_lut_hdr_frag;
+    extern const CompressedShader fxaa_lut_frag;
+    extern const CompressedShader fxaa_lut_hdr_frag;
+    extern const CompressedShader smaa_neighbor_lut_frag;
+    extern const CompressedShader smaa_neighbor_lut_hdr_frag;
 } // namespace vkBasalt

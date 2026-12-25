@@ -149,7 +149,7 @@ namespace vkBasalt
         pVertexSpecInfo   = nullptr;
         pFragmentSpecInfo = &m_specInfo;
 
-        hdrOutput = std::make_shared<HdrOutput>(HdrOutput::Info{
+        outputStages.hdr = std::make_shared<HdrOutput>(HdrOutput::Info{
             .pLogicalDevice   = pLogicalDevice,
             .pConfig          = pConfig,
             .sourceFormat     = sourceFormat,

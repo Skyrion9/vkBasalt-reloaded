@@ -6,10 +6,12 @@
 # broken pixels, no validation errors. With REFERENCE_BUILD_DIR all captures are also compared with that build, which needs
 # the picture hook too.
 #
+# Also checks that every effect with a LUT right after it looks the same whether its own shader does the lookup or not (lutMerge).
+#
 # Runs headless with a throwaway HOME, on KWin or else on Xvfb (VKBASALT_TEST_WSI=x11|wayland). Needs -Dtools=true.
 # VKBASALT_TEST_OUT=DIR keeps logs and captures. VKBASALT_TEST_EFFECTS="cas smaa" and VKBASALT_TEST_PICTURES="flat_red"
 # limit the run. VKBASALT_TEST_MAX_CODES: allowed difference from the reference build (default 1). CMAA2 is
-# not deterministic, there 0.1 % of the pixels may differ more. VKBASALT_TEST_JOBS: how many cases run at once, each on its own
+# not deterministic, there 0.1 % of the pixels may differ more. VKBASALT_TEST_LUT_EFFECTS limits the LUT check, empty skips it. VKBASALT_TEST_JOBS: how many cases run at once, each on its own
 # display, see tools/test_shards.sh.
 set -uo pipefail
 
@@ -53,8 +55,9 @@ run() {
     local layer="$1" dir="$2" effect="$3" space="$4" picture="$5" pid _
     rm -rf "$dir"
     mkdir -p "$dir/home/.config/vkBasalt-reloaded" "$dir/shot"
-    printf 'effects=%s\nenableOnLaunch=true\nautoHdr=false\nfp16AutoTest=off\nscreenshotFormat=exr\nscreenshotPath=%s\n%b' \
-        "$effect" "$dir/shot" "$NEUTRAL" > "$dir/home/.config/vkBasalt-reloaded/vkBasalt-reloaded.conf"
+    # A sixth argument is added to the config
+    printf 'effects=%s\nenableOnLaunch=true\nautoHdr=false\nfp16AutoTest=off\nscreenshotFormat=exr\nscreenshotPath=%s\n%b%b' \
+        "$effect" "$dir/shot" "$NEUTRAL" "${6:-}" > "$dir/home/.config/vkBasalt-reloaded/vkBasalt-reloaded.conf"
     printf 'khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG\nkhronos_validation.report_flags = error,warn\nkhronos_validation.log_filename = %s\n' \
         "$dir/validation.log" > "$dir/settings.txt"
     local envs=(
@@ -141,6 +144,49 @@ for effect in "${EFFECTS[@]}"; do
         done
     done
     echo "  $effect done"
+done
+
+# The LUT mixes and bends the channels without clipping, so swapped axes, a wrong size or a missing lookup show up. In a pass of
+# its own it gets the effect's result rounded to 8 bits, merged it does not, so a few codes of difference are right.
+LUT="$WORK/test.cube" LUT_MAX_CODES=2
+awk 'BEGIN {
+    n = 17
+    print "LUT_3D_SIZE " n
+    for (b = 0; b < n; b++) for (g = 0; g < n; g++) for (r = 0; r < n; r++) {
+        x = r / (n - 1); y = g / (n - 1); z = b / (n - 1)
+        printf "%.6f %.6f %.6f\n", 0.7 * x + 0.3 * y, 0.05 + 0.85 * y * (1.2 - 0.2 * y), 0.9 * z + 0.1 * x
+    }
+}' > "$LUT"
+read -ra LUT_EFFECTS <<< "${VKBASALT_TEST_LUT_EFFECTS-fxaa smaa cas dls deband clarity clarityrcas crystalclear}"
+for effect in "${LUT_EFFECTS[@]}"; do
+    for space in sdr pq; do
+        for picture in "${PICTURES[@]}"; do
+            [[ "$picture" != flat_* ]] || continue # the others contain the same colors
+            my_case || continue
+            name="${effect}_lut_${space}_$picture"
+            problem=""
+            for merge in true false; do
+                dir="$OUT/lut_merge_$merge/$name"
+                run new "$dir" "$effect:lut" "$space" "$WORK/${space}_$picture" "lutFile=$LUT\nlutMerge=$merge\n"
+                problem="$(run_problem "$dir" "$effect")"
+                [ -z "$problem" ] || break
+                merged=false
+                ! grep -q "created $effect effect (applies the LUT)" "$dir/log.txt" || merged=true
+                [ "$merged" = "$merge" ] || { problem="lutMerge=$merge but merged = $merged"; break; }
+            done
+            if [ -z "$problem" ]; then
+                problem="$("$DIFF" "$OUT/lut_merge_false/$name/after.exr" "$OUT/lut_merge_true/$name/after.exr" \
+                    --max-code-diff "$LUT_MAX_CODES")" && problem=""
+            fi
+            if [ -z "$problem" ]; then
+                PASSED=$((PASSED + 1))
+            else
+                FAILED=$((FAILED + 1))
+                echo "❌ $name: $problem"
+            fi
+        done
+    done
+    echo "  $effect with lut done"
 done
 
 finish_cases Pictures

@@ -3,6 +3,7 @@
 #include "config.hpp"
 #include "logical_device.hpp"
 #include "logger.hpp"
+#include "output_stages.hpp"
 
 #include <cstdlib>
 
@@ -48,6 +49,30 @@
 #include "auto_hdr_accumulate.comp.h"
 #include "auto_hdr_reduce.comp.h"
 #include "hdr_debug_pattern.comp.h"
+#include "cas_lut.frag.h"
+#include "cas_lut_hdr.frag.h"
+#include "cas_fp16_lut.frag.h"
+#include "cas_fp16_lut_hdr.frag.h"
+#include "clarity_lut.frag.h"
+#include "clarity_lut_hdr.frag.h"
+#include "clarity_fp16_lut.frag.h"
+#include "clarity_fp16_lut_hdr.frag.h"
+#include "clarityrcas_lut.frag.h"
+#include "clarityrcas_lut_hdr.frag.h"
+#include "clarityrcas_fp16_lut.frag.h"
+#include "clarityrcas_fp16_lut_hdr.frag.h"
+#include "crystalclear_lut.frag.h"
+#include "crystalclear_lut_hdr.frag.h"
+#include "crystalclear_fp16_lut.frag.h"
+#include "crystalclear_fp16_lut_hdr.frag.h"
+#include "deband_lut.frag.h"
+#include "deband_lut_hdr.frag.h"
+#include "dls_lut.frag.h"
+#include "dls_lut_hdr.frag.h"
+#include "fxaa_lut.frag.h"
+#include "fxaa_lut_hdr.frag.h"
+#include "smaa_neighbor_lut.frag.h"
+#include "smaa_neighbor_lut_hdr.frag.h"
 
 namespace vkBasalt
 {
@@ -202,6 +227,35 @@ namespace vkBasalt
         .compressedSize = sizeof(hdr_debug_pattern_comp_zst),
         .originalSize   = hdr_debug_pattern_comp_spirv_size};
 
+#define SHADER(name) \
+    const CompressedShader name = { \
+        .data = name##_zst, .compressedSize = sizeof(name##_zst), .originalSize = name##_spirv_size}
+    SHADER(cas_lut_frag);
+    SHADER(cas_lut_hdr_frag);
+    SHADER(cas_fp16_lut_frag);
+    SHADER(cas_fp16_lut_hdr_frag);
+    SHADER(clarity_lut_frag);
+    SHADER(clarity_lut_hdr_frag);
+    SHADER(clarity_fp16_lut_frag);
+    SHADER(clarity_fp16_lut_hdr_frag);
+    SHADER(clarityrcas_lut_frag);
+    SHADER(clarityrcas_lut_hdr_frag);
+    SHADER(clarityrcas_fp16_lut_frag);
+    SHADER(clarityrcas_fp16_lut_hdr_frag);
+    SHADER(crystalclear_lut_frag);
+    SHADER(crystalclear_lut_hdr_frag);
+    SHADER(crystalclear_fp16_lut_frag);
+    SHADER(crystalclear_fp16_lut_hdr_frag);
+    SHADER(deband_lut_frag);
+    SHADER(deband_lut_hdr_frag);
+    SHADER(dls_lut_frag);
+    SHADER(dls_lut_hdr_frag);
+    SHADER(fxaa_lut_frag);
+    SHADER(fxaa_lut_hdr_frag);
+    SHADER(smaa_neighbor_lut_frag);
+    SHADER(smaa_neighbor_lut_hdr_frag);
+#undef SHADER
+
     namespace
     {
         // -1 = none, 0 = force FP32, 1 = force FP16
@@ -253,6 +307,17 @@ namespace vkBasalt
         if (isOnValue(perEffect)) return true;
         if (isOffValue(perEffect)) return false;
         return prefersFp16(pLogicalDevice, pConfig);
+    }
+
+    const CompressedShader& pickOutputShader(
+        const OutputStages& stages,
+        const CompressedShader& plain,
+        const CompressedShader& hdr,
+        const CompressedShader& lut,
+        const CompressedShader& lutHdr)
+    {
+        if (stages.lut) return stages.hdr ? lutHdr : lut;
+        return stages.hdr ? hdr : plain;
     }
 
     const CompressedShader& pickFp16Shader(

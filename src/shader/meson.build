@@ -49,6 +49,19 @@ shader_hdr_src = [
     'smaa_neighbor.frag.glsl',
 ]
 
+# Shaders that also get variants doing the color lookup of a LUT effect right after them (VKB_LUT_OUTPUT, see lut_output.h).
+# Each must be in shader_hdr_src too, which gives it one with both.
+shader_lut_src = [
+    'cas.frag.glsl',
+    'clarity.frag.glsl',
+    'clarityrcas.frag.glsl',
+    'crystalclear.frag.glsl',
+    'deband.frag.glsl',
+    'dls.frag.glsl',
+    'fxaa.frag.glsl',
+    'smaa_neighbor.frag.glsl',
+]
+
 # 1. Find the required external programs
 glsl_compiler   = find_program('glslang', 'glslangValidator')
 spirv_optimizer = find_program('spirv-opt')
@@ -85,7 +98,7 @@ message('Shader SPIR-V target environment: ' + spirv_target)
 # 3. Common includes that shaders depend on. Ensure rebuilds on changes.
 shader_includes = files(
     'cmaa2_common.glsl',
-    'color_space.h', 'hdr_output.h', 'hdr_output_begin.h', 'hdr_output_end.h',
+    'color_space.h', 'hdr_output.h', 'hdr_output_begin.h', 'hdr_output_end.h', 'lut_output.h',
     'filter_math.h',
     'precision16.h',
     'smaa_settings.h',
@@ -108,6 +121,12 @@ foreach shader : shader_hdr_src
     if shader in shader_fp16_src
         shader_h_names += parts[0] + '_fp16_hdr.' + parts[1] + '.h'
     endif
+endforeach
+foreach shader : shader_lut_src
+    parts = shader.split('.')
+    foreach variant : (shader in shader_fp16_src) ? ['_lut', '_lut_hdr', '_fp16_lut', '_fp16_lut_hdr'] : ['_lut', '_lut_hdr']
+        shader_h_names += parts[0] + variant + '.' + parts[1] + '.h'
+    endforeach
 endforeach
 shader_outputs = shader_h_names + ['shader_dict.h']
 
@@ -139,6 +158,7 @@ shader_include = custom_target('shader_headers',
         '@OUTDIR@',
         ','.join(shader_fp16_src),
         ','.join(shader_hdr_src),
+        ','.join(shader_lut_src),
         '@INPUT@'
     ],
     depend_files : shader_includes,

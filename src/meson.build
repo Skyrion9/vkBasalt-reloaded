@@ -74,6 +74,7 @@ vkBasalt_src = [
     'logger.cpp',
     'logical_swapchain.cpp',
     'lut_cube.cpp',
+    'lut_stage.cpp',
     'memory.cpp',
     'renderpass.cpp',
     'reshade_uniforms.cpp',

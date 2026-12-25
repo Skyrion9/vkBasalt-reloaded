@@ -12,7 +12,7 @@
 
 #include "effect.hpp"
 #include "config.hpp"
-#include "hdr_output.hpp"
+#include "output_stages.hpp"
 #include "logical_device.hpp"
 
 namespace vkBasalt
@@ -27,8 +27,8 @@ namespace vkBasalt
             const std::vector<VkImage>& inputImages,
             const std::vector<VkImage>& outputImages,
             Config* pConfig,
-            VkColorSpaceKHR colorSpace     = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
-            std::shared_ptr<HdrOutput> hdr = nullptr);
+            VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            OutputStages stages        = {});
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
         ~SmaaEffect() override;
         // The input release barrier returns it to PRESENT_SRC when first in the chain
@@ -41,12 +41,13 @@ namespace vkBasalt
 
         void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) override
         {
-            if (hdrOutput) hdrOutput->update(swapchain, imageIndex);
+            if (outputStages.hdr) outputStages.hdr->update(swapchain, imageIndex);
         }
-        const HdrOutput* getHdrOutput() const override { return hdrOutput.get(); }
+        const HdrOutput* getHdrOutput() const override { return outputStages.hdr.get(); }
+        Effect* getMergedEffect() const override { return outputStages.lut.get(); }
 
     private:
-        std::shared_ptr<HdrOutput> hdrOutput; // set when the last pass writes the HDR swapchain itself
+        OutputStages outputStages; // done by the last pass
 
         struct SmaaOptions
         {

@@ -32,15 +32,19 @@ namespace vkBasalt
         std::vector<VkImage> outputImages,
         Config* pConfig,
         VkColorSpaceKHR colorSpace,
-        std::shared_ptr<HdrOutput> hdr)
+        OutputStages stages)
     {
-        hdrOutput = std::move(hdr);
+        outputStages = std::move(stages);
 
         Logger::debug("in creating ClarityEffect");
         vertexCode             = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode           = decompressShaderCached(pickFp16Shader(
-            pLogicalDevice, pConfig, "clarity", hdrOutput ? clarity_hdr_frag : clarity_frag,
-            hdrOutput ? clarity_fp16_hdr_frag : clarity_fp16_frag, &m_usesFp16));
+            pLogicalDevice, pConfig, "clarity",
+            pickOutputShader(outputStages, clarity_frag, clarity_hdr_frag, clarity_lut_frag, clarity_lut_hdr_frag),
+            pickOutputShader(
+                outputStages, clarity_fp16_frag, clarity_fp16_hdr_frag, clarity_fp16_lut_frag,
+                clarity_fp16_lut_hdr_frag),
+            &m_usesFp16));
         this->pushConstantSize = 0;
 
         ColorSpaceMode csm = getColorSpaceMode(format, colorSpace);

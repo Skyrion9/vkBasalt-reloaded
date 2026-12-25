@@ -74,6 +74,8 @@ namespace vkBasalt
         virtual void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) {}
         // Set when this effect writes the HDR output
         virtual const HdrOutput* getHdrOutput() const { return nullptr; }
+        // The effect whose work this one does in its own shader (LutStage), so it has no entry of its own in the chain
+        virtual Effect* getMergedEffect() const { return nullptr; }
 
         // Gets current live value of a parameter by key.
         virtual double getParam(const std::string& key) const

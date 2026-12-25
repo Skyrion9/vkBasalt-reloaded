@@ -11,7 +11,7 @@
 
 #include "effect.hpp"
 #include "config.hpp"
-#include "hdr_output.hpp"
+#include "output_stages.hpp"
 
 #include "logical_device.hpp"
 
@@ -52,9 +52,10 @@ namespace vkBasalt
 
         void updateHdrMetadata(VkSwapchainKHR swapchain, uint32_t imageIndex) override
         {
-            if (hdrOutput) hdrOutput->update(swapchain, imageIndex);
+            if (outputStages.hdr) outputStages.hdr->update(swapchain, imageIndex);
         }
-        const HdrOutput* getHdrOutput() const override { return hdrOutput.get(); }
+        const HdrOutput* getHdrOutput() const override { return outputStages.hdr.get(); }
+        Effect* getMergedEffect() const override { return outputStages.lut.get(); }
 
     protected:
         LogicalDevice* pLogicalDevice{};
@@ -106,12 +107,13 @@ namespace vkBasalt
         // Pre-computed push constants for basic texel sizes
         SimplePushConstants pushConstants = {};
 
-        // Set before init() when this effect writes the HDR swapchain itself. init() then uses its format for the output,
-        // passes the tone mapper as specialization constant 65532 and adds the metrics as the last descriptor set.
-        std::shared_ptr<HdrOutput> hdrOutput;
+        // Set before init(). With an HDR stage this effect writes the HDR swapchain itself, init() then uses its format for the
+        // output. init() also passes the specialization constants of the stages and adds their descriptor sets as the last ones.
+        OutputStages outputStages;
         // For effects whose input has another format than their output. Set before init, UNDEFINED = init's format
         VkFormat inputViewFormatOverride = VK_FORMAT_UNDEFINED;
-        uint32_t hdrMetricsSetIndex = 0;
+        uint32_t lutSetIndex             = 0;
+        uint32_t hdrMetricsSetIndex      = 0;
 
         // subclasses can put DescriptorSets in here, but the first one will be the input image descriptorSet
         std::vector<VkDescriptorSetLayout> descriptorSetLayouts;
