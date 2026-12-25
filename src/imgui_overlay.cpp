@@ -75,7 +75,8 @@ namespace vkBasalt
     {
         if (!effect) return;
         for (const auto& p : effect->getParamDescs()) {
-            if (p.type == ParamType::Combo) continue;
+            // These are text in the config, which already has them. getParam only knows numbers.
+            if (p.type == ParamType::Combo || p.type == ParamType::FilePath) continue;
             m_pConfig->setOption(p.key, doubleToConfigString(effect->getParam(p.key)));
         }
     }
@@ -558,6 +559,7 @@ namespace vkBasalt
                 m_showCloseWarning  = false;
                 g_triggerSoftReload = true;
             }
+            logTestWidget("Save & Apply");
             ImGui::SameLine();
             ImGui::BeginDisabled(!m_hasUnsavedChanges);
             if (ImGui::Button("Revert Changes")) {

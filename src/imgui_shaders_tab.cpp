@@ -1,4 +1,5 @@
 #include "imgui_overlay.hpp"
+#include "test_hooks.hpp"
 #include "effect_chain.hpp"
 #include "imgui_widgets.hpp"
 #include "overlay_manager.hpp"
@@ -355,6 +356,7 @@ namespace vkBasalt
                 m_selectedEffectIndex = allIdx;
                 m_selectedEffectName  = chainList[ci];
             }
+            logTestWidget(chainList[ci].c_str());
 
             // Up arrow
             ImGui::SameLine(0, spacing);
@@ -473,6 +475,7 @@ namespace vkBasalt
             return;
         }
 
+        logTestText("Parameters", selectedName.c_str());
         drawFp16EffectControl(selectedEffect);
 
         const auto& params = selectedEffect->getParamDescs();

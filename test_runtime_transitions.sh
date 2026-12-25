@@ -563,6 +563,16 @@ mkdir -p "$SHOTS"
 # Keys may only ever go to our own Xvfb, never to the desktop. Wayland offers no way to press keys.
 if [ -n "$HEADLESS_X_DISPLAY" ] && [ "$DISPLAY" = ":$HEADLESS_X_DISPLAY" ] && command -v xdotool xset > /dev/null; then
     xset r off # a repeating key would switch several tabs
+    # A merged LUT has no pass, the overlay still has to find its settings, and saving them must keep the path
+    printf 'LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n' > "$SHOTS/test.cube"
+    run_stage "Interactive merged LUT" "effects=cas:lut\nlutFile=$SHOTS/test.cube\nautoHdr=false\nenableOnLaunch=true" "cas"
+    press_keys "Overlay open for the LUT" "Overlay state is now: OPEN" Home
+    click_widget "lut" "Test text: Parameters: lut"
+    click_widget "Save & Apply" "wrote CommandBuffers"
+    # The path is in the global config, so the game's own one must not get another. Saving once wrote the number 0 there.
+    check "Merged LUT: saving keeps the file" awk '/^lutFile/ { bad = 1 } END { exit bad }' "$PER_GAME_CONF"
+    press_keys "Overlay closed after the LUT" "Overlay state is now: CLOSED" Home
+    rm -f "$PER_GAME_CONF"
     # Two effects, so that the empty chain below recreates the smaller pool and gets into passthrough without waiting
     run_stage "Interactive FXAA + CAS" "effects=fxaa:cas\nautoHdr=false\nscreenshotPath=$SHOTS\nenableOnLaunch=true" "fxaa cas"
     press_keys "Effects off" "effects disabled" Insert
