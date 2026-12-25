@@ -216,9 +216,10 @@ namespace vkBasalt
         createShaderModule(pLogicalDevice, smaa_blend_frag, &blendFragmentModule);
         createShaderModule(
             pLogicalDevice,
-            pickOutputShader(
-                outputStages, smaa_neighbor_frag, smaa_neighbor_hdr_frag, smaa_neighbor_lut_frag,
-                smaa_neighbor_lut_hdr_frag),
+            outputStages.clarity ? pickClarityShader(ClarityHost::Smaa, outputStages)
+                                 : pickOutputShader(
+                                       outputStages, smaa_neighbor_frag, smaa_neighbor_hdr_frag, smaa_neighbor_lut_frag,
+                                       smaa_neighbor_lut_hdr_frag),
             &neighborFragmentModule);
 
         renderPass = createRenderPass(pLogicalDevice, outputFormat, false, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);

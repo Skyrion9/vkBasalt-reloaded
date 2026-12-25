@@ -42,6 +42,7 @@ namespace vkBasalt
             bool supportsInPlace;    // effect may read and write the same image buffer (needs no second fake slice)
             bool supportsHdrOutput;  // effect has VKB_HDR_OUTPUT shader variants and accepts an HdrOutput
             bool supportsLutOutput;  // effect has VKB_LUT_OUTPUT shader variants and accepts a LutStage
+            bool supportsClarityOutput; // effect has VKB_CLARITY_OUTPUT shader variants and accepts a ClarityStage
         };
 
         const std::unordered_map<std::string, EffectFactoryInfo> builtinEffects = {
@@ -58,9 +59,10 @@ namespace vkBasalt
                      const OutputStages& stages) {
                       return std::make_shared<FxaaEffect>(dev, uf, ext, in, out, cfg, cs, stages);
                   },
-              .requiresStorageBit = false,
-              .supportsHdrOutput  = true,
-              .supportsLutOutput  = true}},
+              .requiresStorageBit    = false,
+              .supportsHdrOutput     = true,
+              .supportsLutOutput     = true,
+              .supportsClarityOutput = true}},
             {"cas",
              {.creator =
                   [](LogicalDevice* dev,
@@ -74,9 +76,10 @@ namespace vkBasalt
                      const OutputStages& stages) {
                       return std::make_shared<CasEffect>(dev, uf, ext, in, out, cfg, cs, stages);
                   },
-              .requiresStorageBit = false,
-              .supportsHdrOutput  = true,
-              .supportsLutOutput  = true}},
+              .requiresStorageBit    = false,
+              .supportsHdrOutput     = true,
+              .supportsLutOutput     = true,
+              .supportsClarityOutput = true}},
             {"deband",
              {.creator =
                   [](LogicalDevice* dev,
@@ -106,9 +109,10 @@ namespace vkBasalt
                      const OutputStages& stages) {
                       return std::make_shared<SmaaEffect>(dev, uf, ext, in, out, cfg, cs, stages);
                   },
-              .requiresStorageBit = false,
-              .supportsHdrOutput  = true,
-              .supportsLutOutput  = true}},
+              .requiresStorageBit    = false,
+              .supportsHdrOutput     = true,
+              .supportsLutOutput     = true,
+              .supportsClarityOutput = true}},
             {"lut",
              {.creator =
                   [](LogicalDevice* dev,
@@ -137,9 +141,10 @@ namespace vkBasalt
                      const OutputStages& stages) {
                       return std::make_shared<DlsEffect>(dev, uf, ext, in, out, cfg, cs, stages);
                   },
-              .requiresStorageBit = false,
-              .supportsHdrOutput  = true,
-              .supportsLutOutput  = true}},
+              .requiresStorageBit    = false,
+              .supportsHdrOutput     = true,
+              .supportsLutOutput     = true,
+              .supportsClarityOutput = true}},
             {"clarity",
              {.creator =
                   [](LogicalDevice* dev,
@@ -231,6 +236,12 @@ namespace vkBasalt
     {
         auto it = builtinEffects.find(name);
         return (it != builtinEffects.end()) ? it->second.supportsLutOutput : false;
+    }
+
+    bool effectSupportsClarityOutput(const std::string& name)
+    {
+        auto it = builtinEffects.find(name);
+        return (it != builtinEffects.end()) ? it->second.supportsClarityOutput : false;
     }
 
     std::shared_ptr<Effect> createBuiltinEffect(

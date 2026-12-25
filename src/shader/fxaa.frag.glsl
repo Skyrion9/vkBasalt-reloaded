@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : enable
 #include "color_space.h"
+#include "precision16.h"
 
 #define FXAA_QUALITY_PRESET 39
 #define FXAA_GLSL_130       1

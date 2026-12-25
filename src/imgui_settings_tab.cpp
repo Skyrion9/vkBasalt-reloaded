@@ -292,6 +292,24 @@ namespace vkBasalt
         drawFp16Settings();
         drawFastPqSetting();
 
+        ImGui::Text("Pass merging");
+        ImGui::Spacing();
+        bool approximateMerge = m_pConfig->getOption<bool>("approximateMerge", false);
+        if (ImGui::Checkbox("Approximate Merge", &approximateMerge)) {
+            setConfigImmediate("approximateMerge", approximateMerge ? "true" : "false", false);
+            g_triggerSoftReload = true; // the chain needs other shaders, and maybe fewer images
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip(
+                "Runs Clarity inside the effect right before it, when that is SMAA, FXAA, CAS or DLS.\n"
+                "Saves writing and reading a full screen image. The picture changes slightly, mostly at edges,\n"
+                "because Clarity then compares with the image before that effect.\n"
+                "LUT and HDR output are always merged where possible, that does not change the picture.");
+        }
+        logTestWidget("Approximate Merge");
+        ImGui::Spacing();
+        ImGui::Separator();
+
         ImGui::Text("Behavior");
         ImGui::Spacing();
 

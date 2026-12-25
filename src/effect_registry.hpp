@@ -18,7 +18,7 @@ namespace vkBasalt
 
     // Creates the built in effect called name, reading firstImages and writing secondImages (the same images when in
     // place). With an HDR stage (only when effectSupportsHdrOutput) it converts to HDR and writes HDR swapchain images,
-    // with a LUT stage (only when effectSupportsLutOutput) it applies the LUT to its result.
+    // with a Clarity stage (only when effectSupportsClarityOutput) it runs Clarity on its result, with a LUT stage (only when effectSupportsLutOutput) it applies the LUT to its result.
     // Returns nullptr when name is not a built in effect, so the caller can try a ReShade .fx of that name.
     std::shared_ptr<Effect> createBuiltinEffect(
         const std::string& name,
@@ -44,4 +44,7 @@ namespace vkBasalt
 
     // Whether the effect can do the color lookup of a LUT effect right after it in its own shader, saving the LUT's pass.
     bool effectSupportsLutOutput(const std::string& effectName);
+
+    // Whether the effect can run a Clarity effect right after it in its own shader, saving Clarity's pass (approximateMerge).
+    bool effectSupportsClarityOutput(const std::string& effectName);
 } // namespace vkBasalt

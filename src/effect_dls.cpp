@@ -37,7 +37,9 @@ namespace vkBasalt
 
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode = decompressShaderCached(
-            pickOutputShader(outputStages, dls_frag, dls_hdr_frag, dls_lut_frag, dls_lut_hdr_frag));
+            outputStages.clarity
+                ? pickClarityShader(ClarityHost::Dls, outputStages)
+                : pickOutputShader(outputStages, dls_frag, dls_hdr_frag, dls_lut_frag, dls_lut_hdr_frag));
 
         ColorSpaceMode csm = getColorSpaceMode(format, colorSpace);
 

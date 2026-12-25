@@ -21,7 +21,11 @@ namespace vkBasalt
 
         // Declarative parameter interface
         std::string getName() const override { return "clarity"; }
-        const std::vector<EffectParamDesc>& getParamDescs() const override;
+        const std::vector<EffectParamDesc>& getParamDescs() const override { return paramDescs(); }
+
+        // Also used by ClarityStage
+        static const std::vector<EffectParamDesc>& paramDescs();
+        static double paramDefault(Config* pConfig, const EffectParamDesc& p); // for a key that is not in the config
 
     private:
         struct ClaritySpecData

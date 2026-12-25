@@ -74,6 +74,38 @@
 #include "fxaa_lut_hdr.frag.h"
 #include "smaa_neighbor_lut.frag.h"
 #include "smaa_neighbor_lut_hdr.frag.h"
+#include "cas_clarity.frag.h"
+#include "cas_clarity_hdr.frag.h"
+#include "cas_clarity_lut.frag.h"
+#include "cas_clarity_lut_hdr.frag.h"
+#include "cas_fp16_clarity.frag.h"
+#include "cas_fp16_clarity_hdr.frag.h"
+#include "cas_fp16_clarity_lut.frag.h"
+#include "cas_fp16_clarity_lut_hdr.frag.h"
+#include "dls_clarity.frag.h"
+#include "dls_clarity_hdr.frag.h"
+#include "dls_clarity_lut.frag.h"
+#include "dls_clarity_lut_hdr.frag.h"
+#include "dls_fp16_clarity.frag.h"
+#include "dls_fp16_clarity_hdr.frag.h"
+#include "dls_fp16_clarity_lut.frag.h"
+#include "dls_fp16_clarity_lut_hdr.frag.h"
+#include "fxaa_clarity.frag.h"
+#include "fxaa_clarity_hdr.frag.h"
+#include "fxaa_clarity_lut.frag.h"
+#include "fxaa_clarity_lut_hdr.frag.h"
+#include "fxaa_fp16_clarity.frag.h"
+#include "fxaa_fp16_clarity_hdr.frag.h"
+#include "fxaa_fp16_clarity_lut.frag.h"
+#include "fxaa_fp16_clarity_lut_hdr.frag.h"
+#include "smaa_neighbor_clarity.frag.h"
+#include "smaa_neighbor_clarity_hdr.frag.h"
+#include "smaa_neighbor_clarity_lut.frag.h"
+#include "smaa_neighbor_clarity_lut_hdr.frag.h"
+#include "smaa_neighbor_fp16_clarity.frag.h"
+#include "smaa_neighbor_fp16_clarity_hdr.frag.h"
+#include "smaa_neighbor_fp16_clarity_lut.frag.h"
+#include "smaa_neighbor_fp16_clarity_lut_hdr.frag.h"
 
 namespace vkBasalt
 {
@@ -310,6 +342,49 @@ namespace vkBasalt
         if (isOffValue(perEffect)) return false;
         return prefersFp16(pLogicalDevice, pConfig);
     }
+
+#define CLARITY_SHADER(name) \
+    {.data = name##_zst, .compressedSize = sizeof(name##_zst), .originalSize = name##_spirv_size}
+    namespace
+    {
+        // The variants that also run Clarity: [effect][FP16][output stages: none, HDR, LUT, both]
+        const CompressedShader kClarityShaders[4][2][4] = {
+            {
+                {CLARITY_SHADER(cas_clarity_frag), CLARITY_SHADER(cas_clarity_hdr_frag),
+                 CLARITY_SHADER(cas_clarity_lut_frag), CLARITY_SHADER(cas_clarity_lut_hdr_frag)},
+                {CLARITY_SHADER(cas_fp16_clarity_frag), CLARITY_SHADER(cas_fp16_clarity_hdr_frag),
+                 CLARITY_SHADER(cas_fp16_clarity_lut_frag), CLARITY_SHADER(cas_fp16_clarity_lut_hdr_frag)},
+            },
+            {
+                {CLARITY_SHADER(dls_clarity_frag), CLARITY_SHADER(dls_clarity_hdr_frag),
+                 CLARITY_SHADER(dls_clarity_lut_frag), CLARITY_SHADER(dls_clarity_lut_hdr_frag)},
+                {CLARITY_SHADER(dls_fp16_clarity_frag), CLARITY_SHADER(dls_fp16_clarity_hdr_frag),
+                 CLARITY_SHADER(dls_fp16_clarity_lut_frag), CLARITY_SHADER(dls_fp16_clarity_lut_hdr_frag)},
+            },
+            {
+                {CLARITY_SHADER(fxaa_clarity_frag), CLARITY_SHADER(fxaa_clarity_hdr_frag),
+                 CLARITY_SHADER(fxaa_clarity_lut_frag), CLARITY_SHADER(fxaa_clarity_lut_hdr_frag)},
+                {CLARITY_SHADER(fxaa_fp16_clarity_frag), CLARITY_SHADER(fxaa_fp16_clarity_hdr_frag),
+                 CLARITY_SHADER(fxaa_fp16_clarity_lut_frag), CLARITY_SHADER(fxaa_fp16_clarity_lut_hdr_frag)},
+            },
+            {
+                {CLARITY_SHADER(smaa_neighbor_clarity_frag), CLARITY_SHADER(smaa_neighbor_clarity_hdr_frag),
+                 CLARITY_SHADER(smaa_neighbor_clarity_lut_frag), CLARITY_SHADER(smaa_neighbor_clarity_lut_hdr_frag)},
+                {CLARITY_SHADER(smaa_neighbor_fp16_clarity_frag), CLARITY_SHADER(smaa_neighbor_fp16_clarity_hdr_frag),
+                 CLARITY_SHADER(smaa_neighbor_fp16_clarity_lut_frag),
+                 CLARITY_SHADER(smaa_neighbor_fp16_clarity_lut_hdr_frag)},
+            },
+        };
+    } // namespace
+
+    const CompressedShader& pickClarityShader(ClarityHost host, const OutputStages& stages)
+    {
+        const bool fp16 = stages.clarity->usesFp16();
+        Logger::debug("shader variant: " + std::string(fp16 ? "fp16" : "fp32") + " for the merged clarity");
+        return kClarityShaders[static_cast<size_t>(host)][fp16 ? 1 : 0][(stages.lut ? 2 : 0) + (stages.hdr ? 1 : 0)];
+    }
+
+#undef CLARITY_SHADER
 
     const CompressedShader& pickOutputShader(
         const OutputStages& stages,

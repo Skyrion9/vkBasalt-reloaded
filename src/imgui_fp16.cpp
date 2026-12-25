@@ -2,6 +2,7 @@
 // and the global "prefer FP16" preference with its CrystalClear test (Settings tab).
 #include "imgui_overlay.hpp"
 
+#include "effect_chain.hpp"
 #include "config.hpp"
 #include "format.hpp"
 #include "fp16_benchmark.hpp"
@@ -99,8 +100,7 @@ namespace vkBasalt
             if (hist.size() >= kFp16Window) {
                 c.afterMs = median(hist);
                 c.done    = true;
-                for (const auto& e : m_pSwapchain->effects)
-                    if (e->getName() == c.effect) c.afterFp16 = e->usesFp16();
+                if (const Effect* e = findEffect(*m_pSwapchain, c.effect)) c.afterFp16 = e->usesFp16();
             }
         }
     }
@@ -158,8 +158,14 @@ namespace vkBasalt
                 envForcesVariant() ? " (forced by VKBASALT_FP16)" : "");
         }
 
+        const bool ownPass =
+            std::ranges::any_of(m_pSwapchain->effects, [&](const auto& e) { return e.get() == effect; });
+        if (!ownPass)
+            ImGui::TextDisabled(
+                "Merged into the effect before it (Settings: Approximate Merge), so it has no GPU time of its own.");
+
         const Fp16Compare& c = m_fp16Cmp;
-        if (supported && c.effect == name) {
+        if (ownPass && supported && c.effect == name) {
             const bool timingOn = m_pConfig->getOption<bool>("effectTiming", true);
             if (!timingOn || !m_pSwapchain->timingMain.active()) {
                 ImGui::TextDisabled("Turn on 'Per-effect timing' in the Stats tab to compare GPU time.");

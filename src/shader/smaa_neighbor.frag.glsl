@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "smaa_settings.h"
 #include "color_space.h"
+#include "precision16.h"
 
 layout(set = 0, binding = 0) uniform sampler2D colorImg;
 layout(set = 0, binding = 4) uniform sampler2D blendTex;
@@ -9,6 +10,7 @@ layout(set = 0, binding = 4) uniform sampler2D blendTex;
 layout(location = 0) out vec4 fragColor;
 layout(location = 0) in vec2 textureCoord;
 
+#define CLARITY_INPUT colorImg
 #include "hdr_output_begin.h"
 
 vec4 SMAADecodeFetch(vec4 raw)

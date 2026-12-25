@@ -37,7 +37,9 @@ namespace vkBasalt
 
         vertexCode   = decompressShaderCached(full_screen_triangle_vert);
         fragmentCode = decompressShaderCached(
-            pickOutputShader(outputStages, fxaa_frag, fxaa_hdr_frag, fxaa_lut_frag, fxaa_lut_hdr_frag));
+            outputStages.clarity
+                ? pickClarityShader(ClarityHost::Fxaa, outputStages)
+                : pickOutputShader(outputStages, fxaa_frag, fxaa_hdr_frag, fxaa_lut_frag, fxaa_lut_hdr_frag));
 
         // Prevent the pipeline layout from allocating a push constant range, tells SimpleEffect::applyEffect to skip the CmdPushConstants API call.
         this->pushConstantSize = 0;

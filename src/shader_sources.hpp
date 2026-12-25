@@ -38,6 +38,12 @@ namespace vkBasalt
         const CompressedShader& lut,
         const CompressedShader& lutHdr);
 
+    // The effects that can run a Clarity effect right after them, see effectSupportsClarityOutput. Order as in kClarityShaders
+    enum class ClarityHost { Cas, Dls, Fxaa, Smaa };
+
+    // Picks the variant of host's shader that runs stages.clarity and does the other output stages
+    const CompressedShader& pickClarityShader(ClarityHost host, const OutputStages& stages);
+
     // Forces the variant of effects created on this thread while alive (Fp16Benchmark builds one effect per
     // variant). Thread local, so a chain built on another thread at the same time is unaffected.
     class ScopedFp16Variant

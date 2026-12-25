@@ -64,34 +64,43 @@ namespace vkBasalt
     {
         for (const auto& effect : swapchain.effects) {
             if (effect->getName() == name) return effect.get();
-            Effect* merged = effect->getMergedEffect();
-            if (merged && merged->getName() == name) return merged;
+            for (size_t i = 0; Effect* merged = effect->getMergedEffect(i); i++)
+                if (merged->getName() == name) return merged;
         }
         return nullptr;
     }
 
     namespace
     {
-        // One pass of the chain: a configured effect, and whether its shader also does the lut that comes right after it
+        // One pass of the chain: a configured effect, and whether its shader also does the clarity and lut right after it
         struct ChainPass
         {
             std::string effect;
-            bool appliesLut = false;
+            bool appliesClarity = false;
+            bool appliesLut     = false;
         };
     } // namespace
 
     // A lut only changes each pixel on its own, so the effect before it can do the lookup at the end of its shader, which saves
     // writing and reading a full screen image. A lut before another effect stays a pass: effects read their neighbors too, each
     // of those reads would need a lookup.
+    // Clarity reads its neighbors too, but far away and for a wide blur only. With approximateMerge the effect before it runs it
+    // with those reads taken from its own input, so the picture changes slightly. That never costs an exact merge: behind a
+    // merged lut it stays a pass, and a lut behind it merges into the same shader.
     static std::vector<ChainPass> planPasses(Config* pConfig, const std::vector<std::string>& effectStrings)
     {
-        const bool mergeLut = pConfig->getOption<bool>("lutMerge", true);
+        const bool mergeLut     = pConfig->getOption<bool>("lutMerge", true);
+        const bool mergeClarity = pConfig->getOption<bool>("approximateMerge", false);
         std::vector<ChainPass> passes;
         passes.reserve(effectStrings.size());
         for (const std::string& name : effectStrings) {
             if (mergeLut && name == "lut" && !passes.empty() && !passes.back().appliesLut
                 && effectSupportsLutOutput(passes.back().effect)) {
                 passes.back().appliesLut = true;
+            } else if (
+                mergeClarity && name == "clarity" && !passes.empty() && !passes.back().appliesClarity
+                && !passes.back().appliesLut && effectSupportsClarityOutput(passes.back().effect)) {
+                passes.back().appliesClarity = true;
             } else {
                 passes.push_back({.effect = name});
             }
@@ -483,6 +492,8 @@ namespace vkBasalt
                 Logger::debug(std::to_string(secondImages.size()) + " images in secondImages");
 
                 OutputStages stages;
+                if (passes[i].appliesClarity)
+                    stages.clarity = std::make_shared<ClarityStage>(pLogicalDevice, pConfig, effectName);
                 if (passes[i].appliesLut) stages.lut = std::make_shared<LutStage>(pLogicalDevice, pConfig);
                 if (writesHdr) {
                     stages.hdr = std::make_shared<HdrOutput>(HdrOutput::Info{
@@ -507,6 +518,7 @@ namespace vkBasalt
                     if (writesHdr) mergedHdrEffect = effect.get();
                     Logger::debug(
                         "created " + effectName + " effect" + (isInPlace ? " (in-place)" : "")
+                        + (passes[i].appliesClarity ? " (applies Clarity)" : "")
                         + (passes[i].appliesLut ? " (applies the LUT)" : "") + (writesHdr ? " (converts to HDR)" : ""));
                 } else {
                     // ReShade fallback

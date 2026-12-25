@@ -11,7 +11,8 @@
 # Runs headless with a throwaway HOME, on KWin or else on Xvfb (VKBASALT_TEST_WSI=x11|wayland). Needs -Dtools=true.
 # VKBASALT_TEST_OUT=DIR keeps logs and captures. VKBASALT_TEST_EFFECTS="cas smaa" and VKBASALT_TEST_PICTURES="flat_red"
 # limit the run. VKBASALT_TEST_MAX_CODES: allowed difference from the reference build (default 1). CMAA2 is
-# not deterministic, there 0.1 % of the pixels may differ more. VKBASALT_TEST_LUT_EFFECTS limits the LUT check, empty skips it. VKBASALT_TEST_JOBS: how many cases run at once, each on its own
+# not deterministic, there 0.1 % of the pixels may differ more. VKBASALT_TEST_LUT_EFFECTS limits the LUT check, empty skips it,
+# VKBASALT_TEST_CLARITY_EFFECTS the same for merged Clarity. VKBASALT_TEST_JOBS: how many cases run at once, each on its own
 # display, see tools/test_shards.sh.
 set -uo pipefail
 
@@ -239,5 +240,44 @@ for settings in "0 1 1" "0.5 1 1" "0.75 1 0.5" "0.75 0.5 1"; do
     done
 done
 echo "  lut settings done"
+
+# Clarity inside the effect before it (approximateMerge) against a pass of its own. Its reads around the pixel then miss that effect,
+# so detailed pictures differ a bit. Flat colors must not.
+# At most 2 % of the pixels off by more than 4 codes. Without Clarity it would be more than that.
+CLARITY_MAX_CODES=4 CLARITY_MAX_DIFFERING=2
+read -ra CLARITY_EFFECTS <<< "${VKBASALT_TEST_CLARITY_EFFECTS-fxaa smaa cas dls}"
+for effect in "${CLARITY_EFFECTS[@]}"; do
+    for chain in "$effect:clarity" "$effect:clarity:lut"; do
+        for space in sdr pq; do
+            for picture in "${PICTURES[@]}"; do
+                my_case || continue
+                name="${chain//:/_}_${space}_$picture"
+                problem=""
+                for merge in true false; do
+                    dir="$OUT/clarity_merge_$merge/$name"
+                    run new "$dir" "$chain" "$space" "$WORK/${space}_$picture" "lutFile=$LUT\napproximateMerge=$merge\n"
+                    problem="$(run_problem "$dir" "$effect")"
+                    [ -z "$problem" ] || break
+                    merged=false
+                    ! grep -q "created $effect effect (applies Clarity)" "$dir/log.txt" || merged=true
+                    [ "$merged" = "$merge" ] || { problem="approximateMerge=$merge but merged = $merged"; break; }
+                done
+                limits=(--max-code-diff 2)
+                [[ "$picture" == flat_* ]] || limits=(--max-code-diff "$CLARITY_MAX_CODES" --max-differing "$CLARITY_MAX_DIFFERING")
+                if [ -z "$problem" ]; then
+                    problem="$("$DIFF" "$OUT/clarity_merge_false/$name/after.exr" "$OUT/clarity_merge_true/$name/after.exr" \
+                        "${limits[@]}")" && problem=""
+                fi
+                if [ -z "$problem" ]; then
+                    PASSED=$((PASSED + 1))
+                else
+                    FAILED=$((FAILED + 1))
+                    echo "❌ $name: $problem"
+                fi
+            done
+        done
+    done
+    echo "  $effect with merged clarity done"
+done
 
 finish_cases Pictures

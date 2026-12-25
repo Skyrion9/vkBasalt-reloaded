@@ -35,11 +35,17 @@ namespace vkBasalt
     {
         outputStages           = std::move(stages);
         vertexCode             = decompressShaderCached(full_screen_triangle_vert);
-        fragmentCode           = decompressShaderCached(pickFp16Shader(
-            pLogicalDevice, pConfig, "cas",
-            pickOutputShader(outputStages, cas_frag, cas_hdr_frag, cas_lut_frag, cas_lut_hdr_frag),
-            pickOutputShader(outputStages, cas_fp16_frag, cas_fp16_hdr_frag, cas_fp16_lut_frag, cas_fp16_lut_hdr_frag),
-            &m_usesFp16));
+        if (outputStages.clarity) {
+            fragmentCode = decompressShaderCached(pickClarityShader(ClarityHost::Cas, outputStages));
+            m_usesFp16   = outputStages.clarity->usesFp16();
+        } else {
+            fragmentCode = decompressShaderCached(pickFp16Shader(
+                pLogicalDevice, pConfig, "cas",
+                pickOutputShader(outputStages, cas_frag, cas_hdr_frag, cas_lut_frag, cas_lut_hdr_frag),
+                pickOutputShader(
+                    outputStages, cas_fp16_frag, cas_fp16_hdr_frag, cas_fp16_lut_frag, cas_fp16_lut_hdr_frag),
+                &m_usesFp16));
+        }
         this->pushConstantSize = 0;
 
         ColorSpaceMode csm = getColorSpaceMode(format, colorSpace);

@@ -14,7 +14,10 @@ FP16_LIST=",$6,"
 HDR_LIST=",$7,"
 # And for the ones that also do the color lookup of a LUT effect (VKB_LUT_OUTPUT): <name>[_fp16]_lut and <name>[_fp16]_lut_hdr.
 LUT_LIST=",$8,"
-shift 8
+# And for the ones that also run the Clarity effect after them (VKB_CLARITY_OUTPUT): <name>[_fp16]_clarity[_lut][_hdr], always
+# with both precisions.
+CLARITY_LIST=",$9,"
+shift 9
 
 GLSL_FILES=("$@")
 
@@ -123,6 +126,10 @@ for INPUT in "${GLSL_FILES[@]}"; do
     compile_variants "$INPUT" ""
     if [[ "$FP16_LIST" == *",$(basename "$INPUT"),"* ]]; then
         compile_variants "$INPUT" _fp16 -DVKB_FP16=1
+    fi
+    if [[ "$CLARITY_LIST" == *",$(basename "$INPUT"),"* ]]; then
+        compile_variants "$INPUT" _clarity -DVKB_CLARITY_OUTPUT=1
+        compile_variants "$INPUT" _fp16_clarity -DVKB_FP16=1 -DVKB_CLARITY_OUTPUT=1
     fi
 done
 

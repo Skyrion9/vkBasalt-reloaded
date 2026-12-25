@@ -22,14 +22,17 @@
 
 namespace vkBasalt
 {
-    // Name of effects[index] for display. An effect that also applies the LUT or does the SDR to HDR conversion says so,
+    // Name of effects[index] for display. An effect that also runs Clarity, applies the LUT or does the SDR to HDR conversion says so,
     // otherwise those would seem to be missing from the chain.
     static std::string effectLabel(const LogicalSwapchain& swapchain, size_t index)
     {
         const Effect* effect = swapchain.effects[index].get();
         std::string label    = effect->getName();
-        const Effect* merged = effect->getMergedEffect();
-        if (merged && merged->getName() != label) label += " + LUT (merged)";
+        for (size_t i = 0; const Effect* merged = effect->getMergedEffect(i); i++) {
+            const std::string name = merged->getName();
+            if (name == effect->getName()) continue; // LutEffect, its lookup is the pass itself
+            label += name == "clarity" ? " + Clarity (merged)" : " + LUT (merged)";
+        }
         if (effect == swapchain.nitCalibrationEffect && effect->getName() != "nitcalibration")
             label += " + HDR (merged)";
         return label;

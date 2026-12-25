@@ -491,6 +491,18 @@ check "Merged LUT: CAS applies it" grep -q "created cas effect (applies the LUT)
 run_stage "Separate LUT" "effects=cas:lut\nlutMerge=false\nautoHdr=false\nenableOnLaunch=true" "cas lut"
 run_stage "Merged LUT mid chain" "effects=smaa:lut:crystalclear\nautoHdr=false\nenableOnLaunch=true" "smaa crystalclear"
 run_stage "LUT first and last" "effects=lut:fxaa:lut\nautoHdr=false\nenableOnLaunch=true" "lut fxaa"
+
+# Approximate merge: clarity inside the effect before it, unless that would cost an exact merge
+run_stage "Clarity not merged by default" "effects=cas:clarity\nautoHdr=false\nenableOnLaunch=true" "cas clarity"
+for effect in fxaa smaa cas dls; do
+    run_stage "Clarity in $effect" "effects=$effect:clarity\napproximateMerge=true\nautoHdr=false\nenableOnLaunch=true" "$effect"
+    check "Clarity in $effect: merged" grep -q "created $effect effect (applies Clarity)" "$STDERR_LOG"
+done
+run_stage "Clarity and LUT in SMAA + HDR" "effects=smaa:clarity:lut\napproximateMerge=true\nautoHdr=true\nenableOnLaunch=true" "smaa"
+check "Clarity and LUT in SMAA" grep -q "created smaa effect (applies Clarity) (applies the LUT)" "$STDERR_LOG"
+run_stage "Clarity behind a merged LUT" "effects=cas:lut:clarity\napproximateMerge=true\nautoHdr=false\nenableOnLaunch=true" "cas clarity"
+run_stage "Clarity in the second effect" "effects=smaa:cas:clarity\napproximateMerge=true\nautoHdr=false\nenableOnLaunch=true" "smaa cas"
+run_stage "Clarity behind CMAA2" "effects=cmaa2:clarity\napproximateMerge=true\nautoHdr=false\nenableOnLaunch=true" "cmaa2 clarity"
 run_stage "Merged LUT + HDR + Scopes" "effects=crystalclear:lut\nautoHdr=true\nscopesEnabled=true\nenableOnLaunch=true" "crystalclear"
 
 echo "=== Scenario 7: HDR Calibration Modes ==="

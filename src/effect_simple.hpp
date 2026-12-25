@@ -55,7 +55,7 @@ namespace vkBasalt
             if (outputStages.hdr) outputStages.hdr->update(swapchain, imageIndex);
         }
         const HdrOutput* getHdrOutput() const override { return outputStages.hdr.get(); }
-        Effect* getMergedEffect() const override { return outputStages.lut.get(); }
+        Effect* getMergedEffect(size_t index) const override { return outputStages.mergedEffect(index); }
 
     protected:
         LogicalDevice* pLogicalDevice{};

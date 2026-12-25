@@ -55,8 +55,7 @@ namespace vkBasalt
         mapEntries.reserve(params.size() + 1);
 
         loadSpecParams(pConfig, params, &specData, mapEntries, m_paramValues, [&](const EffectParamDesc& p) {
-            return p.key == "clarityPixelOffset" ? legacyPixelOffset(pConfig, "clarityRadius", "clarityOffset", 2.0f)
-                                                 : p.defaultVal;
+            return paramDefault(pConfig, p);
         });
 
         mapEntries.push_back({.constantID = 9, .offset = offsetof(ClaritySpecData, step1_x), .size = sizeof(float)});
@@ -92,7 +91,13 @@ namespace vkBasalt
         // Base class SimpleEffect::~SimpleEffect() handles all the Vulkan resource cleanup.
     }
 
-    const std::vector<EffectParamDesc>& ClarityEffect::getParamDescs() const
+    double ClarityEffect::paramDefault(Config* pConfig, const EffectParamDesc& p)
+    {
+        return p.key == "clarityPixelOffset" ? legacyPixelOffset(pConfig, "clarityRadius", "clarityOffset", 2.0f)
+                                             : p.defaultVal;
+    }
+
+    const std::vector<EffectParamDesc>& ClarityEffect::paramDescs()
     {
         static const std::vector<EffectParamDesc> params = {
             {.key        = "clarityStrength",

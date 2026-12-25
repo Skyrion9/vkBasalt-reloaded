@@ -63,6 +63,15 @@ shader_lut_src = [
     'smaa_neighbor.frag.glsl',
 ]
 
+# Shaders that also get variants running the Clarity effect that comes right after them (VKB_CLARITY_OUTPUT, see clarity_filter.h),
+# each with FP32 and FP16 and with every combination of the two above. Each must be in shader_lut_src too.
+shader_clarity_src = [
+    'cas.frag.glsl',
+    'dls.frag.glsl',
+    'fxaa.frag.glsl',
+    'smaa_neighbor.frag.glsl',
+]
+
 # 1. Find the required external programs
 glsl_compiler   = find_program('glslang', 'glslangValidator')
 spirv_optimizer = find_program('spirv-opt')
@@ -100,7 +109,7 @@ message('Shader SPIR-V target environment: ' + spirv_target)
 shader_includes = files(
     'cmaa2_common.glsl',
     'color_space.h', 'hdr_output.h', 'hdr_output_begin.h', 'hdr_output_end.h', 'lut_output.h',
-    'filter_math.h',
+    'clarity_filter.h', 'filter_math.h',
     'precision16.h',
     'smaa_settings.h',
     'smaa.h',
@@ -127,6 +136,14 @@ foreach shader : shader_lut_src
     parts = shader.split('.')
     foreach variant : (shader in shader_fp16_src) ? ['_lut', '_lut_hdr', '_fp16_lut', '_fp16_lut_hdr'] : ['_lut', '_lut_hdr']
         shader_h_names += parts[0] + variant + '.' + parts[1] + '.h'
+    endforeach
+endforeach
+foreach shader : shader_clarity_src
+    parts = shader.split('.')
+    foreach precision : ['', '_fp16']
+        foreach variant : ['', '_hdr', '_lut', '_lut_hdr']
+            shader_h_names += parts[0] + precision + '_clarity' + variant + '.' + parts[1] + '.h'
+        endforeach
     endforeach
 endforeach
 shader_outputs = shader_h_names + ['shader_dict.h']
@@ -160,6 +177,7 @@ shader_include = custom_target('shader_headers',
         ','.join(shader_fp16_src),
         ','.join(shader_hdr_src),
         ','.join(shader_lut_src),
+        ','.join(shader_clarity_src),
         '@INPUT@'
     ],
     depend_files : shader_includes,

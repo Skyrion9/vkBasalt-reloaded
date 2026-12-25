@@ -1,6 +1,7 @@
 #include "fragment_specialization.hpp"
 
 #include "config.hpp"
+#include "effect_params.hpp"
 #include "format.hpp"
 #include "output_stages.hpp"
 
@@ -41,6 +42,30 @@ namespace vkBasalt
         addUnlessPresent(65528, &pixelWidth, sizeof(pixelWidth));
         addUnlessPresent(65529, &pixelHeight, sizeof(pixelHeight));
         addUnlessPresent(65530, &fastPq, sizeof(fastPq));
+
+        if (stages.clarity) {
+            constexpr uint32_t kIdBase = 65500; // CLARITY_ID_BASE in hdr_output_begin.h
+            for (const EffectParamDesc& p : stages.clarity->getParamDescs()) {
+                const uint32_t id  = kIdBase + static_cast<uint32_t>(p.specId);
+                const double value = stages.clarity->getParam(p.key);
+                if (p.type == ParamType::Float) {
+                    const auto f = static_cast<float>(value);
+                    addUnlessPresent(id, &f, sizeof(f));
+                } else {
+                    const auto i = static_cast<int32_t>(value);
+                    addUnlessPresent(id, &i, sizeof(i));
+                }
+            }
+            const auto pixelOffset = static_cast<float>(stages.clarity->getParam("clarityPixelOffset"));
+            const float nearX      = pixelOffset * pixelWidth;
+            const float nearY      = pixelOffset * pixelHeight;
+            const float farX       = nearX * kFarOffsetScale;
+            const float farY       = nearY * kFarOffsetScale;
+            addUnlessPresent(kIdBase + 9, &nearX, sizeof(nearX));
+            addUnlessPresent(kIdBase + 10, &nearY, sizeof(nearY));
+            addUnlessPresent(kIdBase + 11, &farX, sizeof(farX));
+            addUnlessPresent(kIdBase + 12, &farY, sizeof(farY));
+        }
 
         if (stages.lut) {
             const int32_t lutSize = stages.lut->size();

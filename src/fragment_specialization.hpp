@@ -11,8 +11,8 @@ namespace vkBasalt
     struct OutputStages;
 
     // An effect's fragment specialization constants plus the ones shared by all fragment effects: pixel size
-    // (filter_math.h), hdrFastPq (color_space.h) and, for the output stages the effect does itself, the size of the LUT
-    // (lut_output.h) or the tone mapper, highlight expansion and native HDR calibration (hdr_output.h). Constants the
+    // (filter_math.h), hdrFastPq (color_space.h) and, for the output stages the effect does itself, the settings of
+    // Clarity (clarity_filter.h), the size of the LUT (lut_output.h) or the tone mapper, highlight expansion and native HDR calibration (hdr_output.h). Constants the
     // effect sets itself win.
     // Must outlive the pipeline creation.
     class FragmentSpecialization
