@@ -680,6 +680,12 @@ void main()
         aaColor       = max(aaColor, vec3(0.0));
         lumaAA        = getLuma(aaColor);
         neutralLumaAA = getNeutralLuma(aaColor);
+
+        // CAS was calculated from the pixel before FXAA and would add the stair step back. The neighbor blended in lies across
+        // the edge, where CAS pushes about as far the other way, so 1 - 2 * shift of it is left in the blend. A thin line has
+        // the same contrast on both sides instead (edgeShare 0) and keeps its CAS, or it would fade.
+        float edgeShare = min(abs(lumaN_fxaa - lumaS_fxaa) / max(gradient, 0.0001), 1.0);
+        casDeltaRGB *= 1.0 - 2.0 * edgeShare * abs(finalShift);
     }
 
     // phase 6: clarity bilateral deltas and weights with 3x3 anchor, Perceptual luma: sharpening context. Only recompute if FXAA modified aaColor.
