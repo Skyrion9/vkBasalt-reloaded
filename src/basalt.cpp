@@ -339,14 +339,20 @@ namespace vkBasalt
         // VUID-VkDeviceCreateInfo-pNext-00373: pEnabledFeatures must be NULL when Features2 is chained.
         // zink/Mesa chain Features2 with a long feature list, so patch it in place. Both bits we force
         // are Vulkan 1.0 core features and live in Features2::features.
+        // The chain belongs to the app, so every field changed below is put back after vkCreateDevice.
+        std::vector<std::pair<VkBool32*, VkBool32>> appFields;
+        const auto setAppField = [&](VkBool32& field) {
+            appFields.emplace_back(&field, field);
+            field = VK_TRUE;
+        };
         bool patchedFeatures2 = false;
         for (auto* s = reinterpret_cast<VkBaseOutStructure*>(const_cast<void*>(modifiedCreateInfo.pNext)); s;
              s       = s->pNext) {
             if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
-                auto* f2                                          = reinterpret_cast<VkPhysicalDeviceFeatures2*>(s);
-                f2->features.shaderImageGatherExtended            = VK_TRUE;
-                f2->features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
-                patchedFeatures2                                  = true;
+                auto* f2 = reinterpret_cast<VkPhysicalDeviceFeatures2*>(s);
+                setAppField(f2->features.shaderImageGatherExtended);
+                setAppField(f2->features.shaderStorageImageWriteWithoutFormat);
+                patchedFeatures2 = true;
                 break;
             }
         }
@@ -359,13 +365,13 @@ namespace vkBasalt
             for (auto* s = reinterpret_cast<VkBaseOutStructure*>(const_cast<void*>(modifiedCreateInfo.pNext)); s;
                  s       = s->pNext) {
                 if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
-                    reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(s)->shaderFloat16 = VK_TRUE;
-                    patchedFloat16                                                        = true;
+                    setAppField(reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(s)->shaderFloat16);
+                    patchedFloat16 = true;
                     break;
                 }
                 if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES) {
-                    reinterpret_cast<VkPhysicalDeviceShaderFloat16Int8Features*>(s)->shaderFloat16 = VK_TRUE;
-                    patchedFloat16                                                                 = true;
+                    setAppField(reinterpret_cast<VkPhysicalDeviceShaderFloat16Int8Features*>(s)->shaderFloat16);
+                    patchedFloat16 = true;
                     break;
                 }
             }
@@ -382,7 +388,8 @@ namespace vkBasalt
 
         // Force enable vulkanMemoryModelDeviceScope to prevent VUID-RuntimeSpirv-vulkanMemoryModel-06265.
         // Some of our shaders use atomic operations with Device scope.
-        bool foundMemModel = false;
+        bool foundMemModel   = false;
+        void** appendedToApp = nullptr;
 
         // Safely cast away constness from pNext to walk and potentially modify the chain
         void** ppNext               = const_cast<void**>(&modifiedCreateInfo.pNext);
@@ -391,13 +398,13 @@ namespace vkBasalt
         while (current) {
             if (current->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES) {
                 auto* existing = reinterpret_cast<VkPhysicalDeviceVulkanMemoryModelFeatures*>(current);
-                existing->vulkanMemoryModelDeviceScope = VK_TRUE;
+                setAppField(existing->vulkanMemoryModelDeviceScope);
                 foundMemModel                          = true;
                 break;
             }
             if (current->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
                 auto* existing                         = reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(current);
-                existing->vulkanMemoryModelDeviceScope = VK_TRUE;
+                setAppField(existing->vulkanMemoryModelDeviceScope);
                 foundMemModel                          = true;
                 break;
             }
@@ -409,13 +416,18 @@ namespace vkBasalt
             // Safe to use static here because globalLock is held at the top of vkBasalt_CreateDevice
             static VkPhysicalDeviceVulkanMemoryModelFeatures s_memModelFeatures{};
             s_memModelFeatures.sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES;
-            s_memModelFeatures.pNext             = *ppNext;
+            s_memModelFeatures.pNext             = nullptr;
             s_memModelFeatures.vulkanMemoryModel = VK_TRUE;
             s_memModelFeatures.vulkanMemoryModelDeviceScope = VK_TRUE;
             *ppNext                                         = &s_memModelFeatures;
+            if (ppNext != const_cast<void**>(&modifiedCreateInfo.pNext)) appendedToApp = ppNext;
         }
 
         VkResult ret = createFunc(physicalDevice, &modifiedCreateInfo, pAllocator, pDevice);
+
+        for (auto it = appFields.rbegin(); it != appFields.rend(); ++it)
+            *it->first = it->second;
+        if (appendedToApp) *appendedToApp = nullptr;
 
         if (ret != VK_SUCCESS) return ret;
 
@@ -522,7 +534,8 @@ namespace vkBasalt
 
         if (pLogicalDevice->commandPool != VK_NULL_HANDLE) {
             Logger::debug("DestroyCommandPool");
-            pLogicalDevice->vkd.DestroyCommandPool(device, pLogicalDevice->commandPool, pAllocator);
+            // Created without the app's allocator, so it has to be destroyed without it
+            pLogicalDevice->vkd.DestroyCommandPool(device, pLogicalDevice->commandPool, nullptr);
         }
 
         pLogicalDevice->vkd.DestroyDevice(device, pAllocator);
