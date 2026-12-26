@@ -216,12 +216,14 @@ namespace vkBasalt
         Logger::trace("vkDestroyInstance");
         // Don't shutdownWaylandInput() here. Games with launchers (Naraka/NEAC) destroy the launcher instance and create a new one for
         // the main game. Destroying Wayland input here kills hotkeys for the main game instance.
-        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        // The key is read from inside the instance, so take it before the driver frees it
+        void* key                      = GetKey(instance);
+        InstanceDispatch dispatchTable = instanceDispatchMap[key];
         dispatchTable.DestroyInstance(instance, pAllocator);
-        instanceDispatchMap.erase(GetKey(instance));
-        instanceMap.erase(GetKey(instance));
-        instanceVersionMap.erase(GetKey(instance));
-        instanceColorspaceMap.erase(GetKey(instance));
+        instanceDispatchMap.erase(key);
+        instanceMap.erase(key);
+        instanceVersionMap.erase(key);
+        instanceColorspaceMap.erase(key);
     }
 
     VkResult VKAPI_CALL vkBasalt_CreateDevice(
@@ -520,7 +522,31 @@ namespace vkBasalt
 
         Logger::trace("vkDestroyDevice");
 
-        LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
+        // The key is read from inside the device, so take it before the driver frees it
+        void* key                     = GetKey(device);
+        LogicalDevice* pLogicalDevice = deviceMap[key].get();
+
+        // Some games destroy the device while a swapchain still exists. Our part of it holds a pointer to this device, so it
+        // has to go first, or the next present walks into freed memory.
+        for (auto it = swapchainMap.begin(); it != swapchainMap.end();) {
+            LogicalSwapchain* pLogicalSwapchain = it->second.get();
+            if (pLogicalSwapchain->pLogicalDevice != pLogicalDevice) {
+                ++it;
+                continue;
+            }
+            Logger::warn("swapchain was not destroyed before its device");
+            pLogicalDevice->vkd.QueueWaitIdle(pLogicalDevice->queue);
+            unregisterFakeImageUsages(pLogicalSwapchain->fakeImages);
+            unregisterFakeImageUsages(pLogicalSwapchain->images);
+            if (pLogicalSwapchain->rebuildFence != VK_NULL_HANDLE) {
+                pLogicalDevice->vkd.DestroyFence(device, pLogicalSwapchain->rebuildFence, nullptr);
+                pLogicalSwapchain->rebuildFence = VK_NULL_HANDLE;
+            }
+            pLogicalSwapchain->destroy();
+            g_overlayManager.destroyOverlay(pLogicalDevice, it->first);
+            it = swapchainMap.erase(it);
+        }
+
         if (pLogicalDevice->fp16Bench) pLogicalDevice->fp16Bench->releaseGpuResources(); // waits for its own fence
         destroyTestPicture(pLogicalDevice);
         // Save pipeline cache to disk before destroying
@@ -540,7 +566,7 @@ namespace vkBasalt
 
         pLogicalDevice->vkd.DestroyDevice(device, pAllocator);
 
-        deviceMap.erase(GetKey(device));
+        deviceMap.erase(key);
     }
 
     // Best HDR format the surface offers for Auto HDR, by preference: HDR10 PQ (A2B10G10R10, then A2R10G10B10), scRGB,
