@@ -109,3 +109,15 @@ Licensed under the MIT/ Public Domain Licenses. A full copy of the license is av
 
 ### Files derived from stb:
 - `src/stb_*`
+
+---
+
+## vkPost
+
+**Copyright (c) 2025 KowabungaOfficial. Copyright (c) 2019 - 2022 Georg Lehmann.**  
+**Original Source:** https://github.com/KowabungaOfficial/vkPost
+
+Licensed under the zlib license, the same as this project. See `LICENSE`.
+
+### Files from vkPost, changed:
+- `test/stress_test.cpp`
