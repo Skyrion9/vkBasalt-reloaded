@@ -62,7 +62,11 @@ namespace vkBasalt
     // the pool only gets it on demand. A change needs a swapchain rebuild, since the game holds the images.
     bool chainNeedsStorageImages(const std::vector<std::string>& effectStrings);
 
-    // True when the display's peak differs visibly from the one the chain was built with, so it needs a rebuild.
+    // Whether Auto HDR should convert a game with this format: an SDR game, not turned off, and not on a display that is known to
+    // be in SDR mode. A desktop can have both kinds of displays, and the compositor offers HDR formats for all of them.
+    bool wantsAutoHdr(Config* pConfig, VkFormat format, VkColorSpaceKHR colorSpace, VkSurfaceKHR surface);
+
+    // True when the display differs visibly from the one the chain was built for, so it needs a rebuild.
     bool hdrPeakOutdated(Config* pConfig, LogicalSwapchain* pLogicalSwapchain);
 
     // Whether the HDR output should be encoded for the display, see LogicalSwapchain::displayEncoded. hdrDisplayFormat=false

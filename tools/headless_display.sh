@@ -72,6 +72,9 @@ headless_display_start() {
         _headless_use_desktop "$wsi" "VKBASALT_TEST_VISIBLE=1"
         return
     fi
+    # The headless KWin's output is in SDR mode, where Auto HDR stays off. The layer pretends it has HDR (peak and SDR white in
+    # nits), a script that wants an SDR display sets 0,0.
+    [ "$wsi" = wayland ] && export VKBASALT_TEST_DISPLAY="${VKBASALT_TEST_DISPLAY:-250,78}"
     _headless_use_shared "$wsi" "$size" && return
     # A free display name is only taken once its server runs, so scripts that start at the same moment take turns.
     # The server must not inherit the lock, it would hold it until it ends.

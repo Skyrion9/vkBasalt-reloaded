@@ -257,10 +257,11 @@ for source in sdr8 scrgb pq; do
     # Brighter desktop: 250 / 125 * 250. Then a dimmer one: 250 / 50 * 250
     FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,125@25" picture "brighter_$source" $source display 500 "$AUTO"
     FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,50@25" picture "dimmer_$source" $source display 1250 "$AUTO"
-    # Moved to a display without HDR: back to the normal format, capped at KDE's limit. And from there to an HDR one.
-    output=$source
-    [ $source = sdr8 ] && output=pq
-    FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 0,0@25" picture "to_sdr_display_$source" $source "$output" 250 "$AUTO"
+    # Moved to a display without HDR: an SDR game is shown as it is, an HDR game goes back to the normal format, capped at KDE's
+    # limit. And from there to an HDR one.
+    output=$source white=$WHITE peak=250
+    [ $source = sdr8 ] && white=100 peak=100 # captures of SDR images have white at 100 nits, and nothing brighter
+    WHITE=$white FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 0,0@25" picture "to_sdr_display_$source" $source "$output" $peak "$AUTO"
     FRAMES=170 SHOT_FRAME=150 SPOOFED="0,0 250,78@25" picture "to_hdr_display_$source" $source display $PEAK "$AUTO"
 done
 

@@ -38,6 +38,9 @@ namespace vkBasalt
 
     std::optional<SurfaceLuminance> getSurfaceLuminance(uint64_t surfaceKey);
 
+    // Whether the display the surface is on is in HDR mode. Empty when the compositor doesn't tell.
+    std::optional<bool> displayShowsHdr(uint64_t surfaceKey);
+
     // Whether the layer may describe this surface
     bool layerMayDescribe(uint64_t surfaceKey);
     // Removes the formats that make Wine describe a surface, keeping one for each kind of game

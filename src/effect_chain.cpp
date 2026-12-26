@@ -141,8 +141,27 @@ namespace vkBasalt
         if (pLogicalSwapchain->displayEncoded) describeSurface(reinterpret_cast<uint64_t>(pLogicalSwapchain->surface));
     }
 
+    bool wantsAutoHdr(Config* pConfig, VkFormat format, VkColorSpaceKHR colorSpace, VkSurfaceKHR surface)
+    {
+        if (getColorSpaceMode(format, colorSpace) != ColorSpaceMode::SDR_SRGB) return false;
+        // PGO training needs the HDR code on every display
+        if (std::getenv("VKBASALT_FORCE_HDR_PGO") != nullptr) return true;
+        const auto option = pConfig->getOption<std::string>("autoHdr", "on");
+        if (option != "on" && option != "true" && option != "1") return false;
+        return displayShowsHdr(reinterpret_cast<uint64_t>(surface)).value_or(true);
+    }
+
+    static bool autoHdrOutdated(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
+    {
+        return wantsAutoHdr(
+                   pConfig, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->sourceColorSpace,
+                   pLogicalSwapchain->surface)
+               != pLogicalSwapchain->autoHdrWanted;
+    }
+
     bool hdrPeakOutdated(Config* pConfig, LogicalSwapchain* pLogicalSwapchain)
     {
+        if (autoHdrOutdated(pConfig, pLogicalSwapchain)) return true;
         if (wantsDisplayEncoding(pConfig, pLogicalSwapchain) != pLogicalSwapchain->displayEncoded) return true;
         if (!isHdrOutputNeeded(pConfig, pLogicalSwapchain)) return false;
         const float used = pLogicalSwapchain->hdrPeak.nits;
@@ -804,17 +823,12 @@ namespace vkBasalt
         bool bypassedAndReclaimed = !g_effectsEnabled.load() && g_vramReclaimedForCurrentBypass;
 
         // Detect AutoHDR config changes that require a full swapchain rebuild. The real swapchain format is fixed at creation time, so toggling AutoHDR must too.
-        ColorSpaceMode srcCsm = getColorSpaceMode(pLogicalSwapchain->sourceFormat, pLogicalSwapchain->sourceColorSpace);
-        auto autoHdrOpt       = pConfig->getOption<std::string>("autoHdr", "on");
-        bool autoHdrConfigEnabled = (autoHdrOpt == "on" || autoHdrOpt == "true" || autoHdrOpt == "1");
-        bool forceHdrPgo          = (std::getenv("VKBASALT_FORCE_HDR_PGO") != nullptr);
         // Compare against the request the swapchain was created with, not autoHdrActive: when the HDR mutation is
         // impossible (SDR display, X11 surface, no HDR10 format) autoHdrActive stays false and every reload or
         // live preview would otherwise recreate the swapchain.
-        const bool autoHdrWantedNow = (srcCsm == ColorSpaceMode::SDR_SRGB) && (autoHdrConfigEnabled || forceHdrPgo);
-        if (autoHdrWantedNow != pLogicalSwapchain->autoHdrWanted
+        if (autoHdrOutdated(pConfig, pLogicalSwapchain)
             || wantsDisplayEncoding(pConfig, pLogicalSwapchain) != pLogicalSwapchain->displayEncoded) {
-            Logger::debug("AutoHDR config changed, forcing swapchain rebuild to apply format change...");
+            Logger::debug("AutoHDR config or display changed, forcing swapchain rebuild to apply format change...");
             pLogicalSwapchain->forceSwapchainRebuild = true;
 
             // Reset passthrough state so the next CreateSwapchainKHR allocates fake images.

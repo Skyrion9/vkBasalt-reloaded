@@ -72,6 +72,8 @@ namespace vkBasalt
             {
                 return known() && gamma22 && bt2020 && blackIsZero && maxNits > 0.0f;
             }
+            // BT.2020 counts by itself: with the brightness slider at its maximum an HDR display has no room above SDR white
+            [[nodiscard]] bool showsHdr() const { return bt2020 || headroom() > 1.05f; }
             [[nodiscard]] float headroom() const
             {
                 return luminance.targetPeak / std::max(luminance.referenceWhite, 1.0f);
@@ -80,7 +82,7 @@ namespace vkBasalt
             {
                 return luminance.targetPeak == o.luminance.targetPeak
                        && luminance.referenceWhite == o.luminance.referenceWhite && maxNits == o.maxNits
-                       && canEncodeFor() == o.canEncodeFor();
+                       && canEncodeFor() == o.canEncodeFor() && showsHdr() == o.showsHdr();
             }
         };
 
@@ -587,6 +589,14 @@ namespace vkBasalt
         return surface->current.luminance;
     }
 
+    std::optional<bool> displayShowsHdr(uint64_t surfaceKey)
+    {
+        std::scoped_lock lock(g_mutex);
+        const Surface* surface = findSurface(surfaceKey);
+        if (!surface || !surface->current.known()) return {};
+        return surface->current.showsHdr();
+    }
+
     bool layerMayDescribe(uint64_t surfaceKey)
     {
         std::scoped_lock lock(g_mutex);
@@ -632,6 +642,10 @@ namespace vkBasalt
         return false;
     }
     std::optional<SurfaceLuminance> getSurfaceLuminance(uint64_t)
+    {
+        return {};
+    }
+    std::optional<bool> displayShowsHdr(uint64_t)
     {
         return {};
     }

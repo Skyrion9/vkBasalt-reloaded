@@ -151,6 +151,13 @@ namespace vkBasalt
                     "Disabled: HDR output needs a native Wayland surface (not X11/Xwayland)\n"
                     "and driver support for HDR swapchains.",
                     ImGuiHoveredFlags_AllowWhenDisabled);
+            else if (autoHdr && !m_pSwapchain->autoHdrWanted) {
+                ImGui::SameLine();
+                ImGui::TextColored(kWarnColor, "(waits for an HDR display)");
+                tooltip(
+                    "This monitor is in SDR mode, so the game is shown as it is.\n"
+                    "Auto HDR starts when the game is on a monitor with HDR turned on in the desktop's settings.");
+            }
             if (forceHdrPgo) {
                 ImGui::SameLine();
                 ImGui::TextColored(kWarnColor, "(PGO Forced)");

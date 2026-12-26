@@ -757,8 +757,6 @@ namespace vkBasalt
         }
 
         // Auto HDR: Mutate real swapchain to HDR10 if display supports it and config is enabled
-        auto autoHdrOpt       = pConfig->getOption<std::string>("autoHdr", "on");
-        bool autoHdrEnabled   = (autoHdrOpt == "on" || autoHdrOpt == "true" || autoHdrOpt == "1");
         ColorSpaceMode srcCsm = getColorSpaceMode(pCreateInfo->imageFormat, pCreateInfo->imageColorSpace);
 
         // For PGO training force HDR mutation even if AutoHDR is disabled in config.
@@ -774,24 +772,26 @@ namespace vkBasalt
         pLogicalSwapchain->autoHdrSupported =
             pLogicalDevice->supportsMutableFormat && pLogicalDevice->supportsSwapchainColorspace && !isX11Surface;
 
-        // Same expression rebuildEffectChain uses to detect an AutoHDR toggle; see LogicalSwapchain::autoHdrWanted.
-        pLogicalSwapchain->autoHdrWanted = (srcCsm == ColorSpaceMode::SDR_SRGB) && (autoHdrEnabled || forceHdrPgo);
+        // rebuildEffectChain compares with it to detect a change, see LogicalSwapchain::autoHdrWanted.
+        pLogicalSwapchain->autoHdrWanted =
+            wantsAutoHdr(pConfig.get(), pCreateInfo->imageFormat, pCreateInfo->imageColorSpace, pCreateInfo->surface);
 
         Logger::trace(
-            "CreateSwapchainKHR: autoHdr config='" + autoHdrOpt + "' forceHdrPgo=" + std::to_string(forceHdrPgo)
-            + " passthroughActive=" + std::to_string(pLogicalSwapchain->passthroughActive)
+            "CreateSwapchainKHR: autoHdr config='" + pConfig->getOption<std::string>("autoHdr", "on") + "' forceHdrPgo="
+            + std::to_string(forceHdrPgo) + " passthroughActive=" + std::to_string(pLogicalSwapchain->passthroughActive)
             + " isX11Surface=" + std::to_string(isX11Surface));
 
         // Auto HDR: mutate swapchain to HDR format/colorspace if SDR and autoHdr is enabled
         Logger::debug(
-            "AutoHDR check: srcCsm=" + std::to_string(static_cast<int>(srcCsm)) + " autoHdrEnabled="
-            + std::to_string(autoHdrEnabled) + " forceHdrPgo=" + std::to_string(forceHdrPgo) + " supportsMutableFormat="
-            + std::to_string(pLogicalDevice->supportsMutableFormat) + " isX11Surface=" + std::to_string(isX11Surface));
+            "AutoHDR check: srcCsm=" + std::to_string(static_cast<int>(srcCsm)) + " autoHdrWanted="
+            + std::to_string(pLogicalSwapchain->autoHdrWanted) + " forceHdrPgo=" + std::to_string(forceHdrPgo)
+            + " supportsMutableFormat=" + std::to_string(pLogicalDevice->supportsMutableFormat)
+            + " isX11Surface=" + std::to_string(isX11Surface));
 
         // Strictly require the instance extension to be enabled. If it wasn't supported by the driver,
         // We can't mutate the swapchain to HDR10 without triggering validation errors and game crashes.
         // A surface that the game's side describes itself has to keep its color space.
-        if (((srcCsm == ColorSpaceMode::SDR_SRGB && autoHdrEnabled) || forceHdrPgo)
+        if ((pLogicalSwapchain->autoHdrWanted || forceHdrPgo)
             && pCreateInfo->imageColorSpace != VK_COLOR_SPACE_PASS_THROUGH_EXT && pLogicalSwapchain->autoHdrSupported) {
             const VkSurfaceFormatKHR bestTarget = pickAutoHdrSurfaceFormat(pLogicalDevice, pCreateInfo->surface);
 

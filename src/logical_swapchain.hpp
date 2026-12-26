@@ -39,7 +39,7 @@ namespace vkBasalt
         VkColorSpaceKHR destColorSpace;
         bool autoHdrActive                 = false;
         // Whether AutoHDR was requested when this swapchain was created, whether or not the HDR mutation was
-        // possible (SDR display, X11 surface, no HDR10 format). Reloads compare against this, not autoHdrActive,
+        // possible (X11 surface, no HDR10 format). Never on a display in SDR mode. Reloads compare against this, not autoHdrActive,
         // so an unachievable request does not force a swapchain recreation on every rebuild.
         bool autoHdrWanted = false;
         // Whether this swapchain could be switched to HDR at all: never on X11/Xwayland surfaces, and only with mutable
