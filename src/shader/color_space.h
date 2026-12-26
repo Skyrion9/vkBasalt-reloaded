@@ -102,7 +102,7 @@ vec3 hlg_to_linear(vec3 c)
 vec3 linear_to_hlg(vec3 c)
 {
     vec3 L = max(c / 10.0, vec3(0.0));
-    return mix(sqrt(3.0 * L), HLG_A * log(12.0 * L - HLG_B) + HLG_C, step(vec3(1.0 / 12.0), L));
+    return mix(sqrt(3.0 * L), HLG_A * log(max(12.0 * L - HLG_B, 0.0001)) + HLG_C, step(vec3(1.0 / 12.0), L));
 }
 
 // Phoometric grade (strictly linear) used by Frame Analyzer (scopes), AutoHDR Analyzer, NitCalibration tone mapping etc.
