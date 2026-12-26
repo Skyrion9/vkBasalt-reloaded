@@ -824,8 +824,8 @@ namespace vkBasalt
         setScopesEnabled(false);
         invalidateScopeTextures();
 
-        // Safe to remove deferred textures now: the overlay is closing, so it will submit an empty command buffer.
-        // The GPU will finish the previous frames work, safe to free the descriptor sets and the associated VkImages (which are in the swapchain graveyard).
+        // The last frame of the overlay may still draw them. Waiting once is fine here, closing the overlay is rare.
+        if (!m_pendingScopeTextureRemovals.empty()) m_pDevice->vkd.QueueWaitIdle(m_pDevice->queue);
         for (uint64_t texId : m_pendingScopeTextureRemovals) {
             ImGui_ImplVulkan_RemoveTexture((VkDescriptorSet) static_cast<uintptr_t>(texId));
         }
