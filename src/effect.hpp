@@ -22,6 +22,7 @@ namespace vkBasalt
         double minVal{};
         double maxVal{};
         double step{};
+        double dragSpeed{}; // Float only: change per pixel of mouse movement, 0 = from the range
         std::vector<std::string> comboOptions;
         std::string category;     // optional, empty auto-detects.
         std::string tooltip = ""; // optional, empty auto-generates, shown on hover.

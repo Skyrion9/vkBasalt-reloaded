@@ -79,7 +79,7 @@ namespace vkBasalt
                 auto val        = static_cast<float>(getUIParam(p->key, selectedEffect));
                 float step      = (p->step > 0) ? static_cast<float>(p->step) : 0.01f;
                 auto range      = static_cast<float>(p->maxVal - p->minVal);
-                float dragSpeed = range / kDragSpeedDivisor;
+                float dragSpeed = p->dragSpeed > 0 ? static_cast<float>(p->dragSpeed) : range / kDragSpeedDivisor;
                 ImGui::PushItemWidth(ImGui::CalcItemWidth());
                 bool changed = p->snapToStep ? dragStepsWithArrowKeys(
                                                    p->label.c_str(), val, static_cast<float>(p->minVal),

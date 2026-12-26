@@ -123,6 +123,9 @@ namespace vkBasalt
 
     const std::vector<EffectParamDesc>& LutStage::paramDescs()
     {
+        // A small step already changes the whole picture, so the mouse has to be finer than the range alone would make it
+        constexpr double kDragSpeed = 0.0025;
+
         static const std::vector<EffectParamDesc> params = {
             {.key        = "lutFile",
              .label      = "LUT File (.cube/.png)",
@@ -144,6 +147,7 @@ namespace vkBasalt
              .minVal     = 0.0,
              .maxVal     = 1.0,
              .step       = 0.05,
+             .dragSpeed  = kDragSpeed,
              .category   = "Color Grading",
              .tooltip = "How much of the LUT you see. 0 = the picture without it, 1 = the LUT as its author made it.",
              .specId  = 65522},
@@ -154,6 +158,7 @@ namespace vkBasalt
              .minVal     = 0.0,
              .maxVal     = 2.0,
              .step       = 0.05,
+             .dragSpeed  = kDragSpeed,
              .category   = "Color Grading",
              .tooltip = "How strongly the LUT changes hue and saturation. 0 = only its brightness and contrast, 1 = as "
                         "made, above 1 = exaggerated.",
@@ -165,6 +170,7 @@ namespace vkBasalt
              .minVal     = 0.0,
              .maxVal     = 2.0,
              .step       = 0.05,
+             .dragSpeed  = kDragSpeed,
              .category   = "Color Grading",
              .tooltip =
                  "How strongly the LUT changes brightness and contrast. 0 = only its colors, 1 = as made, above 1 "
