@@ -1,6 +1,7 @@
 #pragma once
 
 #include "layer_globals.hpp"
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 #include <memory>
@@ -33,7 +34,11 @@ namespace vkBasalt
 
         // Cleanup overlay resources when swapchain is destroyed.
         void destroyOverlay(LogicalDevice* pDevice, VkSwapchainKHR swapchain);
-        bool hasOverlay(VkSwapchainKHR swapchain) const { return m_overlayMap.count(swapchain) > 0; }
+        bool hasOverlay(VkSwapchainKHR swapchain) const
+        {
+            std::scoped_lock lock(m_mutex);
+            return m_overlayMap.count(swapchain) > 0;
+        }
 
         // Update overlay config pointers after config reload.
         void updateAllOverlays(Config* pConfig, bool reinit);
@@ -62,6 +67,12 @@ namespace vkBasalt
         std::shared_ptr<ImGuiOverlay> getOverlay(VkSwapchainKHR swapchain) const;
 
     private:
+        // The maps and ImGui's one global context are used by every thread that presents. Always taken after globalLock.
+        mutable std::recursive_mutex m_mutex;
+
+        // The device that ImGui's Vulkan objects belong to, null while no overlay exists
+        LogicalDevice* m_imguiDevice = nullptr;
+
         // Overlay of the last destroyed swapchain, without Vulkan objects. Only holds what the user had on screen.
         std::shared_ptr<ImGuiOverlay> m_retiredOverlay;
 

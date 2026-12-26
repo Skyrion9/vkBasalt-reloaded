@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "imgui_overlay.hpp"
@@ -32,11 +33,20 @@ namespace vkBasalt
         VkFormat format,
         Config* pConfig)
     {
+        std::scoped_lock lock(m_mutex);
         // Skip in forked child processes (Vulkan Loader invalidates handles)
         if (getpid() != g_layer_init_pid) {
             Logger::debug("Fork detected! Skipping ImGui initialization in child process.");
             return;
         }
+
+        // There is one ImGui context with the Vulkan objects of one device. Sharing it with a second device (a launcher and
+        // its game in one process) mixes their handles, and crashes once the first device is gone.
+        if (m_imguiDevice && m_imguiDevice != pDevice) {
+            Logger::warn("the overlay is in use on another Vulkan device, this swapchain gets none");
+            return;
+        }
+        m_imguiDevice = pDevice;
 
         auto overlay = std::make_shared<ImGuiOverlay>(pDevice, pSwapchain, pConfig);
         overlay->initImGui(format);
@@ -64,6 +74,7 @@ namespace vkBasalt
     bool OverlayManager::renderOverlay(
         LogicalDevice* pDevice, LogicalSwapchain* pSwapchain, VkSwapchainKHR swapchain, uint32_t imageIndex)
     {
+        std::scoped_lock lock(m_mutex);
         auto overlayIt = m_overlayMap.find(swapchain);
         if (overlayIt == m_overlayMap.end() || !overlayIt->second) {
             return false;
@@ -117,6 +128,7 @@ namespace vkBasalt
 
     void OverlayManager::destroyOverlay(LogicalDevice* pDevice, VkSwapchainKHR swapchain)
     {
+        std::scoped_lock lock(m_mutex);
         // Let in flight overlay submissions finish before anything they use is freed.
         if (m_fencesMap.count(swapchain)) {
             auto& fences = m_fencesMap[swapchain];
@@ -140,6 +152,7 @@ namespace vkBasalt
             if (!replaced) m_retiredOverlay = it->second;
         }
         m_overlayMap.erase(swapchain);
+        if (m_overlayMap.empty()) m_imguiDevice = nullptr;
 
         if (m_commandBuffersMap.count(swapchain)) {
             auto& cmds = m_commandBuffersMap[swapchain];
@@ -159,6 +172,7 @@ namespace vkBasalt
 
     void OverlayManager::updateAllOverlays(Config* pConfig, bool reinit)
     {
+        std::scoped_lock lock(m_mutex);
         for (auto& pair : m_overlayMap) {
             if (pair.second) {
                 pair.second->updateConfig(pConfig);
@@ -169,12 +183,14 @@ namespace vkBasalt
 
     bool OverlayManager::isOverlayOpen(VkSwapchainKHR swapchain) const
     {
+        std::scoped_lock lock(m_mutex);
         auto it = m_overlayMap.find(swapchain);
         return it != m_overlayMap.end() && it->second && it->second->isOverlayOpen();
     }
 
     void OverlayManager::reopenAfterScreenshot()
     {
+        std::scoped_lock lock(m_mutex);
         for (auto& pair : m_overlayMap) {
             if (pair.second) pair.second->reopenAfterScreenshot();
         }
@@ -182,6 +198,7 @@ namespace vkBasalt
 
     void OverlayManager::closeAllOverlays()
     {
+        std::scoped_lock lock(m_mutex);
         for (auto& pair : m_overlayMap) {
             if (pair.second && pair.second->isOverlayOpen()) {
                 pair.second->toggleOverlay();
@@ -191,6 +208,7 @@ namespace vkBasalt
 
     void OverlayManager::toggleAllOverlays()
     {
+        std::scoped_lock lock(m_mutex);
         Logger::debug("INSERT KEY DETECTED! Toggling overlay. overlayMap size: " + std::to_string(m_overlayMap.size()));
         for (auto& pair : m_overlayMap) {
             if (pair.second) {
@@ -210,6 +228,7 @@ namespace vkBasalt
 
     bool OverlayManager::anyBinding() const
     {
+        std::scoped_lock lock(m_mutex);
         for (auto& pair : m_overlayMap) {
             if (pair.second && pair.second->isOverlayOpen() && pair.second->isBindingKeys()) {
                 return true;
@@ -220,6 +239,7 @@ namespace vkBasalt
 
     VkSemaphore OverlayManager::getOverlaySemaphore(VkSwapchainKHR swapchain, uint32_t index) const
     {
+        std::scoped_lock lock(m_mutex);
         auto it = m_semaphoresMap.find(swapchain);
         if (it != m_semaphoresMap.end() && index < it->second.size()) {
             return it->second[index];
@@ -229,6 +249,7 @@ namespace vkBasalt
 
     std::shared_ptr<ImGuiOverlay> OverlayManager::getOverlay(VkSwapchainKHR swapchain) const
     {
+        std::scoped_lock lock(m_mutex);
         auto it = m_overlayMap.find(swapchain);
         return (it != m_overlayMap.end()) ? it->second : nullptr;
     }
