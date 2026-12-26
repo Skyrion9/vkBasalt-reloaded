@@ -83,6 +83,7 @@ vkBasalt_src = [
     'lut_stage.cpp',
     'memory.cpp',
     'renderpass.cpp',
+    'queue_lock.cpp',
     'reshade_uniforms.cpp',
     'sampler.cpp',
     'shader.cpp',

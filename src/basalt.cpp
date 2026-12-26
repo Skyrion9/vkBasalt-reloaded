@@ -46,6 +46,7 @@
 #include "fp16_benchmark.hpp"
 #include "format.hpp"
 #include "logger.hpp"
+#include "queue_lock.hpp"
 #include "fake_image_tracker.hpp"
 #include "layer_globals.hpp"
 #include "hooks_image.hpp"
@@ -447,7 +448,6 @@ namespace vkBasalt
         pLogicalDevice->physicalDeviceProperties      = deviceProps;
 
         fillDispatchTableDevice(*pDevice, gdpa, &pLogicalDevice->vkd);
-        countSubmitsForTest(pLogicalDevice->vkd);
 
         uint32_t count = 0;
 
@@ -488,6 +488,8 @@ namespace vkBasalt
         }
 
         if (!pLogicalDevice->queue) Logger::err("Did not find a graphics queue!");
+        installQueueLock(pLogicalDevice.get());
+        countSubmitsForTest(pLogicalDevice->vkd); // after the lock, so it only counts the layer's own submits
         // Cache memory properties before any fork so ImGui can use them without calling vkGetPhysicalDeviceMemoryProperties through the loader
         pLogicalDevice->vki.GetPhysicalDeviceMemoryProperties(
             pLogicalDevice->physicalDevice, &pLogicalDevice->memoryProperties);
@@ -563,6 +565,7 @@ namespace vkBasalt
             pLogicalDevice->vkd.DestroyCommandPool(device, pLogicalDevice->commandPool, nullptr);
         }
 
+        removeQueueLock(pLogicalDevice);
         pLogicalDevice->vkd.DestroyDevice(device, pAllocator);
 
         deviceMap.erase(key);
@@ -1338,6 +1341,7 @@ namespace vkBasalt
             }
 
             pLogicalDevice = deviceMap[GetKey(queue)];
+            if (pLogicalDevice) followPresentQueue(pLogicalDevice.get(), queue);
             localSwapchains.reserve(pPresentInfo->swapchainCount);
             for (unsigned int i = 0; i < pPresentInfo->swapchainCount; i++) {
                 auto it = swapchainMap.find(pPresentInfo->pSwapchains[i]);
@@ -1781,6 +1785,7 @@ extern "C"
         vkBasalt::ensureConfig();
 
         INTERCEPT_CALLS
+        if (PFN_vkVoidFunction fn = vkBasalt::getQueueHook(device, pName)) return fn;
 
         {
             std::scoped_lock l(vkBasalt::globalLock);

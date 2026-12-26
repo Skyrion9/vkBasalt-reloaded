@@ -18,6 +18,7 @@
 #include "logical_swapchain.hpp"
 #include "config.hpp"
 #include "logger.hpp"
+#include "queue_lock.hpp"
 #include "test_hooks.hpp"
 #include "effect.hpp"
 #include "effect_nit_calibration.hpp"
@@ -382,6 +383,8 @@ namespace vkBasalt
             auto loader_func = [](const char* function_name, void* user_data) -> PFN_vkVoidFunction {
                 auto* dev = static_cast<LogicalDevice*>(user_data);
                 if (!dev || dev->device == VK_NULL_HANDLE) return nullptr;
+                if (std::strcmp(function_name, "vkQueueSubmit") == 0)
+                    return reinterpret_cast<PFN_vkVoidFunction>(submitToLayerQueue);
                 if (std::strcmp(function_name, "vkAllocateCommandBuffers") == 0) {
                     // Straight from the next layer they lack the loader's dispatch pointer, which the layers below need
                     static PFN_vkAllocateCommandBuffers s_allocate = nullptr;
