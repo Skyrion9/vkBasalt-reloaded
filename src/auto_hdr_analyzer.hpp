@@ -81,7 +81,7 @@ namespace vkBasalt
 
         // Eye adaptation. 0 = off, the image then only follows the scene. The seconds are time constants toward dark and toward
         // bright scenes. The default is for SDR games, see nativeEyeAdaptationDefault.
-        static constexpr AdaptiveRange kEyeAdaptation{0.0f, 0.0f, 1.0f};
+        static constexpr AdaptiveRange kEyeAdaptation{1.0f, 0.0f, 1.0f};
         static constexpr AdaptiveRange kEyeSeconds{4.0f, 0.5f, 20.0f};
         static constexpr AdaptiveRange kEyeBrightSeconds{0.3f, 0.03f, 3.0f};
 

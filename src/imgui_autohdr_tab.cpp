@@ -306,7 +306,7 @@ namespace vkBasalt
                           : "Adjusts the exposure of the whole image like an eye.\n"
                             "Glaring scenes are dimmed quickly, by up to 1.25 stops. Dark scenes brighten slowly, "
                             "by up to 2.\n"
-                            "Takes the place of Peak Stability. 0.0 = off (default), 1.0 = full.",
+                            "Takes the place of Peak Stability. 0.0 = off, 1.0 = full (default).",
             tab.perGame);
         drawEyeNote(tab.status);
         if (m_pConfig->getOption<float>(eyeKey, eyeDefault) > 0.0f) {

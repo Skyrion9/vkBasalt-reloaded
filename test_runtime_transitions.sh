@@ -754,7 +754,7 @@ if [ "$WSI" = wayland ] && [ "${VKBASALT_TEST_VISIBLE:-0}" != 1 ]; then
     check_validation 0
 
     # Dragging a slider of the Auto HDR tab must not rebuild anything, that would interrupt it and reset the adaptation
-    printf 'effects=cas\nautoHdr=true\nenableOnLaunch=true\nfp16AutoTest=off\n' > "$CONFIG_PATH"
+    printf 'effects=cas\nautoHdr=true\nhdrEyeAdaptation=0\nenableOnLaunch=true\nfp16AutoTest=off\n' > "$CONFIG_PATH"
     start_extra_vkcube tune_hdr VKBASALT_TEST_SCENE=1 VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=60 \
         VKBASALT_TEST_OVERLAY_TAB=1 VKBASALT_TEST_LOG_WIDGETS=1 VKBASALT_TEST_TUNE_HDR=hdrEyeAdaptation=1
     check "HDR slider: starts off" wait_for_log 0 "Test text: Eye Adaptation: off"
