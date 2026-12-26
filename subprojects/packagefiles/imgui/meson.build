@@ -35,6 +35,8 @@ imgui_args = [
     '-Wno-implicit-fallthrough',
     '-Wno-conditional-uninitialized',
     
+    # the backend calls the next layer through ImGui_ImplVulkan_LoadFunctions, not this layer's own hooks through the loader
+    '-DIMGUI_IMPL_VULKAN_NO_PROTOTYPES',
     '-DIMGUI_DISABLE_DEMO_WINDOWS',
     '-DIMGUI_DISABLE_DEBUG_TOOLS',
     '-DIMGUI_DISABLE_OBSOLETE_KEYIO',

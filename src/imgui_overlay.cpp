@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #define VK_USE_PLATFORM_WAYLAND_KHR
@@ -379,13 +381,33 @@ namespace vkBasalt
             auto loader_func = [](const char* function_name, void* user_data) -> PFN_vkVoidFunction {
                 auto* dev = static_cast<LogicalDevice*>(user_data);
                 if (!dev || dev->device == VK_NULL_HANDLE) return nullptr;
+                if (std::strcmp(function_name, "vkAllocateCommandBuffers") == 0) {
+                    // Straight from the next layer they lack the loader's dispatch pointer, which the layers below need
+                    static PFN_vkAllocateCommandBuffers s_allocate = nullptr;
+                    s_allocate                                     = dev->vkd.AllocateCommandBuffers;
+                    PFN_vkAllocateCommandBuffers allocate          = [](VkDevice device,
+                                                                        const VkCommandBufferAllocateInfo* pInfo,
+                                                                        VkCommandBuffer* pBuffers) -> VkResult {
+                        const VkResult result = s_allocate(device, pInfo, pBuffers);
+                        for (uint32_t i = 0; result == VK_SUCCESS && i < pInfo->commandBufferCount; i++)
+                            *reinterpret_cast<void**>(pBuffers[i]) = *reinterpret_cast<void**>(device);
+                        return result;
+                    };
+                    return reinterpret_cast<PFN_vkVoidFunction>(allocate);
+                }
+                // The validation layer warns when a device is asked for one of these
+                const std::string_view name = function_name;
+                if (name.starts_with("vkGetPhysicalDevice") || name == "vkEnumeratePhysicalDevices"
+                    || name == "vkDestroySurfaceKHR")
+                    return dev->vki.GetInstanceProcAddr(dev->instance, function_name);
                 PFN_vkVoidFunction func = dev->vkd.GetDeviceProcAddr(dev->device, function_name);
                 if (!func) {
                     func = dev->vki.GetInstanceProcAddr(dev->instance, function_name);
                 }
                 return func;
             };
-            ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_1, loader_func, m_pDevice);
+            if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_1, loader_func, m_pDevice))
+                Logger::err("the overlay could not load all Vulkan functions");
             Logger::debug("initImGui: Calling ImGui_ImplVulkan_Init...");
             ImGui_ImplVulkan_InitInfo init_info    = {};
             init_info.Instance                     = m_pDevice->instance;
