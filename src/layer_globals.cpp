@@ -16,8 +16,10 @@ namespace vkBasalt
     std::unordered_map<void*, VkInstance> instanceMap;
     std::unordered_map<void*, uint32_t> instanceVersionMap;
     std::unordered_map<void*, bool> instanceColorspaceMap;
-    std::unordered_map<void*, std::shared_ptr<LogicalDevice>> deviceMap;
-    std::unordered_map<VkSwapchainKHR, std::shared_ptr<LogicalSwapchain>> swapchainMap;
+    std::unordered_map<void*, std::shared_ptr<LogicalDevice>>& deviceMap =
+        *new std::unordered_map<void*, std::shared_ptr<LogicalDevice>>();
+    std::unordered_map<VkSwapchainKHR, std::shared_ptr<LogicalSwapchain>>& swapchainMap =
+        *new std::unordered_map<VkSwapchainKHR, std::shared_ptr<LogicalSwapchain>>();
 
     // Surface tracking
     std::unordered_map<VkSurfaceKHR, SurfacePlatformInfo> g_surfaceMap;

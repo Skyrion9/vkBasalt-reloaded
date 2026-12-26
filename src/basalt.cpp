@@ -66,8 +66,7 @@ namespace vkBasalt
     Logger Logger::s_instance;
     pid_t g_layer_init_pid = 0;
 
-    static OverlayManager g_overlayManager;
-
+    static OverlayManager& g_overlayManager = *new OverlayManager(); // never destroyed, see deviceMap
 
 #ifdef _GCC_
     using scoped_lock __attribute__((unused)) = std::lock_guard<std::mutex>;

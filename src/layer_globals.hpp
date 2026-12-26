@@ -36,8 +36,10 @@ namespace vkBasalt
     extern std::unordered_map<void*, VkInstance> instanceMap;
     extern std::unordered_map<void*, uint32_t> instanceVersionMap;
     extern std::unordered_map<void*, bool> instanceColorspaceMap;
-    extern std::unordered_map<void*, std::shared_ptr<LogicalDevice>> deviceMap;
-    extern std::unordered_map<VkSwapchainKHR, std::shared_ptr<LogicalSwapchain>> swapchainMap;
+    // Never destroyed: a game that leaves with exit() keeps its devices and swapchains, and destroying ours then would call
+    // into a driver that may be gone already.
+    extern std::unordered_map<void*, std::shared_ptr<LogicalDevice>>& deviceMap;
+    extern std::unordered_map<VkSwapchainKHR, std::shared_ptr<LogicalSwapchain>>& swapchainMap;
 
     //Surface tracking
     struct SurfacePlatformInfo
