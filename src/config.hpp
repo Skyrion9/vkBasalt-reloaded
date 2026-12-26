@@ -8,12 +8,14 @@
 #include <mutex>
 #include <optional>
 #include <atomic>
+#include <memory>
 
 namespace vkBasalt
 {
     extern std::atomic<bool> g_configDirty;
 
-    class Config
+    // Always in a shared_ptr: a reload replaces the config while parts of the old effect chain still read it
+    class Config : public std::enable_shared_from_this<Config>
     {
     public:
         Config();

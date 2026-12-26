@@ -45,26 +45,26 @@ namespace vkBasalt
     }
 
     HdrOutput::HdrOutput(const Info& info) :
-        pLogicalDevice(info.pLogicalDevice), m_pConfig(info.pConfig), m_peakNits(info.peak.nits),
+        pLogicalDevice(info.pLogicalDevice), m_pConfig(info.pConfig->shared_from_this()), m_peakNits(info.peak.nits),
         m_displayCodeNits(info.peak.codeNits),
         m_passthrough(!info.autoHdrActive && calibrationPassthrough(info.pConfig)),
         m_appliesGain(wantsGain(info.pConfig, info.autoHdrActive)), m_destFormat(info.destFormat), m_toneMapperMode(0)
     {
         for (const auto& p : NitCalibrationEffect::getCalibrationParams()) {
             if (p.key == "hdrToneMapper") {
-                m_toneMapperMode = static_cast<int32_t>(readParamValue(m_pConfig, p, p.defaultVal));
+                m_toneMapperMode = static_cast<int32_t>(readParamValue(m_pConfig.get(), p, p.defaultVal));
             } else if (p.key == "hdrHighlightRollOff") {
-                m_clipsHighlights = readParamValue(m_pConfig, p, p.defaultVal) != 0.0;
+                m_clipsHighlights = readParamValue(m_pConfig.get(), p, p.defaultVal) != 0.0;
             }
         }
 
         m_tuningRevision            = g_hdrTuningRevision.load(std::memory_order_relaxed);
-        m_expandsHighlights         = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) > 0.0f;
+        m_expandsHighlights         = AutoHdrAnalyzer::readHighlightStrength(m_pConfig.get()) > 0.0f;
         const auto imageCount       = static_cast<uint32_t>(info.inputImages.size());
         const ColorSpaceMode srcCsm = getColorSpaceMode(info.sourceFormat, info.sourceColorSpace);
         m_nativeHdr                 = srcCsm != ColorSpaceMode::SDR_SRGB;
         // Calibration off: only the encoding changes, levels above the display's peak are cut like the display would
-        const bool untouched = m_nativeHdr && calibrationOff(m_pConfig);
+        const bool untouched = m_nativeHdr && calibrationOff(m_pConfig.get());
         if (untouched) m_clipsHighlights = true;
         const bool adaptive =
             m_pConfig->getOption<bool>("hdrAdaptive", true) && (info.autoHdrActive || m_nativeHdr) && !untouched;
@@ -80,8 +80,8 @@ namespace vkBasalt
         const int32_t calibrationMode = m_passthrough ? 1 : 0;
 
         m_analyzer = std::make_unique<AutoHdrAnalyzer>(
-            pLogicalDevice, info.imageExtent, imageCount, m_pConfig, static_cast<int32_t>(srcCsm), hardwareDecoded,
-            sampleStride, m_peakNits, calibrationMode);
+            pLogicalDevice, info.imageExtent, imageCount, m_pConfig.get(), static_cast<int32_t>(srcCsm),
+            hardwareDecoded, sampleStride, m_peakNits, calibrationMode);
         // SAMPLED only: the fake images carry STORAGE, which _SRGB views don't support
         // (VUID-VkImageViewCreateInfo-usage-02275).
         for (VkImage image : info.inputImages) {
@@ -184,9 +184,9 @@ namespace vkBasalt
 
     void HdrOutput::writeFixedMetrics()
     {
-        const float white     = resolveWhiteNits(m_pConfig, m_nativeHdr) * 0.01f;
+        const float white     = resolveWhiteNits(m_pConfig.get(), m_nativeHdr) * 0.01f;
         const float peak      = m_peakNits * 0.01f;
-        const float highlight = AutoHdrAnalyzer::readHighlightStrength(m_pConfig) * std::max(peak - white, 0.0f);
+        const float highlight = AutoHdrAnalyzer::readHighlightStrength(m_pConfig.get()) * std::max(peak - white, 0.0f);
         // Without the analyzer the game's peak is unknown, 1000 nits is the most common mastering peak. It only matters when
         // the display is dimmer than that. 203 nits is the reference white the calibration gain is relative to. In
         // passthrough the game is expected to be set up for the display, so only what exceeds it is cut.
@@ -213,8 +213,8 @@ namespace vkBasalt
 
     bool HdrOutput::canTuneLive() const
     {
-        return m_analyzer && m_expandsHighlights == (AutoHdrAnalyzer::readHighlightStrength(m_pConfig) > 0.0f)
-               && m_appliesGain == wantsGain(m_pConfig, !m_nativeHdr);
+        return m_analyzer && m_expandsHighlights == (AutoHdrAnalyzer::readHighlightStrength(m_pConfig.get()) > 0.0f)
+               && m_appliesGain == wantsGain(m_pConfig.get(), !m_nativeHdr);
     }
 
     HdrStatus HdrOutput::status() const
@@ -232,7 +232,7 @@ namespace vkBasalt
             s.white       = s.whitePoint;
             s.peak        = m_peakNits;
             if (!m_nativeHdr) s.highlights = m_fixedMetrics[A::HighlightGain] * 100.0f;
-            s.highlightStrength = A::readHighlightStrength(m_pConfig);
+            s.highlightStrength = A::readHighlightStrength(m_pConfig.get());
         }
         const A::Metrics& m = m_analyzer ? m_analyzer->metrics() : m_fixedMetrics;
 
@@ -283,7 +283,7 @@ namespace vkBasalt
             const uint32_t revision = g_hdrTuningRevision.load(std::memory_order_relaxed);
             if (revision != m_tuningRevision) {
                 m_tuningRevision = revision;
-                m_analyzer->readTuning(m_pConfig);
+                m_analyzer->readTuning(m_pConfig.get());
             }
             m_analyzer->readbackMetrics(imageIndex);
             m_analyzer->updateFrameSlot(imageIndex);

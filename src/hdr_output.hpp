@@ -79,7 +79,7 @@ namespace vkBasalt
         void writeFixedMetrics();
 
         LogicalDevice* pLogicalDevice;
-        Config* m_pConfig;
+        std::shared_ptr<Config> m_pConfig; // read while the chain runs, also after a reload replaced it
         float m_peakNits;
         float m_displayCodeNits;
         bool m_passthrough; // native HDR with the game's own calibration
