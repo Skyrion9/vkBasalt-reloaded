@@ -10,7 +10,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #define VK_USE_PLATFORM_WAYLAND_KHR
@@ -399,16 +398,9 @@ namespace vkBasalt
                     };
                     return reinterpret_cast<PFN_vkVoidFunction>(allocate);
                 }
-                // The validation layer warns when a device is asked for one of these
-                const std::string_view name = function_name;
-                if (name.starts_with("vkGetPhysicalDevice") || name == "vkEnumeratePhysicalDevices"
-                    || name == "vkDestroySurfaceKHR")
-                    return dev->vki.GetInstanceProcAddr(dev->instance, function_name);
-                PFN_vkVoidFunction func = dev->vkd.GetDeviceProcAddr(dev->device, function_name);
-                if (!func) {
-                    func = dev->vki.GetInstanceProcAddr(dev->instance, function_name);
-                }
-                return func;
+                // First, because the validation layer warns when a device is asked for one of these
+                if (PFN_vkVoidFunction func = findInstanceFunction(dev->vki, function_name)) return func;
+                return dev->vkd.GetDeviceProcAddr(dev->device, function_name);
             };
             if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_1, loader_func, m_pDevice))
                 Logger::err("the overlay could not load all Vulkan functions");

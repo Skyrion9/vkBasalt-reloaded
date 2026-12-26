@@ -2,13 +2,16 @@
     FORVKFUNC(DestroyInstance) \
     FORVKFUNC(DestroySurfaceKHR) \
     FORVKFUNC(EnumerateDeviceExtensionProperties) \
+    FORVKFUNC(EnumeratePhysicalDevices) \
     FORVKFUNC(GetInstanceProcAddr) \
     FORVKFUNC(GetPhysicalDeviceFeatures2) \
     FORVKFUNC(GetPhysicalDeviceFormatProperties) \
     FORVKFUNC(GetPhysicalDeviceMemoryProperties) \
     FORVKFUNC(GetPhysicalDeviceQueueFamilyProperties) \
     FORVKFUNC(GetPhysicalDeviceProperties) \
-    FORVKFUNC(GetPhysicalDeviceSurfaceFormatsKHR)
+    FORVKFUNC(GetPhysicalDeviceSurfaceCapabilitiesKHR) \
+    FORVKFUNC(GetPhysicalDeviceSurfaceFormatsKHR) \
+    FORVKFUNC(GetPhysicalDeviceSurfacePresentModesKHR)
 
 #define VK_DEVICE_FUNCS \
     FORVKFUNC(AllocateCommandBuffers) \

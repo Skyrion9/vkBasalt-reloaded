@@ -1,6 +1,7 @@
 #include "vkdispatch.hpp"
 
 #include "vkfuncs.hpp"
+#include <cstring>
 #include <vulkan/vulkan_core.h>
 
 namespace vkBasalt
@@ -15,6 +16,15 @@ namespace vkBasalt
     } while (false);
         VK_INSTANCE_FUNCS
 #undef FORVKFUNC
+    }
+
+    PFN_vkVoidFunction findInstanceFunction(const InstanceDispatch& table, const char* name)
+    {
+#define FORVKFUNC(func) \
+    if (std::strcmp(name, "vk" #func) == 0) return reinterpret_cast<PFN_vkVoidFunction>(table.func);
+        VK_INSTANCE_FUNCS
+#undef FORVKFUNC
+        return nullptr;
     }
 
     void fillDispatchTableDevice(VkDevice device, PFN_vkGetDeviceProcAddr gdpa, DeviceDispatch* table)
