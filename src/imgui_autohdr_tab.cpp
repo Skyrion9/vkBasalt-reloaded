@@ -502,12 +502,23 @@ namespace vkBasalt
         const auto encoding    = m_pSwapchain->displayEncoded ? getDisplayEncoding(surface) : std::nullopt;
         const HdrPeak autoPeak = encoding ? resolveDisplayEncodedPeak(m_pConfig, *encoding, false)
                                           : resolveHdrPeak(m_pConfig, surface, m_pSwapchain->monitorName, false);
-        ImGui::Text("Display peak: %.0f nits (%s)", autoPeak.nits, hdrPeakSourceName(autoPeak.source));
+        if (const auto shown = encoding ? encoding : getSurfaceLuminance(surface)) {
+            char text[96];
+            std::snprintf(
+                text, sizeof(text), "Display: %.0f nits, desktop white %.0f nits", shown->targetPeak,
+                shown->referenceWhite);
+            ImGui::TextUnformatted(text);
+            logTestText("Display levels", text);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("What the desktop reports. Its brightness setting changes the white, not the peak.");
+        }
+        ImGui::Text("Peak for games: %.0f nits (%s)", autoPeak.nits, hdrPeakSourceName(autoPeak.source));
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip(
-                "The brightest level a game can use before it clips. It can differ from your display's data "
-                "sheet,\n"
-                "because the desktop scales HDR games with its SDR brightness setting.");
+                "The brightest level a game can use before it clips, in the game's own nits.\n"
+                "The desktop dims HDR games together with its white. So the darker the desktop, the more\n"
+                "room there is above white, and the higher this number. It is not the real brightness\n"
+                "of your display.");
         }
 
         if (tab.autoHdrActive && m_pSwapchain->hdrPeak.nits < autoPeak.nits * 0.98f
