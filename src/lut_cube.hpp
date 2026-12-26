@@ -1,11 +1,11 @@
 #ifndef LUT_CUBE_HPP_INCLUDED
 #define LUT_CUBE_HPP_INCLUDED
 
+#include <string>
+#include <string_view>
 #include <vector>
 #include <fstream>
-#include <string>
 #include <iostream>
-#include <vector>
 #include <unordered_map>
 #include <cstdlib>
 
@@ -52,7 +52,7 @@ namespace vkBasalt
         void parseLine(const std::string& line);
 
         // splits a tripel of floats
-        void splitTripel(std::string tripel, float& x, float& y, float& z);
+        bool splitTripel(std::string_view tripel, float& x, float& y, float& z);
 
         void clampTripel(float x, float y, float z, unsigned char& outX, unsigned char& outY, unsigned char& outZ);
 

@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "logger.hpp"
+#include "parse_float.hpp"
 
 #include <cstddef>
 #include <fstream>
@@ -62,12 +63,12 @@ namespace vkBasalt
         }
         if (line.find("DOMAIN_MIN") != std::string::npos) {
             line = line.substr(line.find("DOMAIN_MIN") + 10);
-            splitTripel(line, minX, minY, minZ);
+            if (!splitTripel(line, minX, minY, minZ)) Logger::warn("Malformed DOMAIN_MIN in .cube file");
             return;
         }
         if (line.find("DOMAIN_MAX") != std::string::npos) {
             line = line.substr(line.find("DOMAIN_MAX") + 10);
-            splitTripel(line, maxX, maxY, maxZ);
+            if (!splitTripel(line, maxX, maxY, maxZ)) Logger::warn("Malformed DOMAIN_MAX in .cube file");
             return;
         }
 
@@ -77,7 +78,10 @@ namespace vkBasalt
                 || line[0] == '.')) {
             float x = NAN, y = NAN, z = NAN;
             unsigned char outX = 0, outY = 0, outZ = 0;
-            splitTripel(line, x, y, z);
+            if (!splitTripel(line, x, y, z)) {
+                Logger::warn("Skipping malformed line in .cube file: " + line);
+                return;
+            }
             clampTripel(x, y, z, outX, outY, outZ);
             writeColor(currentX, currentY, currentZ, outX, outY, outZ);
 
@@ -104,21 +108,10 @@ namespace vkBasalt
         return text.substr(start);
     }
 
-    // Fixed: Use std::stof's native 'pos' argument to completely eliminate std::string::npos crashes
-    void LutCube::splitTripel(std::string tripel, float& x, float& y, float& z)
+    // Returns false when the line does not hold three numbers.
+    bool LutCube::splitTripel(std::string_view tripel, float& x, float& y, float& z)
     {
-        size_t pos = 0;
-
-        tripel = skipWhiteSpace(tripel);
-        x      = std::stof(tripel, &pos);
-        tripel = tripel.substr(pos);
-
-        tripel = skipWhiteSpace(tripel);
-        y      = std::stof(tripel, &pos);
-        tripel = tripel.substr(pos);
-
-        tripel = skipWhiteSpace(tripel);
-        z      = std::stof(tripel, &pos);
+        return takeFloat(tripel, x) && takeFloat(tripel, y) && takeFloat(tripel, z);
     }
 
     // Fixed: Prevent divide-by-zero and use proper C++ casting and clamping
@@ -133,9 +126,9 @@ namespace vkBasalt
         if (rangeY == 0.0f) rangeY = 1.0f;
         if (rangeZ == 0.0f) rangeZ = 1.0f;
 
-        outX = static_cast<unsigned char>(std::clamp(255.0f * (x / rangeX), 0.0f, 255.0f));
-        outY = static_cast<unsigned char>(std::clamp(255.0f * (y / rangeY), 0.0f, 255.0f));
-        outZ = static_cast<unsigned char>(std::clamp(255.0f * (z / rangeZ), 0.0f, 255.0f));
+        outX = static_cast<unsigned char>(std::clamp(255.0f * ((x - minX) / rangeX) + 0.5f, 0.0f, 255.0f));
+        outY = static_cast<unsigned char>(std::clamp(255.0f * ((y - minY) / rangeY) + 0.5f, 0.0f, 255.0f));
+        outZ = static_cast<unsigned char>(std::clamp(255.0f * ((z - minZ) / rangeZ) + 0.5f, 0.0f, 255.0f));
     }
 
     // Fixed: Add bounds checking to prevent heap buffer overflow on malformed files

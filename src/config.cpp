@@ -1,5 +1,6 @@
 #include "config.hpp"
 #include "logger.hpp"
+#include "parse_float.hpp"
 #include "game_detect.hpp"
 #include "hdr_detect.hpp"
 
@@ -387,9 +388,9 @@ namespace vkBasalt
         std::string value;
         if (findOption(option, value)) {
             std::ranges::replace(value, ',', '.');
-            char* end    = nullptr;
-            float fvalue = std::strtof(value.c_str(), &end);
-            if (end == value.c_str()) {
+            std::string_view text = value;
+            float fvalue          = 0.0f;
+            if (!takeFloat(text, fvalue)) {
                 Logger::warn("invalid float value for: " + option);
             } else {
                 result = fvalue;
