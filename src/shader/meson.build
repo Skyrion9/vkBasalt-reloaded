@@ -24,6 +24,8 @@ shader_src = [
     'auto_hdr_accumulate.comp.glsl',
     'auto_hdr_reduce.comp.glsl',
     'hdr_debug_pattern.comp.glsl',
+    'imgui_overlay.vert.glsl',
+    'imgui_overlay.frag.glsl',
     'test_scene.frag.glsl',
 ]
 

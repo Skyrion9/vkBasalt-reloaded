@@ -45,6 +45,8 @@
 #include "compute_test.comp.h"
 #include "frame_accumulate.comp.h"
 #include "frame_resolve.comp.h"
+#include "imgui_overlay.vert.h"
+#include "imgui_overlay.frag.h"
 #include "nit_calibration.frag.h"
 #include "auto_hdr_accumulate.comp.h"
 #include "auto_hdr_reduce.comp.h"
@@ -243,6 +245,16 @@ namespace vkBasalt
         .data           = frame_resolve_comp_zst,
         .compressedSize = sizeof(frame_resolve_comp_zst),
         .originalSize   = frame_resolve_comp_spirv_size};
+    const CompressedShader imgui_overlay_vert = {
+        .data           = imgui_overlay_vert_zst,
+        .compressedSize = sizeof(imgui_overlay_vert_zst),
+        .originalSize   = imgui_overlay_vert_spirv_size};
+
+    const CompressedShader imgui_overlay_frag = {
+        .data           = imgui_overlay_frag_zst,
+        .compressedSize = sizeof(imgui_overlay_frag_zst),
+        .originalSize   = imgui_overlay_frag_spirv_size};
+
     const CompressedShader nit_calibration_frag = {
         .data           = nit_calibration_frag_zst,
         .compressedSize = sizeof(nit_calibration_frag_zst),

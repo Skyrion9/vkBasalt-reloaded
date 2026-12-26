@@ -5,6 +5,7 @@
 #include "config.hpp"
 #include "effect.hpp"
 #include "imgui_file_browser.hpp"
+#include "imgui_hdr_pipeline.hpp"
 
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
@@ -177,6 +178,7 @@ namespace vkBasalt
 
         LogicalDevice* m_pDevice;
         LogicalSwapchain* m_pSwapchain;
+        ImGuiHdrPipeline m_hdrPipeline;
         VkSurfaceKHR m_surface;
         bool m_released = false;
         Config* m_pConfig;

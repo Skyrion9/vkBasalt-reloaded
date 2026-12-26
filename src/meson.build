@@ -57,6 +57,7 @@ vkBasalt_src = [
     'imgui_scopes.cpp',
     'imgui_fxaa_notice.cpp',
     'imgui_hdr_status.cpp',
+    'imgui_hdr_pipeline.cpp',
     'imgui_shaders_tab.cpp',
     'imgui_theme.cpp',
     'imgui_widgets.cpp',

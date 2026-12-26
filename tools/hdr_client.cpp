@@ -17,6 +17,8 @@
 //     OUTPUT: display (encoded for the display), or the format of the swapchain.
 //   vkbasalt-hdr-client check-pattern OUTPUT PEAK FILE.exr
 //     The same for the layer's HDR debug pattern with its default sliders.
+//   vkbasalt-hdr-client check-overlay OUTPUT WHITE RRGGBB FILE.exr
+//     Whether the overlay's background is in the capture with this sRGB color, shown with white at WHITE nits.
 //
 // FORMAT: sdr8, sdr8srgb, sdr10, sdr10r (red and blue swapped), pq, scrgb, fp16 (float without an HDR color space), hlg, bt2020linear, p3linear
 
@@ -253,6 +255,40 @@ namespace
         std::free(pixels);
         std::printf("%s -> %s: worst difference %.2f %%\n", source->name, output->name, worst * 100);
         return failed ? 1 : 0;
+    }
+
+    // The overlay's window covers a good part of the image, but where exactly depends on its layout. So count the pixels.
+    int checkOverlay(int argc, char** argv)
+    {
+        if (argc != 4) return std::fprintf(stderr, "check-overlay OUTPUT WHITE RRGGBB FILE.exr\n"), 1;
+        const bool display   = std::string(argv[0]) == "display";
+        const Format* output = findFormat(argv[0]);
+        if (!display && !output) return std::fprintf(stderr, "unknown format\n"), 1;
+        const unsigned long hex = std::strtoul(argv[2], nullptr, 16);
+        Color want{};
+        for (int i = 0; i < 3; i++)
+            want[i] = srgbDecode(static_cast<double>(hex >> (16 - 8 * i) & 0xff) / 255) * std::atof(argv[1]);
+        want              = convert(want, Primaries::Rec709, display ? Primaries::Rec2020 : output->primaries);
+        const double unit = !display && output->transfer == Transfer::Linear80 ? 80 : 100;
+
+        float* pixels     = nullptr;
+        const char* error = nullptr;
+        int width = 0, height = 0;
+        if (LoadEXR(&pixels, &width, &height, argv[3], &error) != TINYEXR_SUCCESS)
+            return std::fprintf(stderr, "%s: %s\n", argv[3], error ? error : "cannot read"), 1;
+        const size_t total = static_cast<size_t>(width) * height;
+        size_t found       = 0;
+        for (size_t p = 0; p < total; p++) {
+            bool same = true;
+            for (int i = 0; i < 3; i++)
+                same = same && std::abs(pixels[4 * p + i] * unit - want[i]) <= std::max(want[i], 5.0) * 0.03;
+            found += same;
+        }
+        std::free(pixels);
+        const double percent = 100.0 * static_cast<double>(found) / static_cast<double>(total);
+        std::printf(
+            "%.1f %% of the image has the overlay's color, %.1f %.1f %.1f nits\n", percent, want[0], want[1], want[2]);
+        return percent < 5 ? 1 : 0;
     }
 
     // The HDR debug pattern with its default sliders: 950 nits in the middle, 50 around it, both at most the output's peak
@@ -892,6 +928,8 @@ int main(int argc, char** argv)
     if (argc > 1 && !std::strcmp(argv[1], "run")) return run(argc - 2, argv + 2);
     if (argc > 1 && !std::strcmp(argv[1], "check")) return check(argc - 2, argv + 2);
     if (argc > 1 && !std::strcmp(argv[1], "check-pattern")) return checkPattern(argc - 2, argv + 2);
-    std::fprintf(stderr, "usage: %s run|check|check-pattern ..., see the top of tools/hdr_client.cpp\n", argv[0]);
+    if (argc > 1 && !std::strcmp(argv[1], "check-overlay")) return checkOverlay(argc - 2, argv + 2);
+    std::fprintf(
+        stderr, "usage: %s run|check|check-pattern|check-overlay ..., see the top of tools/hdr_client.cpp\n", argv[0]);
     return 1;
 }

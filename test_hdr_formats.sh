@@ -334,6 +334,35 @@ scopes pq_game pq 64 "flat_white*0.5" 1 92.2 "${BASE}effects=cas\n"
 scopes scrgb_output scrgb 97 flat_white 0 80 "${BASE}effects=cas\n"
 scopes scrgb_game scrgb 97 flat_white 1 80 "${BASE}effects=cas\n"
 
+echo "=== Colors of the overlay ==="
+# overlay NAME SOURCE OUTPUT WHITE CONFIG [TARGET]: the overlay's background has to have the same color in every format, with
+# white at the desktop's. An opaque color that the picture behind it does not have.
+overlay() {
+    local name="overlay_$1" problem shot result
+    my_case || return 0
+    VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=10 SHOT_FRAME="${SHOT_FRAME:-60}" \
+        run_game "$name" "${5}themeBg=905030\nthemeBgAlpha=1.0\n" "${6:-}" "$2:${FRAMES:-75}"
+    problem="$(run_problem)"
+    shot="$(find "$DIR/shot" -name '*.exr' | head -1)"
+    [ -n "$shot" ] || problem="${problem:-no capture}"
+    [ -n "$problem" ] || result="$("$CLIENT" check-overlay "$3" "$4" 905030 "$shot")" || problem="$result"
+    report "$name" "$problem"
+}
+overlay sdr sdr8 sdr8 100 "autoHdr=off\neffects=cas\n" # captures of SDR images have white at 100 nits
+overlay sdr8_to_display sdr8 display $WHITE "${BASE}effects=cas\n"
+overlay sdr8_to_pq sdr8 pq $WHITE "${NORMAL}effects=cas\n"
+overlay sdr8_to_hlg sdr8 hlg $WHITE "${NORMAL}effects=cas\n" 1000104010
+overlay sdr8_to_bt2020linear sdr8 bt2020linear $WHITE "${NORMAL}effects=cas\n" 1000104007
+overlay sdr8_to_p3linear sdr8 p3linear $WHITE "${NORMAL}effects=cas\n" 1000104003
+for source in pq scrgb; do
+    overlay "${source}_to_display" $source display $WHITE "${BASE}effects=cas\n"
+    overlay "${source}_normal" $source $source $WHITE "${NORMAL}effects=cas\n"
+    REFERENCE=none overlay "${source}_not_calibrated" $source $source 203 "${NORMAL}effects=cas\n"
+    # The desktop's brightness changes while the overlay is open: 100 % and 0 %
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="167,21 167,65@25" overlay "${source}_brighter" $source display $WHITE "effects=cas\n"
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="167,21 167,3@25" overlay "${source}_dimmer" $source display $WHITE "effects=cas\n"
+done
+
 echo "=== The overlay stays as it is when the swapchain is replaced ==="
 # The normal client passes the old swapchain along, the one like DXVK destroys it first
 for client in "" --dxvk; do

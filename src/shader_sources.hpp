@@ -93,6 +93,8 @@ namespace vkBasalt
     extern const CompressedShader compute_test_comp;
     extern const CompressedShader frame_accumulate_comp;
     extern const CompressedShader frame_resolve_comp;
+    extern const CompressedShader imgui_overlay_vert;
+    extern const CompressedShader imgui_overlay_frag;
     extern const CompressedShader nit_calibration_frag;
     extern const CompressedShader auto_hdr_accumulate_comp;
     extern const CompressedShader auto_hdr_reduce_comp;

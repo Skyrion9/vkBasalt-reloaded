@@ -218,6 +218,7 @@ namespace vkBasalt
 
     void ImGuiOverlay::destroyRenderResources()
     {
+        m_hdrPipeline.destroy(m_pDevice);
         for (auto fb : m_framebuffers) {
             if (fb) m_pDevice->vkd.DestroyFramebuffer(m_pDevice->device, fb, nullptr);
         }
@@ -528,10 +529,11 @@ namespace vkBasalt
         info.renderArea.extent.width  = width;
         info.renderArea.extent.height = height;
 
+        const VkPipeline hdrPipeline = m_hdrPipeline.get(m_pDevice, *m_pSwapchain, m_renderPass);
         m_pDevice->vkd.CmdBeginRenderPass(cmdBuf, &info, VK_SUBPASS_CONTENTS_INLINE);
 
         // ImGui v1.92.x will automatically upload the font texture here on the first frame using our patched fence-based VkQueueSubmit.
-        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmdBuf);
+        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmdBuf, hdrPipeline);
 
         m_pDevice->vkd.CmdEndRenderPass(cmdBuf);
 
