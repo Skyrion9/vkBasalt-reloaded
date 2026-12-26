@@ -1,7 +1,10 @@
 #include "lut_stage.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -21,6 +24,19 @@
 
 namespace vkBasalt
 {
+    // A strip holds one tile per blue level, side by side: red goes to the right in a tile and green down. The 3D image wants
+    // whole tiles one after another, with red on x, green on y and blue on z.
+    static std::vector<stbi_uc> stripToCube(const stbi_uc* strip, size_t size)
+    {
+        std::vector<stbi_uc> cube(size * size * size * 4);
+        for (size_t blue = 0; blue < size; blue++)
+            for (size_t green = 0; green < size; green++)
+                std::copy_n(
+                    strip + (green * size * size + blue * size) * 4, size * 4,
+                    cube.data() + (blue * size + green) * size * 4);
+        return cube;
+    }
+
     LutStage::LutStage(LogicalDevice* pLogicalDevice, Config* pConfig) : pLogicalDevice(pLogicalDevice)
     {
         auto lutFile             = pConfig->getOption<std::string>("lutFile", "");
@@ -31,8 +47,8 @@ namespace vkBasalt
 
         int height = 0;
         LutCube lutCube;
+        std::vector<stbi_uc> stripCube;
         stbi_uc* pixels = nullptr;
-        bool freePixels = false;
         bool fileValid  = false;
 
         if (!lutFile.empty()) {
@@ -46,9 +62,8 @@ namespace vkBasalt
                                                      255, 255, 0,   255, 255, 255, 255, 255, 255, 255};
 
         auto useIdentityLut = [&]() {
-            pixels     = identityLut;
-            height     = 2;
-            freePixels = false;
+            pixels = identityLut;
+            height = 2;
         };
 
         if (!fileValid) {
@@ -59,8 +74,9 @@ namespace vkBasalt
             }
             useIdentityLut();
         } else {
-            const bool isCube =
-                lutFile.find(".cube") != std::string::npos || lutFile.find(".CUBE") != std::string::npos;
+            std::string extension = std::filesystem::path(lutFile).extension().string();
+            std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return std::tolower(c); });
+            const bool isCube = extension == ".cube";
             if (isCube) {
                 lutCube = LutCube(lutFile);
                 if (lutCube.size == 0) {
@@ -82,7 +98,9 @@ namespace vkBasalt
                     stbi_image_free(pixels);
                     useIdentityLut();
                 } else {
-                    freePixels = true;
+                    stripCube = stripToCube(pixels, static_cast<size_t>(height));
+                    stbi_image_free(pixels);
+                    pixels = stripCube.data();
                 }
             }
         }
@@ -96,7 +114,6 @@ namespace vkBasalt
             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
             m_memory)[0];
         uploadToImage(pLogicalDevice, m_image, extent, edge * edge * edge * 4, pixels);
-        if (freePixels) stbi_image_free(pixels);
 
         m_view = createImageViews(
             pLogicalDevice, VK_FORMAT_R8G8B8A8_UNORM, std::vector<VkImage>(1, m_image), VK_IMAGE_VIEW_TYPE_3D)[0];
