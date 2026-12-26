@@ -119,7 +119,8 @@ namespace vkBasalt
         PFN_vkGetInstanceProcAddr gpa = layerCreateInfo->u.pLayerInfo->pfnNextGetInstanceProcAddr;
 
         // 2. Move chain on for next layer
-        layerCreateInfo->u.pLayerInfo = layerCreateInfo->u.pLayerInfo->pNext;
+        auto* nextLayerInfo           = layerCreateInfo->u.pLayerInfo->pNext;
+        layerCreateInfo->u.pLayerInfo = nextLayerInfo;
         auto createFunc               = reinterpret_cast<PFN_vkCreateInstance>(gpa(VK_NULL_HANDLE, "vkCreateInstance"));
         VkInstanceCreateInfo modifiedCreateInfo = *pCreateInfo;
 
@@ -171,6 +172,7 @@ namespace vkBasalt
                 enabledExtensionNames.end());
             modifiedCreateInfo.ppEnabledExtensionNames = enabledExtensionNames.data();
             modifiedCreateInfo.enabledExtensionCount   = enabledExtensionNames.size();
+            layerCreateInfo->u.pLayerInfo              = nextLayerInfo; // the layers below advanced it already
             ret                                        = createFunc(&modifiedCreateInfo, pAllocator, pInstance);
             supportsSwapchainColorspace                = false;
         }
@@ -251,7 +253,10 @@ namespace vkBasalt
         // move chain on for next layer
         layerCreateInfo->u.pLayerInfo = layerCreateInfo->u.pLayerInfo->pNext;
 
-        auto createFunc = reinterpret_cast<PFN_vkCreateDevice>(gipa(VK_NULL_HANDLE, "vkCreateDevice"));
+        // vkCreateDevice is not a global command: with a null instance the next layer may return null for it.
+        auto createFunc =
+            reinterpret_cast<PFN_vkCreateDevice>(gipa(instanceMap[GetKey(physicalDevice)], "vkCreateDevice"));
+        if (createFunc == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
 
         // check and activate extentions
         uint32_t extensionCount = 0;
