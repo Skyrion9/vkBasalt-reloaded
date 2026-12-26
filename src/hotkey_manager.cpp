@@ -29,7 +29,7 @@ namespace vkBasalt
     {
         AutoHdrKeyAction action = AutoHdrKeyAction::None;
         for (const auto& [sc, lsc] : swapchainMap) {
-            if (!lsc) continue;
+            if (!lsc || lsc->retired) continue;
             if (getColorSpaceMode(lsc->sourceFormat, lsc->sourceColorSpace) != ColorSpaceMode::SDR_SRGB) {
                 const bool manual = pConfig->getOption<std::string>("hdrCalibrationMode", "passthrough") == "manual";
                 return manual ? AutoHdrKeyAction::ToggleManualCalibration : AutoHdrKeyAction::None;
@@ -88,6 +88,7 @@ namespace vkBasalt
 
         auto rebuildAll = [&]() {
             for (auto& pair : swapchainMap) {
+                if (pair.second->retired) continue;
                 rebuildEffectChain(pair.second->pLogicalDevice, pair.second.get(), pConfig.get(), overlayManager);
             }
         };

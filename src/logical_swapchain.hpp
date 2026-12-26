@@ -105,6 +105,8 @@ namespace vkBasalt
             0;           // bit per swapchain image that was rendered to, the others have no content or layout yet
         HdrPeak hdrPeak; // what the current chain was built with
 
+        bool retired = false; // passed as oldSwapchain, the game only destroys it from here on
+
         // X11 input target for the surface this swapchain renders into. CEF games create several
         // surfaces on different windows, so the last created global window is not necessarily ours.
         void* surfaceDisplay = nullptr;

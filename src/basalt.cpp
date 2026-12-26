@@ -20,6 +20,7 @@
 #include <memory>
 #include <cstring>
 #include <algorithm>
+#include <span>
 #include <cstdlib>
 
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
@@ -259,6 +260,32 @@ namespace vkBasalt
         auto createFunc =
             reinterpret_cast<PFN_vkCreateDevice>(gipa(instanceMap[GetKey(physicalDevice)], "vkCreateDevice"));
         if (createFunc == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+
+        // A device without a graphics queue (video encoders, compute libraries inside the game) can't run the effects. It stays
+        // exactly as the program asked for it.
+        uint32_t familyCount = 0;
+        instanceDispatchMap[GetKey(physicalDevice)].GetPhysicalDeviceQueueFamilyProperties(
+            physicalDevice, &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> families(familyCount);
+        instanceDispatchMap[GetKey(physicalDevice)].GetPhysicalDeviceQueueFamilyProperties(
+            physicalDevice, &familyCount, families.data());
+        const std::span askedQueues(pCreateInfo->pQueueCreateInfos, pCreateInfo->queueCreateInfoCount);
+        if (std::ranges::none_of(askedQueues, [&](const VkDeviceQueueCreateInfo& asked) {
+                return asked.queueFamilyIndex < familyCount
+                       && (families[asked.queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT);
+            })) {
+            const VkResult ret = createFunc(physicalDevice, pCreateInfo, pAllocator, pDevice);
+            if (ret != VK_SUCCESS) return ret;
+            auto untouched            = std::make_shared<LogicalDevice>();
+            untouched->vki            = instanceDispatchMap[GetKey(physicalDevice)];
+            untouched->device         = *pDevice;
+            untouched->physicalDevice = physicalDevice;
+            untouched->instance       = instanceMap[GetKey(physicalDevice)];
+            fillDispatchTableDevice(*pDevice, gdpa, &untouched->vkd);
+            deviceMap[GetKey(*pDevice)] = untouched;
+            Logger::info("a device without a graphics queue: no effects there");
+            return VK_SUCCESS;
+        }
 
         // check and activate extentions
         uint32_t extensionCount = 0;
@@ -668,6 +695,13 @@ namespace vkBasalt
         std::scoped_lock l(globalLock);
         LogicalDevice* pLogicalDevice               = deviceMap[GetKey(device)].get();
         VkSwapchainCreateInfoKHR modifiedCreateInfo = *pCreateInfo;
+        if (!pLogicalDevice->queue)
+            return pLogicalDevice->vkd.CreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
+
+        // The game has given this one up, also when the new one fails. It can still present what it acquired, but takes no
+        // part in rebuilds.
+        if (const auto old = swapchainMap.find(pCreateInfo->oldSwapchain); old != swapchainMap.end())
+            old->second->retired = true;
 
         VkFormat format = modifiedCreateInfo.imageFormat;
 
@@ -1001,7 +1035,7 @@ namespace vkBasalt
 
         LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
 
-        if (pSwapchainImages == nullptr) {
+        if (pSwapchainImages == nullptr || !pLogicalDevice->queue) {
             return pLogicalDevice->vkd.GetSwapchainImagesKHR(device, swapchain, pCount, pSwapchainImages);
         }
 
@@ -1279,6 +1313,7 @@ namespace vkBasalt
 
             // Passthrough Mode Timer (Per swapchain)
             for (auto& [sc, lsc] : swapchainMap) {
+                if (lsc->retired) continue;
                 if (lsc->passthroughEligible && !lsc->passthroughActive) {
                     if (!lsc->passthroughTimerActive) {
                         lsc->passthroughTimerStart  = std::chrono::steady_clock::now();
@@ -1330,7 +1365,7 @@ namespace vkBasalt
                 // unsaved changes, so it is not reread.
                 if (pollSurfaceColors()) {
                     for (auto& [sc, lsc] : swapchainMap)
-                        if (hdrPeakOutdated(pConfig.get(), lsc.get())) g_triggerPreviewReload = true;
+                        if (!lsc->retired && hdrPeakOutdated(pConfig.get(), lsc.get())) g_triggerPreviewReload = true;
                 }
                 for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
                     auto it = swapchainMap.find(pPresentInfo->pSwapchains[i]);
@@ -1358,6 +1393,7 @@ namespace vkBasalt
         }
 
         if (!pLogicalDevice) return VK_ERROR_DEVICE_LOST;
+        if (!pLogicalDevice->queue) return pLogicalDevice->vkd.QueuePresentKHR(queue, pPresentInfo);
 
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
         ensureWaylandRegistryBound();
