@@ -1,6 +1,7 @@
 #include "effect_reshade.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -10,6 +11,7 @@
 
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -53,9 +55,13 @@ namespace vkBasalt
         std::string effectName) :
         pLogicalDevice(pLogicalDevice), inputImages(inputImages), outputImages(outputImages), imageExtent(imageExtent),
         pConfig(pConfig), effectName(effectName), inputOutputFormatUNORM(convertToUNORM(format)),
-        inputOutputFormatSRGB(convertToSRGB(format)), bufferSize(module.total_uniform_size)
+        inputOutputFormatSRGB(convertToSRGB(format))
     {
         Logger::debug("in creating ReshadeEffect");
+
+        // Throws if the shader does not compile, so it has to run before anything is allocated: the destructor
+        // of a half constructed object never runs
+        createReshadeModule();
 
         inputImageViewsSRGB  = createImageViews(pLogicalDevice, inputOutputFormatSRGB, inputImages);
         inputImageViewsUNORM = createImageViews(pLogicalDevice, inputOutputFormatUNORM, inputImages);
@@ -64,12 +70,12 @@ namespace vkBasalt
         outputImageViewsUNORM = createImageViews(pLogicalDevice, inputOutputFormatUNORM, outputImages);
         Logger::debug("created ImageViews");
 
-        createReshadeModule();
-
         enumerateReshadeUniforms(module);
 
         uniforms = createReshadeUniforms(module);
 
+        // Only known after createReshadeModule, so it cannot move to the member initializer list
+        bufferSize = module.total_uniform_size;
         if (bufferSize) {
             const VkDeviceSize align = std::max<VkDeviceSize>(
                 pLogicalDevice->physicalDeviceProperties.limits.minUniformBufferOffsetAlignment, 1);
@@ -225,31 +231,30 @@ namespace vkBasalt
 
                 FILE* const file = fopen(filePath.c_str(), "rb");
 
+                int channels = 0;
                 if (file == nullptr) {
                     Logger::err("couldn't open texture: " + filePath);
-                }
-                if (stbi_dds_test_file(file)) {
-                    int channels = 0;
-                    pixels       = stbi_dds_load_from_file(file, &width, &height, &channels, desiredChannels);
                 } else {
-                    int channels = 0;
-                    pixels       = stbi_load_from_file(file, &width, &height, &channels, desiredChannels);
+                    auto* const load = stbi_dds_test_file(file) ? stbi_dds_load_from_file : stbi_load_from_file;
+                    pixels           = load(file, &width, &height, &channels, desiredChannels);
+                    if (pixels == nullptr) Logger::err("couldn't decode texture: " + filePath);
+                    fclose(file);
                 }
 
-                // change RGBA to RG
+                // change RGBA to RG, the file is not always as large as the texture
                 if (textureFormatsUNORM[texture.unique_name] == VK_FORMAT_R8G8_UNORM) {
-                    uint32_t pos = 0;
-                    for (uint32_t j = 0; j < size; j += 4) {
-                        pixels[pos] = pixels[j];
-                        pos++;
-                        pixels[pos] = pixels[j + 1];
-                        pos++;
+                    for (size_t j = 0; pixels && j < static_cast<size_t>(width) * height; j++) {
+                        pixels[j * 2]     = pixels[j * 4];
+                        pixels[j * 2 + 1] = pixels[j * 4 + 1];
                     }
                     size /= 2;
                     desiredChannels /= 2;
                 }
 
-                if (std::cmp_not_equal(width, textureExtent.width)
+                if (pixels == nullptr) {
+                    resizedPixels.resize(size); // black, like ReShade shows a texture it cannot load
+                } else if (
+                    std::cmp_not_equal(width, textureExtent.width)
                     || std::cmp_not_equal(height, textureExtent.height)) {
                     resizedPixels.resize(size);
                     stbir_pixel_layout layout =
@@ -473,14 +478,32 @@ namespace vkBasalt
             subpassDescription.preserveAttachmentCount = 0;
             subpassDescription.pPreserveAttachments    = nullptr;
 
-            VkSubpassDependency subpassDependency;
-            subpassDependency.srcSubpass      = VK_SUBPASS_EXTERNAL;
-            subpassDependency.dstSubpass      = 0;
-            subpassDependency.srcStageMask    = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-            subpassDependency.dstStageMask    = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-            subpassDependency.srcAccessMask   = 0;
-            subpassDependency.dstAccessMask   = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            subpassDependency.dependencyFlags = 0;
+            // Passes read what earlier passes and frames wrote, so each one waits for them and makes its own writes visible.
+            constexpr VkPipelineStageFlags attachmentStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                                              | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                                                              | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            constexpr VkPipelineStageFlags readStages =
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+            constexpr VkAccessFlags attachmentWrites =
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            constexpr VkAccessFlags attachmentAccess =
+                attachmentWrites | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+            const std::array<VkSubpassDependency, 2> subpassDependencies = {{
+                {.srcSubpass      = VK_SUBPASS_EXTERNAL,
+                 .dstSubpass      = 0,
+                 .srcStageMask    = attachmentStages | readStages,
+                 .dstStageMask    = attachmentStages | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                 .srcAccessMask   = attachmentWrites | VK_ACCESS_TRANSFER_WRITE_BIT,
+                 .dstAccessMask   = attachmentAccess | VK_ACCESS_SHADER_READ_BIT,
+                 .dependencyFlags = 0},
+                {.srcSubpass      = 0,
+                 .dstSubpass      = VK_SUBPASS_EXTERNAL,
+                 .srcStageMask    = attachmentStages,
+                 .dstStageMask    = attachmentStages | readStages,
+                 .srcAccessMask   = attachmentWrites,
+                 .dstAccessMask   = attachmentAccess | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+                 .dependencyFlags = 0},
+            }};
 
             VkRenderPassCreateInfo renderPassCreateInfo;
             renderPassCreateInfo.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -490,8 +513,8 @@ namespace vkBasalt
             renderPassCreateInfo.pAttachments    = attachmentDescriptions.data();
             renderPassCreateInfo.subpassCount    = 1;
             renderPassCreateInfo.pSubpasses      = &subpassDescription;
-            renderPassCreateInfo.dependencyCount = 1;
-            renderPassCreateInfo.pDependencies   = &subpassDependency;
+            renderPassCreateInfo.dependencyCount = subpassDependencies.size();
+            renderPassCreateInfo.pDependencies   = subpassDependencies.data();
 
             VkRenderPass renderPass = nullptr;
             VkResult result         = pLogicalDevice->vkd.CreateRenderPass(
@@ -499,7 +522,6 @@ namespace vkBasalt
             ASSERT_VULKAN(result);
             renderPasses.push_back(renderPass);
 
-            // Zero-initialized to prevent garbage clearValueCount crashes
             VkRenderPassBeginInfo renderPassBeginInfo = {};
             renderPassBeginInfo.sType                 = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
             renderPassBeginInfo.pNext                 = nullptr;
@@ -507,12 +529,10 @@ namespace vkBasalt
             renderPassBeginInfo.framebuffer           = VK_NULL_HANDLE; // changed at apply time
             renderPassBeginInfo.renderArea            = scissor;
 
-            // ReShade effects that explicitly request clearing need a valid VkClearValue
-            VkClearValue clearValue = {{{0.0f, 0.0f, 0.0f, 1.0f}}};
-            if (pass.clear_render_targets || firstTimeStencilAccess) {
-                renderPassBeginInfo.clearValueCount = static_cast<uint32_t>(attachmentDescriptions.size());
-                renderPassBeginInfo.pClearValues    = &clearValue;
-            }
+            // ReShade clears everything to zero, so all passes share one constant: eight render targets and the stencil
+            static constexpr std::array<VkClearValue, 9> zeroClearValues{};
+            renderPassBeginInfo.clearValueCount = attachmentDescriptions.size();
+            renderPassBeginInfo.pClearValues    = zeroClearValues.data();
 
             renderPassBeginInfos.push_back(renderPassBeginInfo);
 
@@ -747,7 +767,7 @@ namespace vkBasalt
 
             VkPipeline pipeline = nullptr;
             result              = pLogicalDevice->vkd.CreateGraphicsPipelines(
-                pLogicalDevice->device, VK_NULL_HANDLE, 1, &pipelineCreateInfo, nullptr, &pipeline);
+                pLogicalDevice->device, pLogicalDevice->pipelineCache, 1, &pipelineCreateInfo, nullptr, &pipeline);
             ASSERT_VULKAN(result);
 
             graphicsPipelines.push_back(pipeline);
@@ -831,10 +851,13 @@ namespace vkBasalt
         // Barrier 1 inputImage -> ReShade)
         VkImageMemoryBarrier memoryBarrier = {};
         memoryBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        // Wait for the game's color/transfer writes to finish and flush cache
-        memoryBarrier.srcAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        // Wait for the game's or the previous effect's writes to finish and flush cache
+        memoryBarrier.srcAccessMask =
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         memoryBarrier.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT;
-        memoryBarrier.oldLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        // Only the first effect gets the image as the game left it, the others leave their output ready to sample
+        memoryBarrier.oldLayout =
+            isFirstInChain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         memoryBarrier.newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         memoryBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         memoryBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -847,29 +870,35 @@ namespace vkBasalt
             .layerCount     = 1};
 
         pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            commandBuffer,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT
+                | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &memoryBarrier);
 
         // outputImage -> ReShade)
         memoryBarrier.image         = outputImages[imageIndex];
-        memoryBarrier.srcAccessMask = 0; // Coming from UNDEFINED, no prior access to wait for
+        memoryBarrier.srcAccessMask = 0; // Coming from UNDEFINED, nothing to make visible
+        memoryBarrier.dstAccessMask =
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         memoryBarrier.oldLayout     = VK_IMAGE_LAYOUT_UNDEFINED;
         memoryBarrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
+            commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, // the layout change waits for the previous frame's use
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0,
             nullptr, 1, &memoryBarrier);
 
         // barrier 3 BackBuffer Image
         if (outputWrites > 1) {
             memoryBarrier.image = backBufferImages[imageIndex];
             pLogicalDevice->vkd.CmdPipelineBarrier(
-                commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
-                0, nullptr, 1, &memoryBarrier);
+                commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0,
+                nullptr, 1, &memoryBarrier);
         }
 
         // barrier 4 Stencil Image
         memoryBarrier.image         = stencilImage;
-        memoryBarrier.srcAccessMask = 0;
+        memoryBarrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         memoryBarrier.dstAccessMask =
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         memoryBarrier.oldLayout                   = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -877,14 +906,19 @@ namespace vkBasalt
         memoryBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT | VK_IMAGE_ASPECT_DEPTH_BIT;
 
         pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT, 0, 0, nullptr,
-            0, nullptr, 1, &memoryBarrier);
+            commandBuffer, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, 0, 0, nullptr, 0,
+            nullptr, 1, &memoryBarrier);
 
         Logger::debug("after the first pipeline barrier");
 
-        pLogicalDevice->vkd.CmdBindDescriptorSets(
-            commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1, &(inputDescriptorSets[imageIndex]), 0,
-            nullptr);
+        // A shader without samplers has no image sets to bind
+        const bool hasSamplers = !inputDescriptorSets.empty();
+        if (hasSamplers) {
+            pLogicalDevice->vkd.CmdBindDescriptorSets(
+                commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1,
+                &(inputDescriptorSets[imageIndex]), 0, nullptr);
+        }
         Logger::debug("after binding image sampler");
 
         if (bufferSize) {
@@ -911,7 +945,7 @@ namespace vkBasalt
             pLogicalDevice->vkd.CmdEndRenderPass(commandBuffer);
             Logger::debug("after end renderpass");
 
-            if (switchSamplers[i] && outputWrites > 1) {
+            if (hasSamplers && switchSamplers[i] && outputWrites > 1) {
                 if (backBufferNext) {
                     pLogicalDevice->vkd.CmdBindDescriptorSets(
                         commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 1, 1,
@@ -927,18 +961,19 @@ namespace vkBasalt
             for (auto& renderTarget : renderTargets[i]) {
                 generateMipMaps(
                     pLogicalDevice, commandBuffer, textureImages[renderTarget][0], textureExtents[renderTarget],
-                    textureMipLevels[renderTarget]);
+                    textureMipLevels[renderTarget], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
         }
 
-        // barrier 5 & 6 transition back to PRESENT_SRC_KHR
+        // barrier 5 & 6 hand the images on: PRESENT_SRC_KHR at the ends of the chain, ready to sample inside it
         VkImageMemoryBarrier secondBarrier = {};
         secondBarrier.sType                = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         // The render pass just finished writing to these images as color attachments we must wait for the COLOR_ATTACHMENT_OUTPUT stage
         secondBarrier.srcAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         secondBarrier.dstAccessMask       = VK_ACCESS_MEMORY_READ_BIT; // Presentation engine reads it
         secondBarrier.oldLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        secondBarrier.newLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        secondBarrier.newLayout =
+            isFirstInChain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         secondBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         secondBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         secondBarrier.image               = inputImages[imageIndex];
@@ -951,13 +986,19 @@ namespace vkBasalt
 
         pLogicalDevice->vkd.CmdPipelineBarrier(
             commandBuffer,
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, // Wait for render pass writes
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, // reads and writes
             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &secondBarrier);
 
         secondBarrier.image = outputImages[imageIndex];
+        secondBarrier.newLayout =
+            isLastInChain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        secondBarrier.dstAccessMask = isLastInChain ? VK_ACCESS_MEMORY_READ_BIT : VK_ACCESS_SHADER_READ_BIT;
         pLogicalDevice->vkd.CmdPipelineBarrier(
-            commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
-            nullptr, 0, nullptr, 1, &secondBarrier);
+            commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            isLastInChain ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT
+                          : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                             | VK_PIPELINE_STAGE_TRANSFER_BIT),
+            0, 0, nullptr, 0, nullptr, 1, &secondBarrier);
 
         Logger::debug("after the second pipeline barrier");
     }
@@ -1007,6 +1048,11 @@ namespace vkBasalt
         }
 
         std::set<VkImageView> imageViewSet;
+
+        // A shader without a COLOR texture never puts the input views into the maps below
+        for (const auto* views : {&inputImageViewsSRGB, &inputImageViewsUNORM}) {
+            imageViewSet.insert(views->begin(), views->end());
+        }
 
         for (auto& it : textureImageViewsSRGB) {
             for (auto imageView : it.second) {
@@ -1073,10 +1119,13 @@ namespace vkBasalt
         preprocessor.add_macro_definition("BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)");
         preprocessor.add_macro_definition(
             "BUFFER_COLOR_DEPTH", (inputOutputFormatUNORM == VK_FORMAT_A2R10G10B10_UNORM_PACK32) ? "10" : "8");
-        preprocessor.add_include_path(pConfig->getOption<std::string>("reshadeIncludePath"));
+        // Unset is valid: the preprocessor asserts on an empty path
+        if (const auto includePath = pConfig->getOption<std::string>("reshadeIncludePath"); !includePath.empty())
+            preprocessor.add_include_path(includePath);
         if (!preprocessor.append_file(pConfig->getOption<std::string>(effectName))) {
             Logger::err("failed to load shader file: " + pConfig->getOption<std::string>(effectName));
             Logger::err("Does the filepath exist and does it not include spaces?");
+            throw std::runtime_error("could not preprocess " + effectName);
         }
 
         reshadefx::parser parser;
@@ -1090,13 +1139,19 @@ namespace vkBasalt
             reshadefx::create_codegen_spirv(
                 true /* vulkan semantics */, true /* debug info */, true /* uniforms to spec constants */,
                 true /*flip vertex shader*/));
-        parser.parse(std::move(preprocessor.output()), codegen.get());
+        const bool parsed = parser.parse(std::move(preprocessor.output()), codegen.get());
 
         errors = parser.errors();
         if (errors != "") {
             Logger::err(errors);
         }
+        if (!parsed) throw std::runtime_error("could not compile " + effectName);
         codegen->write_result(module);
+        if (module.techniques.empty()) throw std::runtime_error("no technique in " + effectName);
+        for (const auto& texture : module.textures) {
+            if (texture.semantic.empty() && convertReshadeFormat(texture.format) == VK_FORMAT_UNDEFINED)
+                throw std::runtime_error("unsupported texture format in " + effectName);
+        }
 
         VkShaderModuleCreateInfo shaderCreateInfo;
         shaderCreateInfo.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;

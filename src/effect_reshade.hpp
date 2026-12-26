@@ -34,6 +34,7 @@ namespace vkBasalt
             Config* pConfig,
             std::string effectName);
         void applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
+        bool restoresInputLayout() const override { return true; }
         void updateEffect(uint32_t imageIndex) override;
         void useDepthImage(VkImageView depthImageView) override;
         ~ReshadeEffect() override;
@@ -94,7 +95,7 @@ namespace vkBasalt
         std::vector<VkImageView> backBufferImageViewsSRGB;
         VkBuffer stagingBuffer{};
         VkDeviceMemory stagingBufferMemory{};
-        uint32_t bufferSize;
+        uint32_t bufferSize = 0;
         // One uniform slot per swapchain image, each bound by that image's descriptor set, so updateEffect never
         // writes memory a still in flight frame is reading.
         VkDeviceSize bufferStride = 0;

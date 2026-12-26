@@ -49,7 +49,8 @@ namespace vkBasalt
         VkCommandBuffer commandBuffer,
         VkImage image,
         VkExtent3D extent,
-        uint32_t mipLevels);
+        uint32_t mipLevels,
+        VkImageLayout level0Layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 } // namespace vkBasalt
 
 #endif // IMAGE_HPP_INCLUDED

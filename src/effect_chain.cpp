@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -608,27 +609,32 @@ namespace vkBasalt
                         + (passes[i].appliesLut ? " (applies the LUT)" : "") + (writesHdr ? " (converts to HDR)" : ""));
                 } else {
                     // ReShade fallback
-                    auto shaderPath = pConfig->getOption<std::string>("reshadeShaderPath", "");
-                    if (shaderPath.empty()) shaderPath = pConfig->getOption<std::string>("reshadeTexturePath", "");
-                    if (shaderPath.empty()) shaderPath = pConfig->getOption<std::string>("reshadeIncludePath", "");
+                    // The effect name is a config key that holds the path of its .fx file, see ReshadeEffect::createReshadeModule
+                    const std::string fxPath = pConfig->getOption<std::string>(effectName, "");
+                    const bool fileExists    = !fxPath.empty() && std::ifstream(fxPath).good();
 
-                    bool fileExists = false;
-                    if (!shaderPath.empty()) {
-                        if (shaderPath.back() != '/') shaderPath += '/';
-                        std::string fullPath = shaderPath + effectName + ".fx";
-                        std::ifstream f(fullPath.c_str());
-                        fileExists = f.good();
-                    }
-
+                    std::shared_ptr<Effect> reshadeEffect;
                     if (fileExists) {
-                        pLogicalSwapchain->effects.push_back(
-                            std::make_shared<ReshadeEffect>(
+                        try {
+                            reshadeEffect = std::make_shared<ReshadeEffect>(
                                 pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->imageExtent,
-                                firstImages, secondImages, pConfig, effectName));
-                        Logger::debug("created ReshadeEffect for " + effectName);
+                                firstImages, secondImages, pConfig, effectName);
+                            Logger::debug("created ReshadeEffect for " + effectName);
+                        } catch (const std::exception& e) {
+                            Logger::err("Skipping effect '" + effectName + "': " + e.what());
+                        }
                     } else {
                         Logger::err("Unknown or missing effect: '" + effectName + "'. Skipping.");
                     }
+
+                    // The next effect reads the slice this one was meant to write, so a skipped effect still has to
+                    // pass the image on. Without the copy the rest of the chain works on an undefined image.
+                    if (!reshadeEffect) {
+                        reshadeEffect = std::make_shared<TransferEffect>(
+                            pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->imageExtent,
+                            firstImages, secondImages, pConfig);
+                    }
+                    pLogicalSwapchain->effects.push_back(reshadeEffect);
                 }
 
                 // Advance slice for the next effect, unless the current effect was in-place

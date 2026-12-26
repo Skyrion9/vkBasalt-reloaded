@@ -254,7 +254,8 @@ namespace vkBasalt
         VkCommandBuffer commandBuffer,
         VkImage image,
         VkExtent3D extent,
-        uint32_t mipLevels)
+        uint32_t mipLevels,
+        VkImageLayout level0Layout)
     {
         if (mipLevels < 2) {
             return;
@@ -279,16 +280,18 @@ namespace vkBasalt
             // 1. Transition level i-1 to TRANSFER_SRC (so it can be read by the blit)
             memoryBarrier.subresourceRange.baseMipLevel = i - 1;
 
-            // For the first iteration, level 0 is in TRANSFER_DST from the initial upload.
+            // For the first iteration, level 0 is in level0Layout: TRANSFER_DST after an upload, SHADER_READ_ONLY after a render pass.
             // For subsequent iterations, level i-1 is in TRANSFER_DST from the previous blit.
-            memoryBarrier.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            memoryBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; // Wait for the previous blit to finish!
+            memoryBarrier.oldLayout = i == 1 ? level0Layout : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            // Wait for the render pass, the upload or the previous blit to finish!
+            memoryBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
             memoryBarrier.newLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
             memoryBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 
             pLogicalDevice->vkd.CmdPipelineBarrier(
                 commandBuffer,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, // Fixed: Must wait for TRANSFER stage, not TOP_OF_PIPE
+                VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                    | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &memoryBarrier);
 
             // 2. Transition level i from UNDEFINED to TRANSFER_DST
@@ -299,8 +302,10 @@ namespace vkBasalt
             memoryBarrier.dstAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
 
             pLogicalDevice->vkd.CmdPipelineBarrier(
-                commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
-                nullptr, 1, &memoryBarrier);
+                commandBuffer,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                    | VK_PIPELINE_STAGE_TRANSFER_BIT, // the previous frame may still sample it
+                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &memoryBarrier);
 
             // 3. Perform the Blit
             VkImageBlit imageBlit{};

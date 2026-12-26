@@ -13,12 +13,13 @@ namespace vkBasalt
     VkDescriptorPool
     createDescriptorPool(LogicalDevice* pLogicalDevice, const std::vector<VkDescriptorPoolSize>& poolSizes)
     {
-        // maxSets = number of sets to allocate, not total descriptor count. For a single pool size, descriptorCount == maxSets.
-        // For multiple pool sizes, use the minimum descriptorCount across entries (each set consumes one descriptor from each pool size).
-        uint32_t setCount = poolSizes.empty() ? 0 : poolSizes[0].descriptorCount;
-
-        for (uint32_t i = 1; i < poolSizes.size(); i++) {
-            setCount = std::min(setCount, poolSizes[i].descriptorCount);
+        // A pool size of zero is invalid. The sum is an upper bound on the sets, since each set uses at least one descriptor.
+        std::vector<VkDescriptorPoolSize> usedPoolSizes;
+        uint32_t setCount = 0;
+        for (const auto& poolSize : poolSizes) {
+            if (poolSize.descriptorCount == 0) continue;
+            usedPoolSizes.push_back(poolSize);
+            setCount += poolSize.descriptorCount;
         }
 
         VkDescriptorPool descriptorPool = nullptr;
@@ -26,9 +27,9 @@ namespace vkBasalt
         descriptorPoolCreateInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         descriptorPoolCreateInfo.pNext         = nullptr;
         descriptorPoolCreateInfo.flags         = 0;
-        descriptorPoolCreateInfo.maxSets       = setCount;
-        descriptorPoolCreateInfo.poolSizeCount = poolSizes.size();
-        descriptorPoolCreateInfo.pPoolSizes    = poolSizes.data();
+        descriptorPoolCreateInfo.maxSets       = std::max(setCount, 1u);
+        descriptorPoolCreateInfo.poolSizeCount = usedPoolSizes.size();
+        descriptorPoolCreateInfo.pPoolSizes    = usedPoolSizes.data();
 
         VkResult result = pLogicalDevice->vkd.CreateDescriptorPool(
             pLogicalDevice->device, &descriptorPoolCreateInfo, nullptr, &descriptorPool);
@@ -143,6 +144,7 @@ namespace vkBasalt
         const std::vector<VkSampler>& samplers,
         const std::vector<std::vector<VkImageView>>& imageViewsVectors)
     {
+        if (imageViewsVectors.empty()) return {};
         std::vector<VkDescriptorSet> descriptorSets(imageViewsVectors[0].size());
 
         std::vector<VkDescriptorSetLayout> layouts(descriptorSets.size(), descriptorSetLayout);
