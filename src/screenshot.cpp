@@ -19,6 +19,8 @@
 #include <string>
 #include <chrono>
 #include <future>
+#include <mutex>
+#include <system_error>
 #include <vector>
 
 namespace vkBasalt
@@ -26,6 +28,9 @@ namespace vkBasalt
 
     namespace
     {
+        // For the two copies below: devices can present from threads of their own, and one can go while another presents
+        std::recursive_mutex g_mutex;
+
         // one at a time is sufficient for screenshots
         struct PendingScreenshot
         {
@@ -141,6 +146,10 @@ namespace vkBasalt
                 return std::pow(c, 2.2f) * displayCodeNits * 0.01f;
             };
 
+            const auto toByte = [](float c) {
+                return static_cast<uint8_t>(std::clamp(c * 255.0f, 0.0f, 255.0f) + 0.5f);
+            };
+
             // Unified pixel unpacker: always decodes to linear light
             auto unpackPixel = [&](size_t i, float& r, float& g, float& b) {
                 switch (vkFormat) {
@@ -238,9 +247,9 @@ namespace vkBasalt
                     r                    = linearToSrgb(r);
                     g                    = linearToSrgb(g);
                     b                    = linearToSrgb(b);
-                    rgbPixels[i * 3 + 0] = static_cast<uint8_t>(std::clamp(r * 255.0f, 0.0f, 255.0f));
-                    rgbPixels[i * 3 + 1] = static_cast<uint8_t>(std::clamp(g * 255.0f, 0.0f, 255.0f));
-                    rgbPixels[i * 3 + 2] = static_cast<uint8_t>(std::clamp(b * 255.0f, 0.0f, 255.0f));
+                    rgbPixels[i * 3 + 0] = toByte(r);
+                    rgbPixels[i * 3 + 1] = toByte(g);
+                    rgbPixels[i * 3 + 2] = toByte(b);
                 }
             }
 
@@ -470,6 +479,7 @@ namespace vkBasalt
 
     VkCommandBuffer copyBeforeEffects(LogicalDevice* pDevice, const LogicalSwapchain* pSwapchain, uint32_t imageIndex)
     {
+        std::scoped_lock lock(g_mutex);
         if (g_pending.active || imageIndex >= pSwapchain->fakeImages.size()) return VK_NULL_HANDLE;
         dropBeforeCopy();
 
@@ -498,6 +508,7 @@ namespace vkBasalt
 
     void dropBeforeCopy()
     {
+        std::scoped_lock lock(g_mutex);
         if (!g_before.device) return;
         LogicalDevice* pDevice = g_before.device;
         // Rare: the copy was submitted, but no screenshot followed in its frame
@@ -510,6 +521,7 @@ namespace vkBasalt
 
     bool hasPendingScreenshot()
     {
+        std::scoped_lock lock(g_mutex);
         return g_pending.active;
     }
 
@@ -525,6 +537,7 @@ namespace vkBasalt
         float sdrWhitePointNits)
     {
         if (!pDevice || !pSwapchain) return false;
+        std::scoped_lock lock(g_mutex);
         if (g_pending.active) {
             Logger::warn("Screenshot already in progress, skipping.");
             return false;
@@ -544,7 +557,12 @@ namespace vkBasalt
                 dir = ".";
             }
         }
-        std::filesystem::create_directories(dir);
+        std::error_code error;
+        std::filesystem::create_directories(dir, error);
+        if (error) {
+            Logger::err("Screenshot: can't create the folder " + dir + ": " + error.message());
+            return false;
+        }
 
         // Helper to cleanup allocated resources on failure
         auto cleanupPending = [&]() {
@@ -633,13 +651,20 @@ namespace vkBasalt
         return true;
     }
 
-    void finishScreenshots()
+    void finishScreenshots(LogicalDevice* pDevice)
     {
+        std::scoped_lock lock(g_mutex);
+        if (pDevice && g_before.device == pDevice) dropBeforeCopy();
+        if (pDevice && g_pending.active && g_pending.device == pDevice) {
+            pDevice->vkd.WaitForFences(pDevice->device, 1, &g_pending.fence, VK_TRUE, UINT64_MAX);
+            if (!processPendingScreenshot()) g_pending = PendingScreenshot{}; // the device is lost
+        }
         g_writers.clear();
     }
 
     bool processPendingScreenshot()
     {
+        std::scoped_lock lock(g_mutex);
         if (!g_pending.active) return false;
         LogicalDevice* pDevice = g_pending.device;
 

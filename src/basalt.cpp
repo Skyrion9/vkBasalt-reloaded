@@ -514,7 +514,6 @@ namespace vkBasalt
 
     void VKAPI_CALL vkBasalt_DestroyDevice(VkDevice device, const VkAllocationCallbacks* pAllocator)
     {
-        finishScreenshots();
         if (!device) return;
 
         std::scoped_lock l(globalLock);
@@ -524,6 +523,7 @@ namespace vkBasalt
         // The key is read from inside the device, so take it before the driver frees it
         void* key                     = GetKey(device);
         LogicalDevice* pLogicalDevice = deviceMap[key].get();
+        finishScreenshots(pLogicalDevice);
 
         // Some games destroy the device while a swapchain still exists. Our part of it holds a pointer to this device, so it
         // has to go first, or the next present walks into freed memory.

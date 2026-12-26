@@ -36,7 +36,8 @@ namespace vkBasalt
 
     // Call only when hasPendingScreenshot() returns true. Polls the GPU fence, reads back pixels when done, and writes the file.
     bool processPendingScreenshot();
-    // Waits until the files are written. The layer is unloaded with the instance, a writer must not outlive it.
-    void finishScreenshots();
+    // Saves a screenshot that this device still works on, before the device goes, and waits until the files are written: the
+    // layer is unloaded with the instance, a writer must not outlive it.
+    void finishScreenshots(LogicalDevice* pDevice);
 
 } // namespace vkBasalt
