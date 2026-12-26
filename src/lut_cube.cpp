@@ -47,8 +47,7 @@ namespace vkBasalt
 
     void LutCube::parseLine(const std::string& inputLine)
     {
-        std::string line = inputLine;
-        if (line.length() == 0) return;
+        std::string line = skipWhiteSpace(inputLine); // some programs indent the numbers
         if (line.length() == 0) return;
         if (line[0] == '#') return;
 
