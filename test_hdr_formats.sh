@@ -127,17 +127,18 @@ picture sdr8_to_bt2020linear sdr8 bt2020linear $PEAK "${NORMAL}effects=cas\n" 10
 picture sdr8_to_p3linear sdr8 p3linear $PEAK "${NORMAL}effects=cas\n" 1000104003
 
 echo "=== Automatic white point ==="
-# The reference white of KDE's calibration, 203 without one. Peak in the image's nits: 250 / 78 * reference.
+# The reference white of KDE's calibration, 203 without one. Peak in the image's nits: 250 / 78 * reference. The white of SDR
+# games only goes up to the geometric mean of the two: sqrt(reference * peak).
 WHITE_AUTO="hdrAdaptiveMidtoneRange=0\neffects=cas\n"
-REFERENCE=180 WHITE=180 picture white_calibrated sdr8 display 577 "$WHITE_AUTO"
-REFERENCE=none WHITE=203 picture white_not_calibrated sdr8 pq 650.6 "$WHITE_AUTO"
-REFERENCE=180 WHITE=300 picture white_manual sdr8 display 577 "${WHITE_AUTO}sdrWhitePointOverride=300\n"
-REFERENCE=180 WHITE=180 picture white_zero sdr8 display 577 "${WHITE_AUTO}sdrWhitePointOverride=0\n"
+REFERENCE=180 WHITE=180 picture white_calibrated sdr8 display 322.3 "$WHITE_AUTO"
+REFERENCE=none WHITE=203 picture white_not_calibrated sdr8 pq 363.4 "$WHITE_AUTO"
+REFERENCE=180 WHITE=300 picture white_manual sdr8 display 322.3 "${WHITE_AUTO}sdrWhitePointOverride=300\n"
+REFERENCE=180 WHITE=180 picture white_zero sdr8 display 322.3 "${WHITE_AUTO}sdrWhitePointOverride=0\n"
 # Relative to the automatic one, so it follows the calibration: 150 % of 180
-REFERENCE=180 WHITE=270 picture white_percent sdr8 display 577 "${WHITE_AUTO}sdrWhitePointOverride=150%\n"
-REFERENCE=none WHITE=101.5 picture white_percent_not_calibrated sdr8 pq 650.6 "${WHITE_AUTO}sdrWhitePointOverride=50%\n"
+REFERENCE=180 WHITE=270 picture white_percent sdr8 display 322.3 "${WHITE_AUTO}sdrWhitePointOverride=150%\n"
+REFERENCE=none WHITE=101.5 picture white_percent_not_calibrated sdr8 pq 363.4 "${WHITE_AUTO}sdrWhitePointOverride=50%\n"
 # Values of older versions only count in native HDR games: 203 / 203 is no gain, 220 would be the default
-REFERENCE=180 WHITE=180 picture white_old_value sdr8 display 577 "${WHITE_AUTO}sdrWhitePointNits=300\n"
+REFERENCE=180 WHITE=180 picture white_old_value sdr8 display 322.3 "${WHITE_AUTO}sdrWhitePointNits=300\n"
 picture white_old_value_native pq display $PEAK \
     "hdrPeakOverride=$PEAK\nhdrHighlightRollOff=clip\n${WHITE_AUTO}hdrCalibrationMode=manual\nsdrWhitePointNits=203\n"
 
@@ -253,16 +254,19 @@ fi
 echo "=== The display changes while the game runs ==="
 # The layer waits until a change is stable for half a second. The peak is automatic here, reference 250 is SDR white.
 AUTO="sdrWhitePointOverride=$WHITE\nhdrAdaptiveMidtoneRange=0\nhdrHighlightRollOff=clip\neffects=cas\n"
+auto_peak() { # DISPLAY_PEAK, for $source: SDR games stay below it, see autoHdrPeak
+    if [ "$source" = sdr8 ]; then awk -v p="$1" -v w="$WHITE" 'BEGIN { print sqrt(p * w) }'; else echo "$1"; fi
+}
 for source in sdr8 scrgb pq; do
     # Brighter desktop: 250 / 125 * 250. Then a dimmer one: 250 / 50 * 250
-    FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,125@25" picture "brighter_$source" $source display 500 "$AUTO"
-    FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,50@25" picture "dimmer_$source" $source display 1250 "$AUTO"
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,125@25" picture "brighter_$source" $source display "$(auto_peak 500)" "$AUTO"
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 250,50@25" picture "dimmer_$source" $source display "$(auto_peak 1250)" "$AUTO"
     # Moved to a display without HDR: an SDR game is shown as it is, an HDR game goes back to the normal format, capped at KDE's
     # limit. And from there to an HDR one.
     output=$source white=$WHITE peak=250
     [ $source = sdr8 ] && white=100 peak=100 # captures of SDR images have white at 100 nits, and nothing brighter
     WHITE=$white FRAMES=170 SHOT_FRAME=150 SPOOFED="250,78 0,0@25" picture "to_sdr_display_$source" $source "$output" $peak "$AUTO"
-    FRAMES=170 SHOT_FRAME=150 SPOOFED="0,0 250,78@25" picture "to_hdr_display_$source" $source display $PEAK "$AUTO"
+    FRAMES=170 SHOT_FRAME=150 SPOOFED="0,0 250,78@25" picture "to_hdr_display_$source" $source display "$(auto_peak $PEAK)" "$AUTO"
 done
 
 echo "=== Options change while the game runs ==="

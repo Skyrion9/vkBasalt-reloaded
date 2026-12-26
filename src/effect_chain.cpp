@@ -108,7 +108,7 @@ namespace vkBasalt
         return passes;
     }
 
-    static HdrPeak currentHdrPeak(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
+    static HdrPeak displayHdrPeak(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
     {
         const auto surfaceKey = reinterpret_cast<uint64_t>(pLogicalSwapchain->surface);
         if (pLogicalSwapchain->displayEncoded) {
@@ -117,6 +117,15 @@ namespace vkBasalt
             return format ? resolveDisplayEncodedPeak(pConfig, *format, !untouched) : pLogicalSwapchain->hdrPeak;
         }
         return resolveHdrPeak(pConfig, surfaceKey, pLogicalSwapchain->monitorName);
+    }
+
+    static HdrPeak currentHdrPeak(Config* pConfig, const LogicalSwapchain* pLogicalSwapchain)
+    {
+        // Without an answer from the compositor displayHdrPeak returns the value in use, which is limited already
+        const bool inUse   = pLogicalSwapchain->displayEncoded
+                             && !getDisplayEncoding(reinterpret_cast<uint64_t>(pLogicalSwapchain->surface));
+        const HdrPeak peak = displayHdrPeak(pConfig, pLogicalSwapchain);
+        return pLogicalSwapchain->autoHdrActive && !inUse ? autoHdrPeak(peak) : peak;
     }
 
     bool wantsDisplayEncoding(Config* pConfig, LogicalSwapchain* pLogicalSwapchain)

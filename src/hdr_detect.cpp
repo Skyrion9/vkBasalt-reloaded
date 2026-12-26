@@ -257,6 +257,15 @@ namespace vkBasalt
         return peak;
     }
 
+    HdrPeak autoHdrPeak(HdrPeak peak)
+    {
+        const bool knowsDesktopWhite = peak.source == HdrPeak::Source::Compositor || peak.source == HdrPeak::Source::Kde
+                                       || peak.source == HdrPeak::Source::KdeCalibration;
+        const float white            = contentRange().referenceNits;
+        if (knowsDesktopWhite && peak.nits > white) peak.nits = std::sqrt(white * peak.nits);
+        return peak;
+    }
+
     bool kdeLimitsThisProcess()
     {
         return contentRange().maxNits < kMaxPeakNits;

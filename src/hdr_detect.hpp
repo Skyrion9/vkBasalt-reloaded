@@ -51,6 +51,10 @@ namespace vkBasalt
     // The same for a swapchain with displayEncoded, where only the display itself limits the image. shown is what the
     // image description in use says.
     HdrPeak resolveDisplayEncodedPeak(Config* pConfig, const SurfaceLuminance& shown, bool allowOverride = true);
+    // The brightest level for the white of SDR games. With the display's whole peak their whites would stay at full brightness
+    // however far the desktop is dimmed. The geometric mean of desktop white and peak always follows the brightness setting and
+    // leaves room for highlights. A manual peak, or one without knowing the desktop's white, stays as it is.
+    HdrPeak autoHdrPeak(HdrPeak peak);
     // Whether KWin applies the limits of KDE's HDR calibration to this process
     bool kdeLimitsThisProcess();
     // Whether KWin would cut off levels that the display can show

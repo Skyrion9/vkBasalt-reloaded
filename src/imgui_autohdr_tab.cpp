@@ -510,6 +510,16 @@ namespace vkBasalt
                 "because the desktop scales HDR games with its SDR brightness setting.");
         }
 
+        if (tab.autoHdrActive && m_pSwapchain->hdrPeak.nits < autoPeak.nits * 0.98f
+            && m_pSwapchain->hdrPeak.source != HdrPeak::Source::Override) {
+            ImGui::Text("Whites up to: %.0f nits", m_pSwapchain->hdrPeak.nits);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "The brightest level Auto HDR uses. It is between the desktop's white and the display's peak,\n"
+                    "so the game gets darker and brighter with the desktop's brightness setting.");
+            }
+        }
+
         ImGui::BeginDisabled(!tab.active);
         const float manualPeak = m_pConfig->getOption<float>(kPeakOverrideKey, 0.0f);
         bool automaticPeak     = manualPeak <= 0.0f;
