@@ -241,9 +241,10 @@ namespace vkBasalt
             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, deferredBlendHeadsMemory);
         deferredBlendHeadsImageView = createImageView(pLogicalDevice, deferredBlendHeadsImage, VK_FORMAT_R32_UINT);
 
-        const uint32_t requiredCandidatePixels    = resX * resY / 4;
-        const uint32_t requiredDeferredColorApply = resX * resY / 2;
-        const uint32_t requiredListHeadsPixels    = (resX * resY + 3) / 6;
+        // At least one element: a 1x1 swapchain (launchers, minimized windows) would ask for empty buffers
+        const uint32_t requiredCandidatePixels    = std::max(1u, resX * resY / 4);
+        const uint32_t requiredDeferredColorApply = std::max(1u, resX * resY / 2);
+        const uint32_t requiredListHeadsPixels    = std::max(1u, (resX * resY + 3) / 6);
 
         shapeCandidatesBuffer = createDeviceLocalBuffer(
             pLogicalDevice, requiredCandidatePixels * sizeof(uint32_t),
