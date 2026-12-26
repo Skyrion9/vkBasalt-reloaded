@@ -330,6 +330,11 @@ static stbi_uc *stbi__dds_load(stbi__context *s, int *x, int *y, int *comp, int 
 	*x = s->img_x = header.dwWidth;
 	*y = s->img_y = header.dwHeight;
 	*comp = s->img_n = 4;
+	if (header.dwWidth == 0 || header.dwHeight == 0
+		|| (unsigned long long)header.dwWidth * header.dwHeight * 4 * 6 > INT_MAX)
+	{
+		return NULL;
+	}
 
 	is_compressed = (header.sPixelFormat.dwFlags & DDPF_FOURCC) / DDPF_FOURCC;
 	has_alpha = (header.sPixelFormat.dwFlags & DDPF_ALPHAPIXELS) / DDPF_ALPHAPIXELS;
@@ -361,6 +366,10 @@ static stbi_uc *stbi__dds_load(stbi__context *s, int *x, int *y, int *comp, int 
 		//	passed all the tests, get the RAM for decoding
 		sz = (s->img_x)*(s->img_y) * 4 * cubemap_faces;
 		dds_data = (unsigned char*)malloc(sz);
+		if (dds_data == NULL)
+		{
+			return NULL;
+		}
 		/*	do this once for each face	*/
 		for (cf = 0; cf < cubemap_faces; ++cf)
 		{
@@ -457,8 +466,16 @@ static stbi_uc *stbi__dds_load(stbi__context *s, int *x, int *y, int *comp, int 
 			}
 		}
 		*comp = s->img_n;
+		if (s->img_n < 1 || s->img_n > 4)
+		{
+			return NULL;
+		}
 		sz = s->img_x*s->img_y*s->img_n*cubemap_faces;
 		dds_data = (unsigned char*)malloc(sz);
+		if (dds_data == NULL)
+		{
+			return NULL;
+		}
 		/*	do this once for each face	*/
 		for (cf = 0; cf < cubemap_faces; ++cf)
 		{
