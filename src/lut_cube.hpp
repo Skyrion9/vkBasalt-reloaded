@@ -47,6 +47,9 @@ namespace vkBasalt
         int currentY = 0;
         int currentZ = 0;
 
+        size_t colorsRead = 0;
+        std::vector<std::string> colorsBeforeSize;
+
         void writeColor(int x, int y, int z, unsigned char r, unsigned char g, unsigned char b);
 
         void parseLine(const std::string& line);

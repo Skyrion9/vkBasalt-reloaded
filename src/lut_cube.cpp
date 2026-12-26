@@ -34,6 +34,15 @@ namespace vkBasalt
         while (std::getline(cubeStream, line)) {
             parseLine(line);
         }
+
+        // Missing colors would show as white areas, so better no LUT at all
+        const size_t expected = static_cast<size_t>(size) * size * size;
+        if (size > 0 && colorsRead < expected) {
+            Logger::err(
+                "Incomplete .cube file: " + std::to_string(colorsRead) + " colors, LUT_3D_SIZE " + std::to_string(size)
+                + " needs " + std::to_string(expected));
+            size = 0;
+        }
     }
 
     void LutCube::parseLine(const std::string& inputLine)
@@ -59,6 +68,11 @@ namespace vkBasalt
                 return;
             }
             colorCube = std::vector<unsigned char>(size * size * size * 4, 255);
+            // Some files name the size after the colors
+            const std::vector<std::string> waiting = std::move(colorsBeforeSize);
+            colorsBeforeSize.clear();
+            for (const std::string& color : waiting)
+                parseLine(color);
             return;
         }
         if (line.find("DOMAIN_MIN") != std::string::npos) {
@@ -76,6 +90,10 @@ namespace vkBasalt
         if (!line.empty()
             && (std::isdigit(static_cast<unsigned char>(line[0])) || line[0] == '-' || line[0] == '+'
                 || line[0] == '.')) {
+            if (size == 0) {
+                if (colorsBeforeSize.size() < 256 * 256 * 256) colorsBeforeSize.push_back(line);
+                return;
+            }
             float x = NAN, y = NAN, z = NAN;
             unsigned char outX = 0, outY = 0, outZ = 0;
             if (!splitTripel(line, x, y, z)) {
@@ -83,6 +101,7 @@ namespace vkBasalt
                 return;
             }
             clampTripel(x, y, z, outX, outY, outZ);
+            colorsRead++;
             writeColor(currentX, currentY, currentZ, outX, outY, outZ);
 
             if (currentX != size - 1) {
