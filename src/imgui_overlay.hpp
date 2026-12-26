@@ -297,6 +297,7 @@ namespace vkBasalt
 
         // Static shared resources across all overlays
         static VkDescriptorPool s_descriptorPool;
+        static VkFormat s_pipelineFormat; // that ImGui's own pipeline draws into
         static int s_instanceCount;
         static bool s_showScopes; // of the Auto HDR tab, kept when a swapchain rebuild creates a new overlay
     };

@@ -38,6 +38,7 @@ namespace vkBasalt
 {
 
     VkDescriptorPool ImGuiOverlay::s_descriptorPool = VK_NULL_HANDLE;
+    VkFormat ImGuiOverlay::s_pipelineFormat         = VK_FORMAT_UNDEFINED;
     int ImGuiOverlay::s_instanceCount               = 0;
     bool ImGuiOverlay::s_showScopes                 = true;
 
@@ -420,9 +421,12 @@ namespace vkBasalt
             init_info.PipelineInfoMain.Subpass     = 0;
             init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
             init_info.MinImageCount                = 2;
-            init_info.ImageCount                   = std::max(2u, m_pSwapchain->imageCount);
+            // How many frames keep their vertex buffers. A game that replaces its swapchain keeps the backend, the next one can
+            // have more images, and two overlays take turns: so more than this swapchain needs.
+            init_info.ImageCount = std::max(8u, 2 * m_pSwapchain->imageCount);
             ImGui_ImplVulkan_SetMemoryProperties(&m_pDevice->memoryProperties);
             ImGui_ImplVulkan_Init(&init_info);
+            s_pipelineFormat = m_format;
             Logger::debug("initImGui: ImGui_ImplVulkan_Init returned successfully!");
         }
     }
@@ -552,6 +556,15 @@ namespace vkBasalt
         info.renderArea.extent.height = height;
 
         const VkPipeline hdrPipeline = m_hdrPipeline.get(m_pDevice, *m_pSwapchain, m_renderPass);
+        if (!hdrPipeline && s_pipelineFormat != m_format) {
+            // ImGui's own pipeline was made for a swapchain with another format, for example before Auto HDR was turned off
+            m_pDevice->vkd.QueueWaitIdle(m_pDevice->queue);
+            ImGui_ImplVulkan_PipelineInfo pipelineInfo = {};
+            pipelineInfo.RenderPass                    = m_renderPass;
+            pipelineInfo.MSAASamples                   = VK_SAMPLE_COUNT_1_BIT;
+            ImGui_ImplVulkan_CreateMainPipeline(&pipelineInfo);
+            s_pipelineFormat = m_format;
+        }
         m_pDevice->vkd.CmdBeginRenderPass(cmdBuf, &info, VK_SUBPASS_CONTENTS_INLINE);
 
         // ImGui v1.92.x will automatically upload the font texture here on the first frame using our patched fence-based VkQueueSubmit.
