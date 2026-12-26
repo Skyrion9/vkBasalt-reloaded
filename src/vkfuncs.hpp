@@ -22,7 +22,9 @@
     FORVKFUNC(BindImageMemory) \
     FORVKFUNC(CmdBeginRenderPass) \
     FORVKFUNC(CmdBindDescriptorSets) \
+    FORVKFUNC(CmdBindIndexBuffer) \
     FORVKFUNC(CmdBindPipeline) \
+    FORVKFUNC(CmdBindVertexBuffers) \
     FORVKFUNC(CmdBlitImage) \
     FORVKFUNC(CmdCopyBuffer) \
     FORVKFUNC(CmdCopyBufferToImage) \
@@ -30,6 +32,7 @@
     FORVKFUNC(CmdDispatch) \
     FORVKFUNC(CmdDispatchIndirect) \
     FORVKFUNC(CmdDraw) \
+    FORVKFUNC(CmdDrawIndexed) \
     FORVKFUNC(CmdFillBuffer) \
     FORVKFUNC(CmdUpdateBuffer) \
     FORVKFUNC(CmdEndRenderPass) \
@@ -37,6 +40,8 @@
     FORVKFUNC(CmdCopyImageToBuffer) \
     FORVKFUNC(CmdPushConstants) \
     FORVKFUNC(CmdResetQueryPool) \
+    FORVKFUNC(CmdSetScissor) \
+    FORVKFUNC(CmdSetViewport) \
     FORVKFUNC(CmdWriteTimestamp) \
     FORVKFUNC(CreateBuffer) \
     FORVKFUNC(CreateCommandPool) \
@@ -74,8 +79,10 @@
     FORVKFUNC(DestroySemaphore) \
     FORVKFUNC(DestroyShaderModule) \
     FORVKFUNC(DestroySwapchainKHR) \
+    FORVKFUNC(DeviceWaitIdle) \
     FORVKFUNC(EndCommandBuffer) \
     FORVKFUNC(FreeCommandBuffers) \
+    FORVKFUNC(FreeDescriptorSets) \
     FORVKFUNC(FreeMemory) \
     FORVKFUNC(FlushMappedMemoryRanges) \
     FORVKFUNC(GetBufferMemoryRequirements) \
@@ -92,6 +99,7 @@
     FORVKFUNC(QueueSubmit) \
     FORVKFUNC(QueueWaitIdle) \
     FORVKFUNC(ResetCommandBuffer) \
+    FORVKFUNC(ResetCommandPool) \
     FORVKFUNC(ResetFences) \
     FORVKFUNC(UnmapMemory) \
     FORVKFUNC(UpdateDescriptorSets) \

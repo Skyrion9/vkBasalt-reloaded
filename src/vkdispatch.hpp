@@ -20,10 +20,12 @@ namespace vkBasalt
     };
 
     void fillDispatchTableInstance(VkInstance instance, PFN_vkGetInstanceProcAddr gipa, InstanceDispatch* table);
-    // Looks a function up by name in the table, nullptr when it is not in there. Unlike vkGetInstanceProcAddr this is safe with
-    // globalLock held: newer loaders take their own lock in there, which another thread holds while it waits for globalLock
-    // in vkCreateDevice.
+    // Look a function up by name in the table, nullptr when it is not in there. Safe with globalLock held, unlike
+    // vkGetInstanceProcAddr and vkGetDeviceProcAddr: newer loaders take a lock of their own in these two, in vkCreateSwapchainKHR
+    // and in all functions for surfaces. A thread in vkCreateDevice holds that lock while it waits for globalLock, so calling
+    // one of them with globalLock held can freeze the game.
     PFN_vkVoidFunction findInstanceFunction(const InstanceDispatch& table, const char* name);
+    PFN_vkVoidFunction findDeviceFunction(const DeviceDispatch& table, const char* name);
     void fillDispatchTableDevice(VkDevice device, PFN_vkGetDeviceProcAddr gdpa, DeviceDispatch* table);
 
 } // namespace vkBasalt

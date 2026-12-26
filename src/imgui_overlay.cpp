@@ -398,9 +398,9 @@ namespace vkBasalt
                     };
                     return reinterpret_cast<PFN_vkVoidFunction>(allocate);
                 }
-                // First, because the validation layer warns when a device is asked for one of these
                 if (PFN_vkVoidFunction func = findInstanceFunction(dev->vki, function_name)) return func;
-                return dev->vkd.GetDeviceProcAddr(dev->device, function_name);
+                // Something new that ImGui needs has to go into VK_DEVICE_FUNCS, never ask the loader here
+                return findDeviceFunction(dev->vkd, function_name);
             };
             if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_1, loader_func, m_pDevice))
                 Logger::err("the overlay could not load all Vulkan functions");

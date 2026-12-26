@@ -96,7 +96,7 @@ namespace vkBasalt
         const VkAllocationCallbacks* pAllocator,
         VkSurfaceKHR* pSurface)
     {
-        std::scoped_lock l(globalLock);
+        std::unique_lock l(globalLock);
         Logger::trace("vkCreateWaylandSurfaceKHR");
 
         // Grab display pointer
@@ -123,11 +123,13 @@ namespace vkBasalt
         }
 
         InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        l.unlock(); // see findInstanceFunction
         auto fpCreateWaylandSurfaceKHR = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(
             dispatchTable.GetInstanceProcAddr(instance, "vkCreateWaylandSurfaceKHR"));
 
         if (fpCreateWaylandSurfaceKHR) {
             const VkResult result = fpCreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+            l.lock();
             if (result == VK_SUCCESS && pCreateInfo) {
                 g_waylandSurfaces.insert(*pSurface);
                 const bool layerMayDescribe =
@@ -149,7 +151,7 @@ namespace vkBasalt
         const VkAllocationCallbacks* pAllocator,
         VkSurfaceKHR* pSurface)
     {
-        std::scoped_lock l(globalLock);
+        std::unique_lock l(globalLock);
         Logger::trace("vkCreateXlibSurfaceKHR");
         // Grab display pointer and window handle for X11 input
         if (pCreateInfo && pCreateInfo->dpy) {
@@ -158,10 +160,12 @@ namespace vkBasalt
                 reinterpret_cast<void*>(pCreateInfo->dpy), (void*) static_cast<uintptr_t>(pCreateInfo->window));
         }
         InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        l.unlock(); // see findInstanceFunction
         auto fpCreateXlibSurfaceKHR    = reinterpret_cast<PFN_vkCreateXlibSurfaceKHR>(
             dispatchTable.GetInstanceProcAddr(instance, "vkCreateXlibSurfaceKHR"));
         if (fpCreateXlibSurfaceKHR) {
             VkResult res = fpCreateXlibSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+            l.lock();
             if (res == VK_SUCCESS) {
                 SurfacePlatformInfo info;
                 info.type         = SurfacePlatformInfo::Type::Xlib;
@@ -185,15 +189,17 @@ namespace vkBasalt
         const VkAllocationCallbacks* pAllocator,
         VkSurfaceKHR* pSurface)
     {
-        std::scoped_lock l(globalLock);
+        std::unique_lock l(globalLock);
         Logger::trace("vkCreateXcbSurfaceKHR");
 
         InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        l.unlock(); // see findInstanceFunction
         auto fpCreateXcbSurfaceKHR     = reinterpret_cast<PFN_vkCreateXcbSurfaceKHR>(
             dispatchTable.GetInstanceProcAddr(instance, "vkCreateXcbSurfaceKHR"));
         if (!fpCreateXcbSurfaceKHR) return VK_ERROR_EXTENSION_NOT_PRESENT;
 
         VkResult res = fpCreateXcbSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+        l.lock();
         if (res == VK_SUCCESS && pCreateInfo && pCreateInfo->window != 0) {
             setInputBackend(false); // An X11 surface implies native X11 or XWayland input
 
@@ -215,7 +221,7 @@ namespace vkBasalt
     vkBasalt_DestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator)
     {
         if (!surface) return;
-        std::scoped_lock l(globalLock);
+        std::unique_lock l(globalLock);
 
         // Clean up platform surface tracking to prevent memory leaks and stale handle reuse
         g_surfaceMap.erase(surface);
@@ -225,6 +231,7 @@ namespace vkBasalt
 #endif
 
         InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        l.unlock();
         if (dispatchTable.DestroySurfaceKHR) {
             dispatchTable.DestroySurfaceKHR(instance, surface, pAllocator);
         }
@@ -235,8 +242,11 @@ namespace vkBasalt
     VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_GetPhysicalDeviceSurfaceFormatsKHR(
         VkPhysicalDevice physicalDevice, VkSurfaceKHR surface, uint32_t* pCount, VkSurfaceFormatKHR* pFormats)
     {
-        std::scoped_lock l(globalLock);
-        const auto getFormats = instanceDispatchMap[GetKey(physicalDevice)].GetPhysicalDeviceSurfaceFormatsKHR;
+        PFN_vkGetPhysicalDeviceSurfaceFormatsKHR getFormats = nullptr;
+        {
+            std::scoped_lock l(globalLock);
+            getFormats = instanceDispatchMap[GetKey(physicalDevice)].GetPhysicalDeviceSurfaceFormatsKHR;
+        }
         if (!layerMayDescribe(reinterpret_cast<uint64_t>(surface)))
             return getFormats(physicalDevice, surface, pCount, pFormats);
 

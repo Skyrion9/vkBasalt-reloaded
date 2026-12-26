@@ -598,17 +598,23 @@ namespace vkBasalt
         deviceMap.erase(key);
     }
 
+    // Call it without globalLock, see findInstanceFunction
+    static std::vector<VkSurfaceFormatKHR> querySurfaceFormats(LogicalDevice* pLogicalDevice, VkSurfaceKHR surface)
+    {
+        uint32_t count = 0;
+        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
+            pLogicalDevice->physicalDevice, surface, &count, nullptr);
+        std::vector<VkSurfaceFormatKHR> formats(count);
+        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
+            pLogicalDevice->physicalDevice, surface, &count, formats.data());
+        formats.resize(count);
+        return formats;
+    }
+
     // Best HDR format the surface offers for Auto HDR, by preference: HDR10 PQ (A2B10G10R10, then A2R10G10B10), scRGB,
     // HLG, BT.2020 linear, Display P3 linear. format is VK_FORMAT_UNDEFINED when the surface offers none of them.
-    static VkSurfaceFormatKHR pickAutoHdrSurfaceFormat(LogicalDevice* pLogicalDevice, VkSurfaceKHR surface)
+    static VkSurfaceFormatKHR pickAutoHdrSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& surfaceFormats)
     {
-        uint32_t formatCount = 0;
-        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
-            pLogicalDevice->physicalDevice, surface, &formatCount, nullptr);
-        std::vector<VkSurfaceFormatKHR> surfaceFormats(formatCount);
-        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
-            pLogicalDevice->physicalDevice, surface, &formatCount, surfaceFormats.data());
-
         struct HdrTarget
         {
             VkFormat format;
@@ -667,7 +673,10 @@ namespace vkBasalt
     static constexpr VkSurfaceFormatKHR kDisplayEncoding = {
         .format = VK_FORMAT_A2B10G10R10_UNORM_PACK32, .colorSpace = VK_COLOR_SPACE_PASS_THROUGH_EXT};
 
-    static bool canEncodeForDisplay(LogicalDevice* pLogicalDevice, const VkSwapchainCreateInfoKHR* pCreateInfo)
+    static bool canEncodeForDisplay(
+        LogicalDevice* pLogicalDevice,
+        const VkSwapchainCreateInfoKHR* pCreateInfo,
+        const std::vector<VkSurfaceFormatKHR>& surfaceFormats)
     {
         // With this color space the game's side already describes the surface
         if (pCreateInfo->imageColorSpace == VK_COLOR_SPACE_PASS_THROUGH_EXT || !pLogicalDevice->supportsMutableFormat
@@ -675,13 +684,7 @@ namespace vkBasalt
             || !layerMayDescribe(reinterpret_cast<uint64_t>(pCreateInfo->surface)))
             return false;
 
-        uint32_t count = 0;
-        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
-            pLogicalDevice->physicalDevice, pCreateInfo->surface, &count, nullptr);
-        std::vector<VkSurfaceFormatKHR> formats(count);
-        pLogicalDevice->vki.GetPhysicalDeviceSurfaceFormatsKHR(
-            pLogicalDevice->physicalDevice, pCreateInfo->surface, &count, formats.data());
-        return std::ranges::any_of(formats, [&](const VkSurfaceFormatKHR& f) {
+        return std::ranges::any_of(surfaceFormats, [&](const VkSurfaceFormatKHR& f) {
             return f.format == kDisplayEncoding.format && f.colorSpace == kDisplayEncoding.colorSpace;
         });
     }
@@ -692,11 +695,15 @@ namespace vkBasalt
         const VkAllocationCallbacks* pAllocator,
         VkSwapchainKHR* pSwapchain)
     {
-        std::scoped_lock l(globalLock);
+        std::unique_lock l(globalLock);
         LogicalDevice* pLogicalDevice               = deviceMap[GetKey(device)].get();
         VkSwapchainCreateInfoKHR modifiedCreateInfo = *pCreateInfo;
+        l.unlock();
         if (!pLogicalDevice->queue)
             return pLogicalDevice->vkd.CreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
+        const std::vector<VkSurfaceFormatKHR> surfaceFormats =
+            querySurfaceFormats(pLogicalDevice, pCreateInfo->surface);
+        l.lock();
 
         // The game has given this one up, also when the new one fails. It can still present what it acquired, but takes no
         // part in rebuilds.
@@ -885,7 +892,7 @@ namespace vkBasalt
         // A surface that the game's side describes itself has to keep its color space.
         if ((pLogicalSwapchain->autoHdrWanted || forceHdrPgo)
             && pCreateInfo->imageColorSpace != VK_COLOR_SPACE_PASS_THROUGH_EXT && pLogicalSwapchain->autoHdrSupported) {
-            const VkSurfaceFormatKHR bestTarget = pickAutoHdrSurfaceFormat(pLogicalDevice, pCreateInfo->surface);
+            const VkSurfaceFormatKHR bestTarget = pickAutoHdrSurfaceFormat(surfaceFormats);
 
             if (bestTarget.format != VK_FORMAT_UNDEFINED) {
                 modifiedCreateInfo.imageFormat     = bestTarget.format;
@@ -917,8 +924,8 @@ namespace vkBasalt
 
         // HDR output for this display instead of a general HDR format, see LogicalSwapchain::displayEncoded
         const bool nativeHdr = srcCsm == ColorSpaceMode::HDR10_PQ || srcCsm == ColorSpaceMode::HDR_SCRGB;
-        pLogicalSwapchain->canEncodeForDisplay =
-            (pLogicalSwapchain->autoHdrActive || nativeHdr) && canEncodeForDisplay(pLogicalDevice, pCreateInfo);
+        pLogicalSwapchain->canEncodeForDisplay = (pLogicalSwapchain->autoHdrActive || nativeHdr)
+                                                 && canEncodeForDisplay(pLogicalDevice, pCreateInfo, surfaceFormats);
         if (wantsDisplayEncoding(pConfig.get(), pLogicalSwapchain.get())) {
             modifiedCreateInfo.imageFormat     = kDisplayEncoding.format;
             modifiedCreateInfo.imageColorSpace = kDisplayEncoding.colorSpace;
@@ -1001,7 +1008,10 @@ namespace vkBasalt
         // let go of the surface in this call.
         if (!pLogicalSwapchain->displayEncoded) undescribeSurface(reinterpret_cast<uint64_t>(pCreateInfo->surface));
 
+        // Loaders take their lock in here as well. Nobody else knows the new swapchain yet, and the old one is retired.
+        l.unlock();
         VkResult result = pLogicalDevice->vkd.CreateSwapchainKHR(device, &modifiedCreateInfo, pAllocator, pSwapchain);
+        l.lock();
         // The game may use its structures again, long after our part of the chain is gone
         for (const auto& [structure, next] : relinked)
             structure->pNext = next;
@@ -1771,9 +1781,12 @@ namespace vkBasalt
                 return VK_SUCCESS;
             }
 
-            std::scoped_lock l(globalLock);
-            return instanceDispatchMap[GetKey(physicalDevice)].EnumerateDeviceExtensionProperties(
-                physicalDevice, pLayerName, pPropertyCount, pProperties);
+            PFN_vkEnumerateDeviceExtensionProperties next = nullptr;
+            {
+                std::scoped_lock l(globalLock);
+                next = instanceDispatchMap[GetKey(physicalDevice)].EnumerateDeviceExtensionProperties;
+            }
+            return next(physicalDevice, pLayerName, pPropertyCount, pProperties);
         }
 
         // don't expose any extensions
@@ -1823,10 +1836,13 @@ extern "C"
         INTERCEPT_CALLS
         if (PFN_vkVoidFunction fn = vkBasalt::getQueueHook(device, pName)) return fn;
 
+        // Called without the lock, see findInstanceFunction
+        PFN_vkGetDeviceProcAddr next = nullptr;
         {
             std::scoped_lock l(vkBasalt::globalLock);
-            return vkBasalt::deviceMap[vkBasalt::GetKey(device)]->vkd.GetDeviceProcAddr(device, pName);
+            next = vkBasalt::deviceMap[vkBasalt::GetKey(device)]->vkd.GetDeviceProcAddr;
         }
+        return next(device, pName);
     }
 
     VK_BASALT_EXPORT PFN_vkVoidFunction VKAPI_CALL vkBasalt_GetInstanceProcAddr(VkInstance instance, const char* pName)
@@ -1838,10 +1854,12 @@ extern "C"
         }
         vkBasalt::ensureConfig();
         INTERCEPT_CALLS
+        PFN_vkGetInstanceProcAddr next = nullptr;
         {
             std::scoped_lock l(vkBasalt::globalLock);
-            return vkBasalt::instanceDispatchMap[vkBasalt::GetKey(instance)].GetInstanceProcAddr(instance, pName);
+            next = vkBasalt::instanceDispatchMap[vkBasalt::GetKey(instance)].GetInstanceProcAddr;
         }
+        return next(instance, pName);
     }
 
 } // extern "C"
