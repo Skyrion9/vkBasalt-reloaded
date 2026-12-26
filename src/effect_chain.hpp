@@ -60,7 +60,12 @@ namespace vkBasalt
 
     // Whether something in the chain writes the fake images from a compute shader. Storage usage can cost color compression, so
     // the pool only gets it on demand. A change needs a swapchain rebuild, since the game holds the images.
-    bool chainNeedsStorageImages(const std::vector<std::string>& effectStrings);
+    // Whether the game's images are made writable for compute shaders. Never when the device can't do that for the game's format,
+    // some can't for A2R10G10B10: the chain then leaves out what needs it.
+    bool chainNeedsStorageImages(
+        LogicalDevice* pLogicalDevice,
+        const LogicalSwapchain* pLogicalSwapchain,
+        const std::vector<std::string>& effectStrings);
 
     // Whether Auto HDR should convert a game with this format: an SDR game, not turned off, and not on a display that is known to
     // be in SDR mode. A desktop can have both kinds of displays, and the compositor offers HDR formats for all of them.

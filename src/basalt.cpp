@@ -1098,7 +1098,8 @@ namespace vkBasalt
 
         uint32_t fakeImageCount = pLogicalSwapchain->imageCount * requiredSlices;
 
-        pLogicalSwapchain->fakeImagesHaveStorage = chainNeedsStorageImages(effectStrings);
+        pLogicalSwapchain->fakeImagesHaveStorage =
+            chainNeedsStorageImages(pLogicalDevice, pLogicalSwapchain, effectStrings);
         pLogicalSwapchain->fakeImages            = createFakeSwapchainImages(
             pLogicalDevice, pLogicalSwapchain->swapchainCreateInfo, fakeImageCount, pLogicalSwapchain->fakeImageMemory,
             pLogicalSwapchain->mergedViewFormats, pLogicalSwapchain->fakeImagesHaveStorage);

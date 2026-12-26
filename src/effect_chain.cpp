@@ -238,7 +238,7 @@ namespace vkBasalt
 
             // Inject HDR Debug Pattern if active. Store persistently so the UBO survives
             // beyond this function scope (command buffers reference its descriptor sets).
-            if (g_hdrDebugToolActive.load()) {
+            if (g_hdrDebugToolActive.load() && pLogicalSwapchain->fakeImagesHaveStorage) {
                 pLogicalSwapchain->defaultHdrDebugEffect = std::make_shared<HdrDebugEffect>(
                     pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->imageExtent, slice0Images,
                     pConfig);
@@ -423,9 +423,13 @@ namespace vkBasalt
         return supported && !g_hdrDebugToolActive.load() && pConfig->getOption<bool>("hdrMergeOutput", true);
     }
 
-    bool chainNeedsStorageImages(const std::vector<std::string>& effectStrings)
+    bool chainNeedsStorageImages(
+        LogicalDevice* pLogicalDevice,
+        const LogicalSwapchain* pLogicalSwapchain,
+        const std::vector<std::string>& effectStrings)
     {
-        return g_hdrDebugToolActive.load() || std::ranges::any_of(effectStrings, effectRequiresStorageBit);
+        const bool needed = g_hdrDebugToolActive.load() || std::ranges::any_of(effectStrings, effectRequiresStorageBit);
+        return needed && supportsStorageImage(pLogicalDevice, convertToUNORM(pLogicalSwapchain->sourceFormat));
     }
 
     // Ping pong buffering: fake slices 0 and 1 strictly alternate, slice 0 being the game's initial render target.
@@ -528,6 +532,14 @@ namespace vkBasalt
                 Logger::debug("current effectString " + effectName);
                 bool isLast    = (i == passes.size() - 1);
                 bool isInPlace = effectSupportsInPlace(effectName);
+
+                // Works in the game's image, so without it the image just stays as it is
+                if (isInPlace && effectRequiresStorageBit(effectName) && !pLogicalSwapchain->fakeImagesHaveStorage) {
+                    Logger::err(
+                        "Skipping " + effectName + ": this GPU can't write to images in the game's format "
+                        + std::to_string(pLogicalSwapchain->sourceFormat) + " from a compute shader");
+                    continue;
+                }
 
                 // Direct write is only safe for the last effect. A mid-chain write would clobber the presentable image before the chain finished.
                 // The next effect would have to sample a real image in destFormat while the chain works in sourceFormat. It's also skipped when
@@ -650,7 +662,7 @@ namespace vkBasalt
             }
 
             // Inject HDR Metadata Debug Pattern Effect if active. It writes the test pattern to hdrInputImages, which NitCalibrationEffect will then read and tone map.
-            if (g_hdrDebugToolActive.load()) {
+            if (g_hdrDebugToolActive.load() && pLogicalSwapchain->fakeImagesHaveStorage) {
                 auto debugEffect = std::make_shared<HdrDebugEffect>(
                     pLogicalDevice, pLogicalSwapchain->sourceFormat, pLogicalSwapchain->imageExtent, hdrInputImages,
                     pConfig);
@@ -875,7 +887,7 @@ namespace vkBasalt
         }
 
         // Chain GREW beyond allocated pool or now needs storage images, game holds old VkImage handles, so we must force the game to recreate its swapchain.
-        const bool needsStorage = chainNeedsStorageImages(effectStrings);
+        const bool needsStorage = chainNeedsStorageImages(pLogicalDevice, pLogicalSwapchain, effectStrings);
         if (requiredFakeImageCount > pLogicalSwapchain->fakeImages.size()
             || (needsStorage && !pLogicalSwapchain->fakeImagesHaveStorage)) {
             Logger::debug(
