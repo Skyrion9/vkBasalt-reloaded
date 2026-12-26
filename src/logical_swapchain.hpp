@@ -25,7 +25,8 @@ namespace vkBasalt
     struct LogicalSwapchain
     {
         LogicalDevice* pLogicalDevice{};
-        VkSwapchainCreateInfoKHR swapchainCreateInfo{};
+        VkSwapchainCreateInfoKHR swapchainCreateInfo{}; // pNext is empty
+        std::vector<uint32_t> queueFamilyIndices;       // of swapchainCreateInfo
         VkExtent2D imageExtent{};
 
         // Legacy compatibility, equals destFormat/destColorSpace

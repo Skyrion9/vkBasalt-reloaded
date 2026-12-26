@@ -728,6 +728,8 @@ namespace vkBasalt
         // 3. Rebuild pNext chain, skipping the game's old format list
         VkBaseOutStructure* newPNextHead  = nullptr;
         VkBaseOutStructure** newPNextTail = &newPNextHead;
+        // The game's own structures and where they pointed, to put that back after the call
+        std::vector<std::pair<VkBaseOutStructure*, VkBaseOutStructure*>> relinked;
 
         currentPNext = pCreateInfo->pNext;
         while (currentPNext) {
@@ -770,6 +772,7 @@ namespace vkBasalt
                 // The game's original structs are still alive. Temporarily overwrite pNext to relink the chain (skipping the format list).
                 VkBaseOutStructure* passthrough =
                     const_cast<VkBaseOutStructure*>(reinterpret_cast<const VkBaseOutStructure*>(base));
+                relinked.emplace_back(passthrough, passthrough->pNext);
                 *newPNextTail = passthrough;
                 newPNextTail  = &passthrough->pNext;
             }
@@ -782,6 +785,15 @@ namespace vkBasalt
         Logger::debug("colorSpace " + std::to_string(modifiedCreateInfo.imageColorSpace));
 
         pLogicalSwapchain->swapchainCreateInfo = *pCreateInfo;
+        // The game's memory is only valid during this call, and the families are only set for concurrent sharing
+        pLogicalSwapchain->swapchainCreateInfo.pNext = nullptr;
+        if (pCreateInfo->imageSharingMode == VK_SHARING_MODE_CONCURRENT && pCreateInfo->pQueueFamilyIndices)
+            pLogicalSwapchain->queueFamilyIndices.assign(
+                pCreateInfo->pQueueFamilyIndices,
+                pCreateInfo->pQueueFamilyIndices + pCreateInfo->queueFamilyIndexCount);
+        pLogicalSwapchain->swapchainCreateInfo.queueFamilyIndexCount =
+            static_cast<uint32_t>(pLogicalSwapchain->queueFamilyIndices.size());
+        pLogicalSwapchain->swapchainCreateInfo.pQueueFamilyIndices = pLogicalSwapchain->queueFamilyIndices.data();
         pLogicalSwapchain->imageExtent         = modifiedCreateInfo.imageExtent;
         pLogicalSwapchain->sourceFormat        = pCreateInfo->imageFormat;
         pLogicalSwapchain->sourceColorSpace    = pCreateInfo->imageColorSpace;
@@ -953,6 +965,9 @@ namespace vkBasalt
         if (!pLogicalSwapchain->displayEncoded) undescribeSurface(reinterpret_cast<uint64_t>(pCreateInfo->surface));
 
         VkResult result = pLogicalDevice->vkd.CreateSwapchainKHR(device, &modifiedCreateInfo, pAllocator, pSwapchain);
+        // The game may use its structures again, long after our part of the chain is gone
+        for (const auto& [structure, next] : relinked)
+            structure->pNext = next;
 
         Logger::info(
             "CreateSwapchainKHR RESULT=" + std::to_string(static_cast<int>(result))
