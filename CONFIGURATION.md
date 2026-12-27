@@ -6,6 +6,7 @@ Complete documentation for configuring shaders, effect chains, and runtime param
 ## Table of Contents
 
 - [Config File System](#config-file-system)
+- [OpenGL Games](#opengl-games)
 - [Effect Chains](#effect-chains)
 - [Frame Generation](#frame-generation)
 - [Global Configuration](#global-configuration)
@@ -85,6 +86,18 @@ effects = smaa:crystalclear
 enableOnLaunch = true   # or: on, yes, 1
 depthCapture = off      # or: no, false, 0
 ```
+
+---
+
+## OpenGL Games
+
+The layer works on Vulkan, and so on OpenGL games that run through Mesa's Zink, which translates OpenGL to Vulkan. Set the launch options to:
+
+```bash
+MESA_LOADER_DRIVER_OVERRIDE=zink ENABLE_VKBASALT_RELOADED=1 %command%
+```
+
+With NVIDIA's own driver add `__GLX_VENDOR_LIBRARY_NAME=mesa` in front. Zink can cost some performance, and a game that needs OpenGL features Zink lacks won't start. In that case remove the Zink option again, the game then runs without the layer.
 
 ---
 
