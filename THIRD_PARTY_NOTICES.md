@@ -117,7 +117,7 @@ Licensed under the MIT License. A full copy of the license is available in `LICE
 
 The parts written for this project are licensed under the MIT License, unlike the rest of it. A full copy of the license is available in `LICENSES/MIT.txt`.
 
-Clarity is a single pass shader inspired by Clarity.fx for ReShade by Ioxa. The sampling, edge detection and HDR support were written for this project. The brightness weights, blend modes and Blend If follow the original. ClarityRCAS and CrystalClear are built on it. The parts from RCAS, CAS and FXAA keep the licenses of their authors, see above.
+Clarity is a single pass shader inspired by Clarity.fx for ReShade by Ioxa, with the blend modes and Blend If known from Photoshop. The sampling, edge detection and HDR support were written for this project. ClarityRCAS and CrystalClear are built on it. The parts from RCAS, CAS and FXAA keep the licenses of their authors, see above.
 
 ### Files:
 - `src/shader/clarity.frag.glsl`

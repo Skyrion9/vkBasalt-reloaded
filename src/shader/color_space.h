@@ -202,6 +202,7 @@ const vec3 LUMA_REC709      = vec3(0.2126, 0.7152, 0.0722);
 const vec3 LUMA_REC2020     = vec3(0.2627, 0.6780, 0.0593);
 const vec3 LUMA_P3          = vec3(0.2289, 0.6917, 0.0793); // SMPTE RP 431-2 (DCI-P3 D65 / Display P3)
 const vec3 LUMA_REC601      = vec3(0.299, 0.587, 0.114);    // Rec.601 (standard for gamma-space spatial AA)
+const vec3 LUMA_ACESCG      = vec3(0.2722, 0.6741, 0.0537); // luminance of the ACEScg primaries (Academy S-2014-004)
 const int PRIMARIES_REC709  = 0;
 const int PRIMARIES_REC2020 = 1;
 const int PRIMARIES_P3      = 2;
@@ -220,6 +221,13 @@ vec3 getLumaCoeffs(int csm)
     if (prim == PRIMARIES_REC2020) return LUMA_REC2020;
     if (prim == PRIMARIES_P3) return LUMA_P3;
     return LUMA_REC709;
+}
+
+// Luma of Clarity, ClarityRCAS and CrystalClear. SDR takes the ACEScg weights as a matter of look: they give red more weight than
+// Rec.709, which makes up for some of what the sum of gamma values loses in strong reds. The others use their own standard.
+vec3 getClarityLumaCoeffs(int csm)
+{
+    return (csm == CSP_SDR_SRGB) ? LUMA_ACESCG : getLumaCoeffs(csm);
 }
 
 // Standardized edge detection luma for spatial AA algorithms (FXAA, SMAA, CMAA2).

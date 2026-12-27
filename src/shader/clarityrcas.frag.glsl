@@ -98,7 +98,15 @@ hvec4 bilateralDiff4(hvec4 d, hfloat threshLow, hfloat invThreshRange)
 
 float getLuma(vec3 rgb)
 {
-    return dot(rgb, vec3(0.32786885, 0.655737705, 0.0163934436));
+    return dot(rgb, getClarityLumaCoeffs(colorSpaceMode));
+}
+
+// Soft light as in the W3C recommendation "Compositing and Blending Level 1"
+float softLight(float base, float blend)
+{
+    if (blend <= 0.5) return base - (1.0 - 2.0 * blend) * base * (1.0 - base);
+    float lifted = (base <= 0.25) ? ((16.0 * base - 12.0) * base + 4.0) * base : sqrt(base);
+    return base + (2.0 * blend - 1.0) * (lifted - base);
 }
 
 float applyBlendMode(float luma, float sharp, float norm)
@@ -107,9 +115,7 @@ float applyBlendMode(float luma, float sharp, float norm)
     float nl = isHDR ? luma / norm : luma;
     float r;
     if (blendMode == 0)
-        r =
-            mix(2.0 * nl * sharp + nl * nl * (1.0 - 2.0 * sharp),
-                2.0 * nl * (1.0 - sharp) + sqrt(max(nl, 0.0)) * (2.0 * sharp - 1.0), step(0.49, sharp));
+        r = softLight(nl, sharp);
     else if (blendMode == 1)
         r = mix(2.0 * nl * sharp, 1.0 - 2.0 * (1.0 - nl) * (1.0 - sharp), step(0.50, nl));
     else if (blendMode == 2)

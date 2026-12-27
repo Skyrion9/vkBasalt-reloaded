@@ -193,7 +193,7 @@ layout(location = 0) out vec4 fragColor;
 // perceptual green heavy luma for edge detection, sharpening masks, and FXAA.
 float getLuma(vec3 rgb)
 {
-    return dot(rgb, vec3(0.32786885, 0.655737705, 0.0163934436));
+    return dot(rgb, getClarityLumaCoeffs(colorSpaceMode));
 }
 
 float getNeutralLuma(vec3 rgb)
@@ -240,6 +240,14 @@ vec3 fromGrade(vec3 c)
     return (isHDR) ? pow(max(c, vec3(0.0)), vec3(2.2)) * gradeWhite() : c;
 }
 
+// Soft light as in the W3C recommendation "Compositing and Blending Level 1"
+float softLight(float base, float blend)
+{
+    if (blend <= 0.5) return base - (1.0 - 2.0 * blend) * base * (1.0 - base);
+    float lifted = (base <= 0.25) ? ((16.0 * base - 12.0) * base + 4.0) * base : sqrt(base);
+    return base + (2.0 * blend - 1.0) * (lifted - base);
+}
+
 // HDR: 'norm' is the adaptation factor (hdrNorm). Mode 5 (Linear Light) is additive, self-normalizing via the downstream luma ratio, so it stays on raw values.
 // The other modes need their 0, 0.5 and 1.0 reference points, so HDR evaluates them in the grading space. Highlights above white
 // have no such points and use mode 5.
@@ -252,9 +260,7 @@ float applyBlendMode(float luma, float sharp, float norm)
     if (isHDR && nl > 1.0) return additive;
     float r;
     if (blendMode == 0)
-        r =
-            mix(2.0 * nl * sharp + nl * nl * (1.0 - 2.0 * sharp),
-                2.0 * nl * (1.0 - sharp) + sqrt(max(nl, 0.0)) * (2.0 * sharp - 1.0), step(0.49, sharp));
+        r = softLight(nl, sharp);
     else if (blendMode == 1)
         r = mix(2.0 * nl * sharp, 1.0 - 2.0 * (1.0 - nl) * (1.0 - sharp), step(0.50, nl));
     else if (blendMode == 2)
