@@ -288,11 +288,12 @@ _headless_start_kwin() {
   </policy>
 </busconfig>
 BUSCONF
+    # Without --no-lockscreen every test KWin can start a kscreenlocker of its own.
     # setsid puts the bus, KWin and its helpers in one process group so headless_display_stop ends all of them.
     env -i PATH="$PATH" LANG="${LANG:-C.UTF-8}" XDG_RUNTIME_DIR="$runtime" HOME="$HEADLESS_SERVER_HOME" \
         XDG_CONFIG_HOME="$HEADLESS_SERVER_HOME/config" XDG_DATA_HOME="$HEADLESS_SERVER_HOME/data" \
         XDG_CACHE_HOME="$HEADLESS_SERVER_HOME/cache" XDG_STATE_HOME="$HEADLESS_SERVER_HOME/state" \
-        setsid dbus-run-session --config-file="$HEADLESS_SERVER_HOME/bus.conf" -- kwin_wayland --virtual --width "${size%x*}" --height "${size#*x}" \
+        setsid dbus-run-session --config-file="$HEADLESS_SERVER_HOME/bus.conf" -- kwin_wayland --virtual --no-lockscreen --width "${size%x*}" --height "${size#*x}" \
         --socket "$socket" > "$log" 2>&1 {HEADLESS_LOCK_FD}>&- &
     HEADLESS_SERVER_PID=$!
     if ! _headless_wait_for "$runtime/$socket"; then
