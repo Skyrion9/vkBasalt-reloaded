@@ -4,7 +4,7 @@
 #include "filter_math.h"
 
 /**
-Deband shader by haasn
+Deband shader by haasn, modified and optimized for ReShade by JPulowski
 https://github.com/haasn/gentoo-conf/blob/xor/home/nand/.mpv/shaders/deband-pre.glsl
 Copyright (c) 2015 Niklas Haas
 Permission is hereby granted, free of charge, to any person obtaining a copy

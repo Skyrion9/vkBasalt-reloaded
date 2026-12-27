@@ -116,6 +116,8 @@ namespace vkBasalt
         }
 
         // Google's library makes the gain map and puts it behind the picture. Empty when it fails.
+        // This product includes Gain Map technology under license by Adobe. (Their license asks for this line in the source and
+        // the documentation, it is in THIRD_PARTY_NOTICES.md too.)
         std::vector<uint8_t>
         addGainMap(int width, int height, HdrInput& input, std::vector<uint8_t>& picture, int quality, int mapScale)
         {

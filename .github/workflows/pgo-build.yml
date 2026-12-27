@@ -360,6 +360,8 @@ jobs:
           cp builddir-pgo/src/libVkLayer_Basalt_reloaded.so builddir-pgo/libVkLayer_Basalt_reloaded.so
           cp install.sh builddir-pgo/install.sh
           chmod +x builddir-pgo/install.sh
+          # The licenses of the parts have to come with the binary
+          cp -r LICENSE THIRD_PARTY_NOTICES.md LICENSES builddir-pgo/
           SCRIPT
           chmod +x ci_pgo_build.sh
 
@@ -383,6 +385,7 @@ jobs:
           cp builddir-pgo/libVkLayer_Basalt_reloaded.so "$ARCHIVE_DIR/"
           cp builddir-pgo/BUILD_INFO.txt "$ARCHIVE_DIR/"
           cp builddir-pgo/install.sh "$ARCHIVE_DIR/"
+          cp -r LICENSE THIRD_PARTY_NOTICES.md LICENSES "$ARCHIVE_DIR/"
           chmod +x "$ARCHIVE_DIR/install.sh"
           tar -czf "${ARCHIVE_DIR}.tar.gz" "$ARCHIVE_DIR"
           echo "Created: ${ARCHIVE_DIR}.tar.gz ($(du -h "${ARCHIVE_DIR}.tar.gz" | cut -f1))"
@@ -396,6 +399,9 @@ jobs:
             builddir-pgo/libVkLayer_Basalt_reloaded.so
             builddir-pgo/BUILD_INFO.txt
             builddir-pgo/install.sh
+            builddir-pgo/LICENSE
+            builddir-pgo/THIRD_PARTY_NOTICES.md
+            builddir-pgo/LICENSES
           retention-days: 90
 
       - name: Upload profile data
