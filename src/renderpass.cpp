@@ -51,6 +51,21 @@ namespace vkBasalt
         subpassDependency.dstAccessMask   = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         subpassDependency.dependencyFlags = 0;
 
+        // Without a dependency at the end, the transition to finalLayout is not covered by the barriers that later passes
+        // put behind this one, and sampling the result races it (SYNC-HAZARD-READ-AFTER-WRITE in SMAA).
+        VkSubpassDependency endDependency;
+        endDependency.srcSubpass    = 0;
+        endDependency.dstSubpass    = VK_SUBPASS_EXTERNAL;
+        endDependency.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        endDependency.dstStageMask  = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                                      | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        endDependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        endDependency.dstAccessMask =
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        endDependency.dependencyFlags = 0;
+
+        const VkSubpassDependency dependencies[] = {subpassDependency, endDependency};
+
         VkRenderPassCreateInfo renderPassCreateInfo;
         renderPassCreateInfo.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
         renderPassCreateInfo.pNext           = nullptr;
@@ -59,8 +74,8 @@ namespace vkBasalt
         renderPassCreateInfo.pAttachments    = &attachmentDescription;
         renderPassCreateInfo.subpassCount    = 1;
         renderPassCreateInfo.pSubpasses      = &subpassDescription;
-        renderPassCreateInfo.dependencyCount = 1;
-        renderPassCreateInfo.pDependencies   = &subpassDependency;
+        renderPassCreateInfo.dependencyCount = 2;
+        renderPassCreateInfo.pDependencies   = dependencies;
 
         VkResult result =
             pLogicalDevice->vkd.CreateRenderPass(pLogicalDevice->device, &renderPassCreateInfo, nullptr, &renderPass);

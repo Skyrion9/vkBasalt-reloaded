@@ -644,11 +644,17 @@ namespace vkBasalt
             }
             reuseBarriers[0].buffer = controlBuffer;
             reuseBarriers[1].buffer = executeIndirectBuffer;
+            // The candidate and blend lists are shared the same way and written again below.
+            VkMemoryBarrier listBarrier = {};
+            listBarrier.sType           = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            listBarrier.srcAccessMask   = VK_ACCESS_SHADER_WRITE_BIT;
+            listBarrier.dstAccessMask   = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
             pLogicalDevice->vkd.CmdPipelineBarrier(
                 commandBuffer,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
                     | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 2, reuseBarriers, 0, nullptr);
+                VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &listBarrier, 2,
+                reuseBarriers, 0, nullptr);
 
             pLogicalDevice->vkd.CmdFillBuffer(commandBuffer, controlBuffer, 0, VK_WHOLE_SIZE, 0);
             pLogicalDevice->vkd.CmdFillBuffer(commandBuffer, executeIndirectBuffer, 0, VK_WHOLE_SIZE, 0);
