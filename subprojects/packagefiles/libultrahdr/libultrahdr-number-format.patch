@@ -1,0 +1,26 @@
+--- a/third_party/image_io/includes/image_io/xml/xml_writer.h
++++ b/third_party/image_io/includes/image_io/xml/xml_writer.h
+@@ -1,6 +1,7 @@
+ #ifndef IMAGE_IO_XML_XML_WRITER_H_  // NOLINT
+ #define IMAGE_IO_XML_XML_WRITER_H_  // NOLINT
+ 
++#include <locale>
+ #include <sstream>
+ #include <string>
+ #include <vector>
+@@ -94,6 +95,7 @@
+   template <class T>
+   void WriteElementAndContent(const std::string& element_name, const T& value) {
+     std::stringstream ss;
++    ss.imbue(std::locale::classic());  // some games set a locale
+     ss << value;
+     WriteElementAndContent(element_name, ss.str());
+   }
+@@ -121,6 +123,7 @@
+   template <class T>
+   void WriteAttributeNameAndValue(const std::string& name, const T& value) {
+     std::stringstream ss;
++    ss.imbue(std::locale::classic());  // some games set a locale
+     ss << GetQuoteMark() << value << GetQuoteMark();
+     WriteAttributeNameAndValue(name, ss.str(), false);
+   }

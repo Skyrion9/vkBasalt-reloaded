@@ -450,9 +450,9 @@ namespace vkBasalt
             pictures.sdr                     = fitSdr(frames[0], shown);
             if (!frames[0].hdr.empty()) pictures.hdr = encodeHdr(frames[0], shown);
             if (frames.size() > 1) {
-                std::vector<uint8_t> off = encode(frames[1], tasks[0].quality);
-                pictures.off =
-                    frames[1].hdr.empty() ? fitSdr(frames[1], std::move(off)) : encodeHdr(frames[1], std::move(off));
+                const std::vector<uint8_t> off = encode(frames[1], tasks[0].quality);
+                if (!frames[1].hdr.empty()) pictures.off = encodeHdr(frames[1], off);
+                if (pictures.off.empty()) pictures.off = fitSdr(frames[1], off); // also when it is too large for HDR
             }
             tasks[0].receiver(pictures);
         }

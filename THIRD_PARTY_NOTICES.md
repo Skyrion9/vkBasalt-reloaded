@@ -122,7 +122,24 @@ This software is based in part on the work of the Independent JPEG Group.
 Licensed under the IJG License (`README.ijg` in its source), the BSD 3-Clause license and the zlib license. A full copy of the BSD 3-Clause license is available in `LICENSES/BSD 3-Clause.txt`.
 
 ### Used unchanged, linked into the layer:
-- The JPEG encoder, downloaded through `subprojects/mozjpeg.wrap`
+- The JPEG encoder and decoder, downloaded through `subprojects/mozjpeg.wrap`
+
+---
+
+## libultrahdr
+
+**Copyright (c) 2022 The Android Open Source Project.**  
+**Original Source:** https://github.com/google/libultrahdr
+
+Licensed under the MIT License or the Apache License 2.0. Full copies are available in `LICENSES/MIT.txt` and `LICENSES/Apache-2.0.txt`.
+
+This product includes Gain Map technology under license by Adobe.
+
+It contains image_io (Copyright 2017 Google Inc., Apache License 2.0) and MODP_B64 (Copyright (c) 2005, 2006 Nick Galbreath, BSD 3-Clause license, see `LICENSES/BSD 3-Clause.txt`).
+
+### Linked into the layer:
+- The library without HEIC and AVIF, downloaded through `subprojects/libultrahdr.wrap`
+- Changed: `subprojects/packagefiles/libultrahdr/libultrahdr-number-format.patch` keeps the number format of the game out of the files
 
 ---
 

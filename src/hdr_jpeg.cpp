@@ -3,163 +3,19 @@
 #include "color_math.hpp"
 
 #include "jpeg_writer.h"
+#include "logger.hpp"
+
+#include <ultrahdr_api.h>
 
 #include <algorithm>
-#include <array>
-#include <cmath>
+#include <bit>
 #include <cstddef>
-#include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 
 namespace vkBasalt
 {
-    namespace
-    {
-        // Added to both pictures before dividing them, so that black doesn't end in a division by zero
-        constexpr float kOffset = 1.0f / 64.0f;
-        // Start of image and the JFIF segment, as mozjpeg writes them. The other segments go behind these.
-        constexpr size_t kJfifEnd = 20;
-
-        // The gain map as it is described to the program that shows the picture, in powers of two. One range for all three
-        // colors: Google's library refuses a file with one for each, although the format has them.
-        struct GainRange
-        {
-            float low;
-            float high;
-            float headroom; // of the display from which on the whole gain is used
-        };
-
-        void addBigEndian(std::vector<uint8_t>& out, uint32_t value, int bytes)
-        {
-            for (int shift = (bytes - 1) * 8; shift >= 0; shift -= 8)
-                out.push_back(static_cast<uint8_t>(value >> shift));
-        }
-
-        std::string number(float value)
-        {
-            char text[32];
-            std::snprintf(text, sizeof(text), "%.6f", static_cast<double>(value));
-            std::replace(text, text + sizeof(text), ',', '.'); // some games set a locale
-            return text;
-        }
-
-        std::vector<uint8_t> xmpSegment(const std::string& description)
-        {
-            static constexpr char kName[] = "http://ns.adobe.com/xap/1.0/"; // with the null at its end
-            const std::string xml =
-                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
-                "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" "
-                "xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\""
-                + description + "</rdf:Description></rdf:RDF></x:xmpmeta>";
-            std::vector<uint8_t> segment = {0xFF, 0xE1};
-            addBigEndian(segment, static_cast<uint32_t>(2 + sizeof(kName) + xml.size()), 2);
-            segment.insert(segment.end(), kName, kName + sizeof(kName));
-            segment.insert(segment.end(), xml.begin(), xml.end());
-            return segment;
-        }
-
-        // The same description as in ISO 21496-1, for programs that don't read Google's older one. The normal picture only gets
-        // the version. Numbers are fractions with one common denominator.
-        std::vector<uint8_t> isoSegment(const GainRange* range)
-        {
-            static constexpr char kName[] = "urn:iso:std:iso:ts:21496:-1"; // with the null at its end
-            std::vector<uint8_t> content(kName, kName + sizeof(kName));
-            addBigEndian(content, 0, 4); // oldest reader and writer version
-            if (range) {
-                constexpr uint32_t kDenominator = 1'000'000;
-                const auto addNumber            = [&](float value) {
-                    addBigEndian(
-                        content, static_cast<uint32_t>(static_cast<int32_t>(std::lround(value * kDenominator))), 4);
-                };
-                constexpr uint8_t kSameColors = 64, kCommonDenominator = 8;
-                content.push_back(kSameColors | kCommonDenominator);
-                addBigEndian(content, kDenominator, 4);
-                for (const float value : {0.0f, range->headroom, range->low, range->high, 1.0f, kOffset, kOffset})
-                    addNumber(value);
-            }
-            std::vector<uint8_t> segment = {0xFF, 0xE2};
-            addBigEndian(segment, static_cast<uint32_t>(2 + content.size()), 2);
-            segment.insert(segment.end(), content.begin(), content.end());
-            return segment;
-        }
-
-        // Tells where the second picture begins (CIPA DC-007, Multi-Picture Format)
-        constexpr uint32_t kMpfSize = 90;
-        std::vector<uint8_t> multiPictureSegment(uint32_t firstSize, uint32_t secondSize, uint32_t segmentStart)
-        {
-            constexpr uint32_t kHeader = 8; // of the segment, offsets count from behind it
-            std::vector<uint8_t> out   = {0xFF, 0xE2};
-            addBigEndian(out, kMpfSize - 2, 2);
-            out.insert(out.end(), {'M', 'P', 'F', 0, 'M', 'M', 0, 42});
-            addBigEndian(out, 8, 4);
-            addBigEndian(out, 3, 2); // entries, each with tag, type, count and value
-            addBigEndian(out, 0xB000, 2), addBigEndian(out, 7, 2), addBigEndian(out, 4, 4);
-            out.insert(out.end(), {'0', '1', '0', '0'});
-            addBigEndian(out, 0xB001, 2), addBigEndian(out, 4, 2), addBigEndian(out, 1, 4), addBigEndian(out, 2, 4);
-            addBigEndian(out, 0xB002, 2), addBigEndian(out, 7, 2), addBigEndian(out, 32, 4), addBigEndian(out, 50, 4);
-            addBigEndian(out, 0, 4);
-            // Per picture: kind, size, place, two unused numbers
-            addBigEndian(out, 0x00030000, 4), addBigEndian(out, firstSize, 4), addBigEndian(out, 0, 4);
-            addBigEndian(out, 0, 4);
-            addBigEndian(out, 0, 4), addBigEndian(out, secondSize, 4);
-            addBigEndian(out, firstSize - segmentStart - kHeader, 4), addBigEndian(out, 0, 4);
-            return out;
-        }
-
-        std::vector<uint8_t> makeGainMap(
-            int width,
-            int height,
-            const std::vector<uint8_t>& rgb,
-            const std::vector<float>& hdr,
-            int mapScale,
-            GainRange& range)
-        {
-            std::array<float, 256> linear{};
-            for (size_t i = 0; i < linear.size(); i++)
-                linear[i] = srgbToLinear(static_cast<float>(i) / 255.0f);
-
-            const int mapWidth  = (width + mapScale - 1) / mapScale;
-            const int mapHeight = (height + mapScale - 1) / mapScale;
-            std::vector<float> gains(static_cast<size_t>(mapWidth) * mapHeight * 3);
-            float brightest = 1.0f;
-            range.low       = 1e6f;
-            range.high      = -1e6f;
-            for (int y = 0; y < mapHeight; y++) {
-                for (int x = 0; x < mapWidth; x++) {
-                    for (size_t c = 0; c < 3; c++) {
-                        float sum = 0.0f;
-                        int count = 0;
-                        for (int sy = y * mapScale; sy < std::min((y + 1) * mapScale, height); sy++) {
-                            for (int sx = x * mapScale; sx < std::min((x + 1) * mapScale, width); sx++) {
-                                const size_t i    = (static_cast<size_t>(sy) * width + sx) * 3 + c;
-                                const float light = std::clamp(hdr[i], 0.0f, 100.0f); // also catches NaN below
-                                brightest         = std::max(brightest, light);
-                                sum +=
-                                    std::log2(((light >= 0.0f ? light : 0.0f) + kOffset) / (linear[rgb[i]] + kOffset));
-                                count++;
-                            }
-                        }
-                        const float gain                                       = sum / static_cast<float>(count);
-                        gains[(static_cast<size_t>(y) * mapWidth + x) * 3 + c] = gain;
-
-                        range.low  = std::min(range.low, gain);
-                        range.high = std::max(range.high, gain);
-                    }
-                }
-            }
-            range.headroom = std::max(std::log2(brightest), 0.25f);
-
-            std::vector<uint8_t> map(gains.size());
-            range.high = std::max(range.high, range.low + 0.01f);
-            for (size_t i = 0; i < gains.size(); i++) {
-                const float value = (gains[i] - range.low) / (range.high - range.low);
-                map[i]            = static_cast<uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
-            }
-            return map;
-        }
-    } // namespace
-
     namespace
     {
         // In this order, std::max gives 0 for a broken value (NaN), which float games can have
@@ -224,54 +80,95 @@ namespace vkBasalt
 
     namespace
     {
-        std::vector<uint8_t> encodeGainMap(
-            int width,
-            int height,
-            const std::vector<uint8_t>& rgb,
-            const std::vector<float>& hdr,
-            int quality,
-            int mapScale)
-        {
-            GainRange range{};
-            const std::vector<uint8_t> gains = makeGainMap(width, height, rgb, hdr, mapScale, range);
-            std::vector<uint8_t> map =
-                encodeJpeg((width + mapScale - 1) / mapScale, (height + mapScale - 1) / mapScale, gains, quality);
-            if (map.size() < kJfifEnd) return {};
+        constexpr float kWhiteNits = 203.0f;                // what 1.0 stands for in libultrahdr
+        constexpr float kBrightest = 10000.0f / kWhiteNits; // more is not allowed
 
-            std::vector<uint8_t> mapInfo = xmpSegment(
-                " hdrgm:GainMapMin=\"" + number(range.low) + "\" hdrgm:GainMapMax=\"" + number(range.high)
-                + "\" hdrgm:Gamma=\"1.0\" hdrgm:OffsetSDR=\"" + number(kOffset) + "\" hdrgm:OffsetHDR=\""
-                + number(kOffset) + "\" hdrgm:HDRCapacityMin=\"0.0\" hdrgm:HDRCapacityMax=\"" + number(range.headroom)
-                + "\" hdrgm:BaseRenditionIsHDR=\"False\">");
-            const std::vector<uint8_t> isoInfo = isoSegment(&range);
-            mapInfo.insert(mapInfo.end(), isoInfo.begin(), isoInfo.end());
-            map.insert(map.begin() + kJfifEnd, mapInfo.begin(), mapInfo.end());
-            return map;
+        // Only for 0 to kBrightest
+        uint16_t toHalf(float value)
+        {
+            if (value < 0x1p-14f) return static_cast<uint16_t>(value * 0x1p24f + 0.5f);
+            return static_cast<uint16_t>((std::bit_cast<uint32_t>(value) + 0x1000u - (112u << 23)) >> 13);
         }
 
-        // Puts the gain map behind the picture and describes it in the picture's header
-        std::vector<uint8_t> joinPictures(std::vector<uint8_t> picture, const std::vector<uint8_t>& map)
+        // The frame as libultrahdr takes it, the same for every try with another size
+        struct HdrInput
         {
-            if (picture.size() < kJfifEnd || map.size() < kJfifEnd) return {};
+            std::vector<uint8_t> sdr;
+            std::vector<uint16_t> hdr;
+            float peak = 1.0f;
+        };
 
-            std::vector<uint8_t> info = xmpSegment(
-                " xmlns:Container=\"http://ns.google.com/photos/1.0/container/\" "
-                "xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\"><Container:Directory><rdf:Seq>"
-                "<rdf:li rdf:parseType=\"Resource\"><Container:Item Item:Semantic=\"Primary\" "
-                "Item:Mime=\"image/jpeg\"/>"
-                "</rdf:li><rdf:li rdf:parseType=\"Resource\"><Container:Item Item:Semantic=\"GainMap\" "
-                "Item:Mime=\"image/jpeg\" Item:Length=\""
-                + std::to_string(map.size()) + "\"/></rdf:li></rdf:Seq></Container:Directory>");
-            const std::vector<uint8_t> isoVersion = isoSegment(nullptr);
-            info.insert(info.end(), isoVersion.begin(), isoVersion.end());
-            const auto firstSize              = static_cast<uint32_t>(picture.size() + info.size() + kMpfSize);
-            const std::vector<uint8_t> places = multiPictureSegment(
-                firstSize, static_cast<uint32_t>(map.size()), static_cast<uint32_t>(kJfifEnd + info.size()));
-            info.insert(info.end(), places.begin(), places.end());
+        HdrInput makeInput(const std::vector<uint8_t>& rgb, const std::vector<float>& hdr)
+        {
+            HdrInput input;
+            const size_t pixels = rgb.size() / 3;
+            input.sdr.resize(pixels * 4, 255);
+            input.hdr.resize(pixels * 4, toHalf(1.0f));
+            for (size_t i = 0; i < pixels; i++) {
+                for (size_t c = 0; c < 3; c++) {
+                    const float light    = std::min(valid(hdr[i * 3 + c]), kBrightest);
+                    input.peak           = std::max(input.peak, light);
+                    input.hdr[i * 4 + c] = toHalf(light);
+                    input.sdr[i * 4 + c] = rgb[i * 3 + c];
+                }
+            }
+            return input;
+        }
 
-            picture.insert(picture.begin() + kJfifEnd, info.begin(), info.end());
-            picture.insert(picture.end(), map.begin(), map.end());
-            return picture;
+        // Google's library makes the gain map and puts it behind the picture. Empty when it fails.
+        std::vector<uint8_t>
+        addGainMap(int width, int height, HdrInput& input, std::vector<uint8_t>& picture, int quality, int mapScale)
+        {
+            const std::unique_ptr<uhdr_codec_private_t, decltype(&uhdr_release_encoder)> encoder(
+                uhdr_create_encoder(), uhdr_release_encoder);
+            if (!encoder) return {};
+
+            uhdr_raw_image_t hdr{};
+            hdr.fmt                       = UHDR_IMG_FMT_64bppRGBAHalfFloat;
+            hdr.cg                        = UHDR_CG_BT_709;
+            hdr.ct                        = UHDR_CT_LINEAR;
+            hdr.range                     = UHDR_CR_FULL_RANGE;
+            hdr.w                         = static_cast<unsigned int>(width);
+            hdr.h                         = static_cast<unsigned int>(height);
+            hdr.planes[UHDR_PLANE_PACKED] = input.hdr.data();
+            hdr.stride[UHDR_PLANE_PACKED] = hdr.w;
+
+            uhdr_raw_image_t sdr          = hdr;
+            sdr.fmt                       = UHDR_IMG_FMT_32bppRGBA8888;
+            sdr.ct                        = UHDR_CT_SRGB;
+            sdr.planes[UHDR_PLANE_PACKED] = input.sdr.data();
+
+            uhdr_compressed_image_t jpeg{};
+            jpeg.data    = picture.data();
+            jpeg.data_sz = jpeg.capacity = picture.size();
+            jpeg.cg                      = UHDR_CG_BT_709;
+            jpeg.ct                      = UHDR_CT_SRGB;
+            jpeg.range                   = UHDR_CR_FULL_RANGE;
+
+            // Displays use the whole gain from this peak on. Without it the library writes 10000 nits, and every real display
+            // would show the picture too dark.
+            const float peakNits = std::clamp(input.peak * kWhiteNits, kWhiteNits * 1.2f, 10000.0f);
+
+            uhdr_codec_private_t* e = encoder.get();
+            const auto works        = [](const uhdr_error_info_t& status) {
+                if (status.error_code == UHDR_CODEC_OK) return true;
+                Logger::err(
+                    std::string("HDR picture failed: ") + (status.has_detail ? status.detail : "no reason given"));
+                return false;
+            };
+            if (!works(uhdr_enc_set_raw_image(e, &hdr, UHDR_HDR_IMG))
+                || !works(uhdr_enc_set_raw_image(e, &sdr, UHDR_SDR_IMG))
+                || !works(uhdr_enc_set_compressed_image(e, &jpeg, UHDR_SDR_IMG))
+                || !works(uhdr_enc_set_quality(e, quality, UHDR_GAIN_MAP_IMG))
+                || !works(uhdr_enc_set_using_multi_channel_gainmap(e, 1))
+                || !works(uhdr_enc_set_gainmap_scale_factor(e, mapScale))
+                || !works(uhdr_enc_set_target_display_peak_brightness(e, peakNits))
+                || !works(uhdr_enc_set_preset(e, UHDR_USAGE_BEST_QUALITY)) || !works(uhdr_encode(e)))
+                return {};
+            const uhdr_compressed_image_t* out = uhdr_get_encoded_stream(e);
+            if (!out) return {};
+            const auto* bytes = static_cast<const uint8_t*>(out->data);
+            return {bytes, bytes + out->data_sz};
         }
     } // namespace
 
@@ -287,9 +184,10 @@ namespace vkBasalt
         // How large a file gets depends on the picture, so this looks at the result. A smaller map comes first: it only costs
         // some glow at hard edges between dark and bright, a lower quality is seen everywhere, also without HDR.
         if (picture.empty()) picture = encodeJpeg(width, height, rgb, quality);
-        std::vector<uint8_t> jpeg = joinPictures(picture, encodeGainMap(width, height, rgb, hdr, quality, 1));
+        HdrInput input            = makeInput(rgb, hdr);
+        std::vector<uint8_t> jpeg = addGainMap(width, height, input, picture, quality, 1);
         while (jpeg.size() > maxBytes) {
-            jpeg = joinPictures(picture, encodeGainMap(width, height, rgb, hdr, quality, 2));
+            jpeg = addGainMap(width, height, input, picture, quality, 2);
             quality -= kJpegQualityStep;
             if (jpeg.size() <= maxBytes || quality < kLowestJpegQuality) break;
             picture = encodeJpeg(width, height, rgb, quality);

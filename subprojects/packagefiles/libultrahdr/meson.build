@@ -1,0 +1,76 @@
+project('libultrahdr', 'cpp', version: '2.0.2', default_options: ['cpp_std=c++17'])
+
+# Only JPEG. HEIC and AVIF need libheif, and the sources for them are left out.
+mozjpeg_dep = subproject('mozjpeg').get_variable('mozjpeg_dep')
+
+libultrahdr_inc = include_directories('.')
+
+libultrahdr_lib = static_library('uhdr',
+    'lib/src/editorhelper.cpp',
+    'lib/src/gainmapmath.cpp',
+    'lib/src/gainmapmetadata.cpp',
+    'lib/src/icc.cpp',
+    'lib/src/jpegdecoderhelper.cpp',
+    'lib/src/jpegencoderhelper.cpp',
+    'lib/src/jpegr.cpp',
+    'lib/src/jpegrutils.cpp',
+    'lib/src/multipictureformat.cpp',
+    'lib/src/ultrahdr_api.cpp',
+    'third_party/image_io/src/base/byte_buffer.cc',
+    'third_party/image_io/src/base/byte_pointer_data_destination.cc',
+    'third_party/image_io/src/base/data_context.cc',
+    'third_party/image_io/src/base/data_line_map.cc',
+    'third_party/image_io/src/base/data_range_tracking_destination.cc',
+    'third_party/image_io/src/base/data_scanner.cc',
+    'third_party/image_io/src/base/data_segment.cc',
+    'third_party/image_io/src/base/data_segment_data_source.cc',
+    'third_party/image_io/src/base/istream_ref_data_source.cc',
+    'third_party/image_io/src/base/message_handler.cc',
+    'third_party/image_io/src/base/message_writer.cc',
+    'third_party/image_io/src/base/ostream_ref_data_destination.cc',
+    'third_party/image_io/src/base/string_ref_data_source.cc',
+    'third_party/image_io/src/extras/base64_decoder_data_destination.cc',
+    'third_party/image_io/src/gcontainer/gcontainer.cc',
+    'third_party/image_io/src/jpeg/jpeg_image_extractor.cc',
+    'third_party/image_io/src/jpeg/jpeg_info_builder.cc',
+    'third_party/image_io/src/jpeg/jpeg_marker.cc',
+    'third_party/image_io/src/jpeg/jpeg_scanner.cc',
+    'third_party/image_io/src/jpeg/jpeg_segment_builder.cc',
+    'third_party/image_io/src/jpeg/jpeg_segment.cc',
+    'third_party/image_io/src/jpeg/jpeg_segment_lister.cc',
+    'third_party/image_io/src/jpeg/jpeg_xmp_data_extractor.cc',
+    'third_party/image_io/src/jpeg/jpeg_xmp_info_builder.cc',
+    'third_party/image_io/src/jpeg/jpeg_xmp_info.cc',
+    'third_party/image_io/src/modp_b64/modp_b64.cc',
+    'third_party/image_io/src/utils/file_utils.cc',
+    'third_party/image_io/src/xml/xml_attribute_rule.cc',
+    'third_party/image_io/src/xml/xml_cdata_and_comment_rules.cc',
+    'third_party/image_io/src/xml/xml_element_rules.cc',
+    'third_party/image_io/src/xml/xml_handler.cc',
+    'third_party/image_io/src/xml/xml_pi_rule.cc',
+    'third_party/image_io/src/xml/xml_reader.cc',
+    'third_party/image_io/src/xml/xml_rule.cc',
+    'third_party/image_io/src/xml/xml_token_context.cc',
+    'third_party/image_io/src/xml/xml_writer.cc',
+    include_directories: [
+        libultrahdr_inc,
+        include_directories(
+            'lib/include',
+            'third_party/image_io/includes',
+            'third_party/image_io/src/modp_b64',
+            'third_party/image_io/src/modp_b64/modp_b64',
+        ),
+    ],
+    # The gain map is described twice: as in ISO 21496-1, and the older way for programs that only know that one
+    cpp_args: ['-DUHDR_WRITE_ISO', '-DUHDR_WRITE_XMP', '-ffunction-sections', '-fdata-sections'],
+    dependencies: [mozjpeg_dep, dependency('threads')],
+    gnu_symbol_visibility: 'hidden',
+    pic: true,
+    override_options: ['b_lto=false', 'optimization=2', 'warning_level=0'],
+)
+
+libultrahdr_dep = declare_dependency(
+    link_with: libultrahdr_lib,
+    include_directories: libultrahdr_inc,
+    dependencies: [mozjpeg_dep, dependency('threads')],
+)

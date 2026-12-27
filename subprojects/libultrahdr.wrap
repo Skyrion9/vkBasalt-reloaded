@@ -1,0 +1,9 @@
+[wrap-git]
+url = https://github.com/google/libultrahdr.git
+revision = v2.0.2
+depth = 1
+patch_directory = libultrahdr
+diff_files = libultrahdr/libultrahdr-number-format.patch
+
+[provide]
+libuhdr = libultrahdr_dep
