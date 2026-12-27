@@ -1,0 +1,8 @@
+[wrap-git]
+url = https://github.com/mozilla/mozjpeg.git
+revision = v4.1.5
+depth = 1
+patch_directory = mozjpeg
+
+[provide]
+mozjpeg = mozjpeg_dep

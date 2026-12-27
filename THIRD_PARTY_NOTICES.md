@@ -112,6 +112,20 @@ Licensed under the MIT/ Public Domain Licenses. A full copy of the license is av
 
 ---
 
+## mozjpeg
+
+**Copyright (c) 2014, Mozilla Corporation. Copyright (C) 2009 - 2023 D. R. Commander. Copyright (C) 2015 Viktor Szathmáry. Copyright (C) 1991 - 2020, Thomas G. Lane, Guido Vollbeding.**  
+**Original Source:** https://github.com/mozilla/mozjpeg
+
+This software is based in part on the work of the Independent JPEG Group.
+
+Licensed under the IJG License (`README.ijg` in its source), the BSD 3-Clause license and the zlib license. A full copy of the BSD 3-Clause license is available in `LICENSES/BSD 3-Clause.txt`.
+
+### Used unchanged, linked into the layer:
+- The JPEG encoder, downloaded through `subprojects/mozjpeg.wrap`
+
+---
+
 ## vkPost
 
 **Copyright (c) 2025 KowabungaOfficial. Copyright (c) 2019 - 2022 Georg Lehmann.**  

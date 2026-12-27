@@ -39,6 +39,7 @@ vkBasalt_src = [
     'surface_color.cpp',
     'fragment_specialization.cpp',
     'hdr_jpeg.cpp',
+    'jpeg_writer.c',
     'hdr_output.cpp',
     'display_info.cpp',
     'fake_image_tracker.cpp',
@@ -108,6 +109,7 @@ wayland_client_dep = dependency('wayland-client')
 xkbcommon_dep = dependency('xkbcommon')
 vulkan_dep = dependency('vulkan')
 tinyexr_dep = subproject('tinyexr').get_variable('tinyexr_dep')
+mozjpeg_dep = subproject('mozjpeg').get_variable('mozjpeg_dep')
 
 # Wayland Protocol Generation
 wayland_protocols_dep = dependency('wayland-protocols')
@@ -203,7 +205,7 @@ shared_library(meson.project_name(),
     include_directories : vkBasalt_include_path,
     cpp_args : color_management_args,
     dependencies : [x11_dep, xrandr_dep, reshade_dep, wayland_client_dep, xkbcommon_dep,
-                    imgui_dep, vulkan_dep, tinyexr_dep, zstd_dep],
+                    imgui_dep, vulkan_dep, tinyexr_dep, mozjpeg_dep, zstd_dep],
     gnu_symbol_visibility: 'hidden',
     install : true,
     install_dir : lib_dir)

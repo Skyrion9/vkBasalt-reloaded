@@ -2,13 +2,14 @@
 
 #include "color_math.hpp"
 
-#include <stb_image_write.h>
+#include "jpeg_writer.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace vkBasalt
@@ -17,7 +18,7 @@ namespace vkBasalt
     {
         // Added to both pictures before dividing them, so that black doesn't end in a division by zero
         constexpr float kOffset = 1.0f / 64.0f;
-        // Start of image and the JFIF segment, as stb writes them. The other segments go behind these.
+        // Start of image and the JFIF segment, as mozjpeg writes them. The other segments go behind these.
         constexpr size_t kJfifEnd = 20;
 
         // The gain map as it is described to the program that shows the picture, in powers of two. One range for all three
@@ -213,13 +214,11 @@ namespace vkBasalt
 
     std::vector<uint8_t> encodeJpeg(int width, int height, const std::vector<uint8_t>& rgb, int quality)
     {
-        std::vector<uint8_t> out;
-        const auto append = [](void* context, void* data, int size) {
-            const auto* bytes = static_cast<const uint8_t*>(data);
-            auto& target      = *static_cast<std::vector<uint8_t>*>(context);
-            target.insert(target.end(), bytes, bytes + size);
-        };
-        if (!stbi_write_jpg_to_func(append, &out, width, height, 3, rgb.data(), quality)) out.clear();
+        size_t size   = 0;
+        uint8_t* jpeg = vkbWriteJpeg(width, height, rgb.data(), quality, &size);
+        if (!jpeg) return {};
+        std::vector<uint8_t> out(jpeg, jpeg + size);
+        std::free(jpeg);
         return out;
     }
 
@@ -282,12 +281,13 @@ namespace vkBasalt
         const std::vector<uint8_t>& rgb,
         const std::vector<float>& hdr,
         int quality,
-        size_t maxBytes)
+        size_t maxBytes,
+        std::vector<uint8_t> picture)
     {
         // How large a file gets depends on the picture, so this looks at the result. A smaller map comes first: it only costs
         // some glow at hard edges between dark and bright, a lower quality is seen everywhere, also without HDR.
-        std::vector<uint8_t> picture = encodeJpeg(width, height, rgb, quality);
-        std::vector<uint8_t> jpeg    = joinPictures(picture, encodeGainMap(width, height, rgb, hdr, quality, 1));
+        if (picture.empty()) picture = encodeJpeg(width, height, rgb, quality);
+        std::vector<uint8_t> jpeg = joinPictures(picture, encodeGainMap(width, height, rgb, hdr, quality, 1));
         while (jpeg.size() > maxBytes) {
             jpeg = joinPictures(picture, encodeGainMap(width, height, rgb, hdr, quality, 2));
             quality -= kJpegQualityStep;

@@ -17,6 +17,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <chrono>
 #include <future>
@@ -306,7 +307,11 @@ namespace vkBasalt
 
             // Format writers
             if (format == "jpg" || format == "jpeg") {
-                return stbi_write_jpg(path.c_str(), width, height, dstChannels, rgbPixels.data(), quality) != 0;
+                const std::vector<uint8_t> jpeg = encodeJpeg(width, height, rgbPixels, quality);
+                std::ofstream file(path, std::ios::binary);
+                file.write(reinterpret_cast<const char*>(jpeg.data()), static_cast<std::streamsize>(jpeg.size()));
+                file.close();
+                return !jpeg.empty() && file.good();
             } else if (format == "bmp") {
                 return stbi_write_bmp(path.c_str(), width, height, dstChannels, rgbPixels.data()) != 0;
             } else if (format == "tga") {
@@ -415,17 +420,21 @@ namespace vkBasalt
                     t.path, t.width, t.height, t.pixels, t.format, t.quality, t.vkFormat, t.csm, t.sdrWhitePointNits,
                     t.displayCodeNits, i == 0 ? t.autoHdr : std::nullopt, &frames[i]);
             }
-            const auto encodeSdr = [&](const std::vector<uint8_t>& rgb) {
-                std::vector<uint8_t> jpeg;
-                for (int q = tasks[0].quality; q >= kLowestJpegQuality; q -= kJpegQualityStep) {
-                    jpeg = encodeJpeg(tasks[0].width, tasks[0].height, rgb, q);
-                    if (jpeg.size() <= kMaxBytes) break;
-                }
-                return jpeg;
+            // picture: the frame with the full quality, which both versions of it start with
+            const auto encode = [&](const SharedFrame& frame, int quality) {
+                return encodeJpeg(tasks[0].width, tasks[0].height, frame.rgb, quality);
             };
-            const auto encodeHdr = [&](const SharedFrame& frame) {
+            const auto fitSdr = [&](const SharedFrame& frame, std::vector<uint8_t> picture) {
+                for (int q = tasks[0].quality - kJpegQualityStep; q >= kLowestJpegQuality; q -= kJpegQualityStep) {
+                    if (picture.size() <= kMaxBytes) break;
+                    picture = encode(frame, q);
+                }
+                return picture;
+            };
+            const auto encodeHdr = [&](const SharedFrame& frame, std::vector<uint8_t> picture) {
                 return encodeHdrJpeg(
-                    tasks[0].width, tasks[0].height, frame.rgb, frame.hdr, tasks[0].quality, kMaxBytes);
+                    tasks[0].width, tasks[0].height, frame.rgb, frame.hdr, tasks[0].quality, kMaxBytes,
+                    std::move(picture));
             };
 
             // Both with the range of the frame the player saw. The game's own can go far above what the display shows, which would
@@ -437,10 +446,14 @@ namespace vkBasalt
                 const bool nativeHdr = !frames[i].hdr.empty() && !(i == 0 && pictures.autoHdr);
                 if (nativeHdr) frames[i].rgb = toneMapToSdr(frames[i].hdr, tasks[i].sdrWhitePointNits, peak);
             }
-            pictures.sdr = encodeSdr(frames[0].rgb);
-            if (!frames[0].hdr.empty()) pictures.hdr = encodeHdr(frames[0]);
-            if (frames.size() > 1)
-                pictures.off = frames[1].hdr.empty() ? encodeSdr(frames[1].rgb) : encodeHdr(frames[1]);
+            const std::vector<uint8_t> shown = encode(frames[0], tasks[0].quality);
+            pictures.sdr                     = fitSdr(frames[0], shown);
+            if (!frames[0].hdr.empty()) pictures.hdr = encodeHdr(frames[0], shown);
+            if (frames.size() > 1) {
+                std::vector<uint8_t> off = encode(frames[1], tasks[0].quality);
+                pictures.off =
+                    frames[1].hdr.empty() ? fitSdr(frames[1], std::move(off)) : encodeHdr(frames[1], std::move(off));
+            }
             tasks[0].receiver(pictures);
         }
 

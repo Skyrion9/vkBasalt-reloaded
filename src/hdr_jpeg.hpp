@@ -6,7 +6,7 @@
 
 namespace vkBasalt
 {
-    // rgb: 8 bit sRGB, three bytes per pixel. Empty when it fails.
+    // rgb: 8 bit sRGB, three bytes per pixel, all of them with their own color in the file. Empty when it fails.
     std::vector<uint8_t> encodeJpeg(int width, int height, const std::vector<uint8_t>& rgb, int quality);
 
     // The normal version of a native HDR frame, 8 bit sRGB. hdr as below, whiteNits: what 1.0 stands for.
@@ -19,15 +19,16 @@ namespace vkBasalt
     // normal one. hdr is the same picture in linear light with Rec.709 primaries, 1.0 = white of an SDR game.
     // When the file gets larger than maxBytes, the gain map is made again with half the width and height, and only then the
     // quality goes down, to kLowestJpegQuality at most. The result may still be too large then.
+    // picture: rgb from encodeJpeg with the same quality, for callers that have it already. Encoding is slow.
     std::vector<uint8_t> encodeHdrJpeg(
         int width,
         int height,
         const std::vector<uint8_t>& rgb,
         const std::vector<float>& hdr,
         int quality,
-        size_t maxBytes = SIZE_MAX);
+        size_t maxBytes              = SIZE_MAX,
+        std::vector<uint8_t> picture = {});
 
     inline constexpr int kLowestJpegQuality = 60;
-    inline constexpr int kJpegQualityStep =
-        4; // the first step from 95 keeps the full color resolution, which ends at 90
+    inline constexpr int kJpegQualityStep   = 4;
 } // namespace vkBasalt
