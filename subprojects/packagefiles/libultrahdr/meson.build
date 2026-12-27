@@ -1,4 +1,4 @@
-project('libultrahdr', 'cpp', version: '2.0.2', default_options: ['cpp_std=c++17'])
+project('libultrahdr', 'cpp', version: '2.0.2+e9d95e2', default_options: ['cpp_std=c++17'])
 
 # Only JPEG. HEIC and AVIF need libheif, and the sources for them are left out.
 mozjpeg_dep = subproject('mozjpeg').get_variable('mozjpeg_dep')

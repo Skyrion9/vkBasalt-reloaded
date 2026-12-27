@@ -1,3 +1,108 @@
+diff --git a/lib/src/jpegrutils.cpp b/lib/src/jpegrutils.cpp
+index 948002a..5c35426 100644
+--- a/lib/src/jpegrutils.cpp
++++ b/lib/src/jpegrutils.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <locale>
+ 
+ #include "ultrahdr/ultrahdrcommon.h"
+ #include "ultrahdr/jpegr.h"
+@@ -39,6 +40,13 @@ static inline string Name(const string& prefix, const string& suffix) {
+   return ss.str();
+ }
+ 
++// XMP numbers always use '.' as decimal point, whatever global locale the application has set.
++static bool parseFloat(const string& number, float* value) {
++  stringstream ss(number);
++  ss.imbue(std::locale::classic());
++  return static_cast<bool>(ss >> *value);
++}
++
+ DataStruct::DataStruct(size_t s) {
+   data = malloc(s);
+   length = s;
+@@ -255,9 +263,8 @@ class XMPXmlHandler : public XmlHandler {
+   bool getMaxContentBoost(float* max_content_boost, bool* present) {
+     if (state == Done) {
+       *present = maxContentBoostFound;
+-      stringstream ss(maxContentBoostStr);
+       float val;
+-      if (ss >> val) {
++      if (parseFloat(maxContentBoostStr, &val)) {
+         *max_content_boost = exp2(val);
+         return true;
+       } else {
+@@ -271,9 +278,8 @@ class XMPXmlHandler : public XmlHandler {
+   bool getMinContentBoost(float* min_content_boost, bool* present) {
+     if (state == Done) {
+       *present = minContentBoostFound;
+-      stringstream ss(minContentBoostStr);
+       float val;
+-      if (ss >> val) {
++      if (parseFloat(minContentBoostStr, &val)) {
+         *min_content_boost = exp2(val);
+         return true;
+       } else {
+@@ -287,9 +293,8 @@ class XMPXmlHandler : public XmlHandler {
+   bool getGamma(float* gamma, bool* present) {
+     if (state == Done) {
+       *present = gammaFound;
+-      stringstream ss(gammaStr);
+       float val;
+-      if (ss >> val) {
++      if (parseFloat(gammaStr, &val)) {
+         *gamma = val;
+         return true;
+       } else {
+@@ -303,9 +308,8 @@ class XMPXmlHandler : public XmlHandler {
+   bool getOffsetSdr(float* offset_sdr, bool* present) {
+     if (state == Done) {
+       *present = offsetSdrFound;
+-      stringstream ss(offsetSdrStr);
+       float val;
+-      if (ss >> val) {
++      if (parseFloat(offsetSdrStr, &val)) {
+         *offset_sdr = val;
+         return true;
+       } else {
+@@ -319,9 +323,8 @@ class XMPXmlHandler : public XmlHandler {
+   bool getOffsetHdr(float* offset_hdr, bool* present) {
+     if (state == Done) {
+       *present = offsetHdrFound;
+-      stringstream ss(offsetHdrStr);
+       float val;
+-      if (ss >> val) {
++      if (parseFloat(offsetHdrStr, &val)) {
+         *offset_hdr = val;
+         return true;
+       } else {
+@@ -335,9 +338,8 @@ class XMPXmlHandler : public XmlHandler {
+   bool getHdrCapacityMin(float* hdr_capacity_min, bool* present) {
+     if (state == Done) {
+       *present = hdrCapacityMinFound;
+-      stringstream ss(hdrCapacityMinStr);
+       float val;
+-      if (ss >> val) {
++      if (parseFloat(hdrCapacityMinStr, &val)) {
+         *hdr_capacity_min = exp2(val);
+         return true;
+       } else {
+@@ -351,9 +353,8 @@ class XMPXmlHandler : public XmlHandler {
+   bool getHdrCapacityMax(float* hdr_capacity_max, bool* present) {
+     if (state == Done) {
+       *present = hdrCapacityMaxFound;
+-      stringstream ss(hdrCapacityMaxStr);
+       float val;
+-      if (ss >> val) {
++      if (parseFloat(hdrCapacityMaxStr, &val)) {
+         *hdr_capacity_max = exp2(val);
+         return true;
+       } else {
+diff --git a/third_party/image_io/includes/image_io/xml/xml_writer.h b/third_party/image_io/includes/image_io/xml/xml_writer.h
+index 28270b7..c782a7c 100644
 --- a/third_party/image_io/includes/image_io/xml/xml_writer.h
 +++ b/third_party/image_io/includes/image_io/xml/xml_writer.h
 @@ -1,6 +1,7 @@
@@ -8,19 +113,19 @@
  #include <sstream>
  #include <string>
  #include <vector>
-@@ -94,6 +95,7 @@
+@@ -94,6 +95,7 @@ class XmlWriter {
    template <class T>
    void WriteElementAndContent(const std::string& element_name, const T& value) {
      std::stringstream ss;
-+    ss.imbue(std::locale::classic());  // some games set a locale
++    ss.imbue(std::locale::classic());
      ss << value;
      WriteElementAndContent(element_name, ss.str());
    }
-@@ -121,6 +123,7 @@
+@@ -121,6 +123,7 @@ class XmlWriter {
    template <class T>
    void WriteAttributeNameAndValue(const std::string& name, const T& value) {
      std::stringstream ss;
-+    ss.imbue(std::locale::classic());  // some games set a locale
++    ss.imbue(std::locale::classic());
      ss << GetQuoteMark() << value << GetQuoteMark();
      WriteAttributeNameAndValue(name, ss.str(), false);
    }

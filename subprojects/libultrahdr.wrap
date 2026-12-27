@@ -1,6 +1,8 @@
+# Between v2.0.2 and the next release: the current commit makes smaller gain maps and has many fixes for memory errors.
+# Change to a release tag when there is one.
 [wrap-git]
 url = https://github.com/google/libultrahdr.git
-revision = v2.0.2
+revision = e9d95e2d6b3cb13dedf4e1a635420b1a94f461ff
 depth = 1
 patch_directory = libultrahdr
 diff_files = libultrahdr/libultrahdr-number-format.patch
