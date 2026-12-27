@@ -104,7 +104,7 @@ echo ""
 
 # Show binary info
 echo "--- Binary Info ---"
-file "$SOURCE_SO"
+if command -v file > /dev/null; then file "$SOURCE_SO"; fi
 echo "Size: $(du -h "$SOURCE_SO" | cut -f1)"
 echo ""
 
@@ -201,10 +201,12 @@ echo "========================================="
 echo ""
 INSTALLED_SO="$INSTALL_LIB_DIR/$LIB_NAME"
 echo "Installed: $INSTALLED_SO ($(du -h "$INSTALLED_SO" | cut -f1))"
-if file "$INSTALLED_SO" | grep -q 'stripped'; then
-    echo "Status: symbols stripped ✓"
-else
+if ! command -v file > /dev/null; then
+    :
+elif file "$INSTALLED_SO" | grep -q 'not stripped'; then
     echo "Status: debug symbols retained"
+else
+    echo "Status: symbols stripped ✓"
 fi
 echo ""
 echo "To enable vkBasalt for a game, add to Steam launch options:"
