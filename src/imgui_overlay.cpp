@@ -98,7 +98,11 @@ namespace vkBasalt
         for (const auto& p : effect->getParamDescs()) {
             // These are text in the config, which already has them. getParam only knows numbers.
             if (p.type == ParamType::Combo || p.type == ParamType::FilePath) continue;
-            m_pConfig->setOption(p.key, doubleToConfigString(effect->getParam(p.key)));
+            const double value = effect->getParam(p.key);
+            // "1.000000" is no switch for the option reader
+            m_pConfig->setOption(
+                p.key,
+                p.type == ParamType::Float ? doubleToConfigString(value) : std::to_string(static_cast<int32_t>(value)));
         }
     }
 

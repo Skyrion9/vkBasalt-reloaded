@@ -36,9 +36,12 @@ namespace vkBasalt
                     storeParamsInConfig(findEffect(*m_pSwapchain, selectedName));
                 }
                 std::string nameStr = presetName;
-                m_pConfig->savePreset(nameStr);
-                presetName[0]      = '\0';
-                m_presetStatusMsg  = "Saved preset: " + nameStr;
+                if (m_pConfig->savePreset(nameStr)) {
+                    presetName[0]     = '\0';
+                    m_presetStatusMsg = "Saved preset: " + nameStr;
+                } else {
+                    m_presetStatusMsg = "Failed to save: " + nameStr + ". A name can't contain /";
+                }
                 m_presetStatusTime = ImGui::GetTime();
                 m_presetBrowser.refresh();
             }

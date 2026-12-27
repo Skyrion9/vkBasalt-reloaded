@@ -42,10 +42,12 @@ namespace vkBasalt
     // What every game gets until the user picks something else
     static constexpr const char* kDefaultEffects = "crystalclear";
 
-    // readConfigLine drops blanks, tabs and "=" outside of quotes: a value with a blank would come back broken
+    // readConfigLine drops blanks, tabs and "=" outside of quotes: a value with a blank would come back broken. It also drops
+    // a value that starts with "#" and a key without a value, but "" is one: the user emptied it on purpose.
     static std::string configLine(const std::string& key, const std::string& value)
     {
-        const bool quoted = value.find_first_of(" \t=") != std::string::npos && value.find('"') == std::string::npos;
+        const bool quoted = (value.empty() || value.find_first_of(" \t=#") != std::string::npos)
+                            && value.find('"') == std::string::npos;
         return quoted ? key + "=\"" + value + "\"\n" : key + "=" + value + "\n";
     }
 
@@ -138,7 +140,8 @@ namespace vkBasalt
     // Loading
     void Config::loadGlobal()
     {
-        if (!std::filesystem::exists(m_globalPath)) {
+        std::error_code ec; // without it a home folder that can't be read would end the game
+        if (!std::filesystem::exists(m_globalPath, ec)) {
             createDefaultGlobal();
         }
         std::ifstream f(m_globalPath);
@@ -152,7 +155,8 @@ namespace vkBasalt
 
     void Config::loadPerGame()
     {
-        if (!std::filesystem::exists(m_gamePath)) {
+        std::error_code ec;
+        if (!std::filesystem::exists(m_gamePath, ec)) {
             std::ofstream out(m_gamePath);
             if (out.good()) {
                 out << "# vkBasalt-reloaded per-game config\n";
@@ -242,6 +246,7 @@ namespace vkBasalt
 
         bool inQuotes    = false;
         bool foundEquals = false;
+        bool quotedValue = false;
 
         auto appendChar = [&key, &value, &foundEquals](const char& newChar) {
             if (foundEquals)
@@ -263,7 +268,10 @@ namespace vkBasalt
                     if (!foundEquals || key.empty() || value.empty()) goto BREAK;
                     appendChar(nextChar);
                     break;
-                case '"': inQuotes = true; break;
+                case '"':
+                    inQuotes    = true;
+                    quotedValue = foundEquals;
+                    break;
                 case '\t':
                 case ' ': break;
                 case '=': foundEquals = true; break;
@@ -277,9 +285,9 @@ namespace vkBasalt
         value = trim(value);
 
         // An empty "effects" is a real choice (no effects). Dropping it would bring the global chain back in a game
-        // whose user unchecked everything. Other keys without a value count as not set.
-        const bool emptyChain = foundEquals && key == "effects";
-        if (!key.empty() && (!value.empty() || emptyChain)) {
+        // whose user unchecked everything. Other keys without a value count as not set, unless it says "" there.
+        const bool emptyOnPurpose = quotedValue || (foundEquals && key == "effects");
+        if (!key.empty() && (!value.empty() || emptyOnPurpose)) {
             Logger::info(key + " = " + value);
             outMap[key] = value;
         }
@@ -448,7 +456,7 @@ namespace vkBasalt
 
     bool Config::savePreset(const std::string& name)
     {
-        if (name.empty()) return false;
+        if (name.empty() || name.find('/') != std::string::npos) return false;
         std::error_code ec;
         std::filesystem::create_directories(presetDir(), ec);
         std::string path = presetDir() + "/" + name + ".conf";
@@ -461,13 +469,15 @@ namespace vkBasalt
         if (m_game.find("effects") == m_game.end()) {
             auto globalIt = m_global.find("effects");
             if (globalIt != m_global.end()) {
-                out << "effects=" << globalIt->second << "\n";
+                out << configLine("effects", globalIt->second);
             }
         }
 
         for (auto& kv : m_game) {
             out << configLine(kv.first, kv.second);
         }
+        out.close();
+        if (!out.good()) return false;
         Logger::info("Saved preset: " + path);
         return true;
     }
