@@ -16,6 +16,7 @@
 #include "imgui.h"
 #include "layer_globals.hpp"
 #include "logger.hpp"
+#include "share_page.hpp"
 #include "logical_device.hpp"
 #include "logical_swapchain.hpp"
 #include "overlay_manager.hpp"
@@ -92,6 +93,13 @@ namespace vkBasalt
             Logger::info("Test capture: screenshot at frame " + std::to_string(frameNumber));
             g_triggerScreenshot.store(true);
         }
+
+        // Test only: VKBASALT_TEST_SHARE_AT_FRAME=N writes the page of Share My Look at frame N, without its button
+        static const uint64_t s_shareFrame = []() -> uint64_t {
+            const char* v = std::getenv("VKBASALT_TEST_SHARE_AT_FRAME");
+            return v ? std::strtoull(v, nullptr, 10) : 0;
+        }();
+        if (s_shareFrame != 0 && frameNumber == s_shareFrame) requestSharePage("Test", "effects=cas\n");
 
         // Test only: VKBASALT_TEST_FP16_BENCH_AT_FRAME=N starts the Settings tab FP16 test at frame N, so it can
         // run headless under the validation layer.

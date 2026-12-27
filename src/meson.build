@@ -34,9 +34,11 @@ vkBasalt_src = [
     'frame_analyzer.cpp',
     'effect_nit_calibration.cpp',
     'auto_hdr_analyzer.cpp',
+    'auto_hdr_curve.cpp',
     'hdr_detect.cpp',
     'surface_color.cpp',
     'fragment_specialization.cpp',
+    'hdr_jpeg.cpp',
     'hdr_output.cpp',
     'display_info.cpp',
     'fake_image_tracker.cpp',
@@ -94,6 +96,8 @@ vkBasalt_src = [
     'stb_image.c',
     'stb_image_resize.c',
     'stb_image_write.c',
+    'share_page.cpp',
+    'user_presets.cpp',
     'util.cpp',
     'vkdispatch.cpp',
 ]
@@ -160,6 +164,12 @@ if import('fs').exists(color_management_xml)
   vkBasalt_src += [color_management_header, color_management_code]
   color_management_args += '-DVKB_HAS_COLOR_MANAGEMENT'
 endif
+
+# The presets players shared. Runs on every build, so that a new file needs no new configuration.
+vkBasalt_src += custom_target('user_presets_pack',
+    output: 'user_presets_pack.cpp',
+    command: [find_program('pack_user_presets.sh'), meson.project_source_root() / 'presets', '@OUTPUT@'],
+    build_always_stale: true)
 
 conf_paths = configuration_data()
 conf_paths.set_quoted('SYSCONFDIR', join_paths(get_option('prefix'), get_option('sysconfdir')))

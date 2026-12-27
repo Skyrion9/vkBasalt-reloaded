@@ -14,6 +14,7 @@ namespace vkBasalt
     // Test only triggers driven by environment variables, checked once per presented frame (under globalLock) so
     // headless test scripts can reach paths that normally need a key press:
     //   VKBASALT_SCREENSHOT_AT_FRAME=N        screenshot of frame N (pins content and dither seed for image diffs)
+    //   VKBASALT_TEST_SHARE_AT_FRAME=N        write the page of Share My Look at frame N
     //   VKBASALT_TEST_FP16_BENCH_AT_FRAME=N   start the Settings tab FP16 test at frame N
     //   VKBASALT_TEST_OPEN_OVERLAY_AT_FRAME=N open the overlay at frame N (Wayland, where no key can be sent)
     //   VKBASALT_TEST_OVERLAY_TAB=N           with this tab, 0 = Shaders, 1 = Auto HDR and so on

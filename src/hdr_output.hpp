@@ -2,10 +2,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "auto_hdr_analyzer.hpp"
+#include "auto_hdr_curve.hpp"
 #include "hdr_detect.hpp"
 #include "logical_device.hpp"
 #include "vulkan_include.hpp"
@@ -62,6 +64,8 @@ namespace vkBasalt
         [[nodiscard]] bool canTuneLive() const;
         // For the AutoHDR tab, measured or fixed
         [[nodiscard]] HdrStatus status() const;
+        // Of the last frame whose measurement is back. Empty in native HDR games.
+        [[nodiscard]] std::optional<AutoHdrCurve> autoHdrCurve() const;
 
         // Whether native HDR games keep their own calibration: calibration off, Scene Analysis or a paused calibration
         static bool calibrationPassthrough(Config* pConfig);

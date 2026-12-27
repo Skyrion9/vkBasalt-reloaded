@@ -4,6 +4,7 @@
 #include "color_math.hpp"
 #include "format.hpp"
 #include "game_detect.hpp"
+#include "hdr_jpeg.hpp"
 #include "logger.hpp"
 
 #include <stb_image_write.h>
@@ -48,6 +49,8 @@ namespace vkBasalt
             uint32_t width                    = 0;
             uint32_t height                   = 0;
             bool saveBefore                   = false;
+            PictureReceiver receiver;
+            std::optional<AutoHdrCurve> autoHdr;
             std::string outputDir;
             std::string format;
             int quality              = 95;
@@ -79,6 +82,8 @@ namespace vkBasalt
         struct ScreenshotWriteTask
         {
             std::string path;
+            PictureReceiver receiver; // gets the picture in place of the file
+            std::optional<AutoHdrCurve> autoHdr;
             std::vector<uint8_t> pixels;
             std::string format;
             int quality;
@@ -116,6 +121,13 @@ namespace vkBasalt
             return (std::filesystem::path(baseDir) / filename).string();
         }
 
+        // A decoded frame for the page of Share My Look
+        struct SharedFrame
+        {
+            std::vector<uint8_t> rgb; // not filled for a native HDR frame, see toneMapToSdr
+            std::vector<float> hdr;   // Rec.709, 1.0 = white. Empty for an SDR frame.
+        };
+
         bool writeImage(
             const std::string& path,
             int width,
@@ -126,11 +138,13 @@ namespace vkBasalt
             VkFormat vkFormat,
             ColorSpaceMode csm,
             float sdrWhitePointNits,
-            float displayCodeNits)
+            float displayCodeNits,
+            const std::optional<AutoHdrCurve>& autoHdr,
+            SharedFrame* shared)
         {
             size_t pixelCount         = static_cast<size_t>(width) * height;
             constexpr int dstChannels = 3;
-            bool wantHDR              = (format == "hdr" || format == "exr");
+            bool wantHDR              = !shared && (format == "hdr" || format == "exr");
 
             std::vector<float> linearPixels;
             std::vector<uint8_t> rgbPixels;
@@ -139,10 +153,16 @@ namespace vkBasalt
                 linearPixels.resize(pixelCount * dstChannels);
             } else {
                 rgbPixels.resize(pixelCount * dstChannels);
+                if (shared && isHDRTransferFunction(csm)) linearPixels.resize(pixelCount * dstChannels);
             }
 
+            // The other formats have 1.0 = 100 nits after decoding, these 80. EXR files keep the 80, see tools/hdr_client.cpp.
+            const bool in80Nits = csm == ColorSpaceMode::HDR_SCRGB || csm == ColorSpaceMode::HDR_BT2020_LINEAR
+                                  || csm == ColorSpaceMode::HDR_DISPLAY_P3_LINEAR;
+            const float unit    = shared && in80Nits ? 0.8f : 1.0f;
+
             const auto decode = [&](float c) {
-                if (csm != ColorSpaceMode::DISPLAY_GAMMA22) return decodeColor(c, csm);
+                if (csm != ColorSpaceMode::DISPLAY_GAMMA22) return decodeColor(c, csm) * unit;
                 return std::pow(c, 2.2f) * displayCodeNits * 0.01f;
             };
 
@@ -228,6 +248,17 @@ namespace vkBasalt
                     float r = NAN, g = NAN, b = NAN;
                     unpackPixel(i, r, g, b);
 
+                    float sdrR = NAN, sdrG = NAN, sdrB = NAN; // with Auto HDR off
+                    if (shared && autoHdr) {
+                        sdrR = r, sdrG = g, sdrB = b;
+                        if (primaries == ColorPrimaries::Rec709)
+                            rec709ToRec2020(sdrR, sdrG, sdrB);
+                        else if (primaries == ColorPrimaries::DisplayP3)
+                            displayP3ToRec709(sdrR, sdrG, sdrB), rec709ToRec2020(sdrR, sdrG, sdrB);
+                        undoAutoHdr(*autoHdr, sdrR, sdrG, sdrB);
+                        rec2020ToRec709(sdrR, sdrG, sdrB);
+                    }
+
                     // Gamut map wide color spaces to Rec.709 before tonemapping/sRGB encoding
                     if (primaries == ColorPrimaries::Rec2020) {
                         rec2020ToRec709(r, g, b);
@@ -238,9 +269,23 @@ namespace vkBasalt
                     if (isHDRSource) {
                         // Normalize by SDR white point so tonemapACES receives values where 1.0 = reference white. Our linear values use 1.0 = 100 nits.
                         float sdrWhiteLinear = sdrWhitePointNits * 0.01f;
-                        r                    = tonemapACES(r / sdrWhiteLinear);
-                        g                    = tonemapACES(g / sdrWhiteLinear);
-                        b                    = tonemapACES(b / sdrWhiteLinear);
+                        if (!linearPixels.empty()) {
+                            linearPixels[i * 3 + 0] = r / sdrWhiteLinear;
+                            linearPixels[i * 3 + 1] = g / sdrWhiteLinear;
+                            linearPixels[i * 3 + 2] = b / sdrWhiteLinear;
+                        }
+                        r /= sdrWhiteLinear;
+                        g /= sdrWhiteLinear;
+                        b /= sdrWhiteLinear;
+                        if (shared && autoHdr) {
+                            r = sdrR, g = sdrG, b = sdrB;
+                        } else if (shared) {
+                            continue; // needs the whole picture first, see writeSharedPictures
+                        } else {
+                            r = tonemapACES(r);
+                            g = tonemapACES(g);
+                            b = tonemapACES(b);
+                        }
                     }
 
                     // Encode to sRGB gamma and pack into 8-bit RGB
@@ -251,6 +296,12 @@ namespace vkBasalt
                     rgbPixels[i * 3 + 1] = toByte(g);
                     rgbPixels[i * 3 + 2] = toByte(b);
                 }
+            }
+
+            if (shared) {
+                shared->rgb = std::move(rgbPixels);
+                shared->hdr = std::move(linearPixels);
+                return true;
             }
 
             // Format writers
@@ -352,12 +403,57 @@ namespace vkBasalt
             return stbi_write_png(path.c_str(), width, height, dstChannels, rgbPixels.data(), width * dstChannels) != 0;
         }
 
+        // The first one is the frame as the player saw it, the second one the same without the effects
+        void writeSharedPictures(const std::vector<ScreenshotWriteTask>& tasks)
+        {
+            constexpr size_t kMaxBytes = 9'500'000; // GitHub takes up to 10 MB per picture
+
+            std::vector<SharedFrame> frames(tasks.size());
+            for (size_t i = 0; i < tasks.size(); i++) {
+                const ScreenshotWriteTask& t = tasks[i];
+                writeImage(
+                    t.path, t.width, t.height, t.pixels, t.format, t.quality, t.vkFormat, t.csm, t.sdrWhitePointNits,
+                    t.displayCodeNits, i == 0 ? t.autoHdr : std::nullopt, &frames[i]);
+            }
+            const auto encodeSdr = [&](const std::vector<uint8_t>& rgb) {
+                std::vector<uint8_t> jpeg;
+                for (int q = tasks[0].quality; q >= kLowestJpegQuality; q -= kJpegQualityStep) {
+                    jpeg = encodeJpeg(tasks[0].width, tasks[0].height, rgb, q);
+                    if (jpeg.size() <= kMaxBytes) break;
+                }
+                return jpeg;
+            };
+            const auto encodeHdr = [&](const SharedFrame& frame) {
+                return encodeHdrJpeg(
+                    tasks[0].width, tasks[0].height, frame.rgb, frame.hdr, tasks[0].quality, kMaxBytes);
+            };
+
+            // Both with the range of the frame the player saw. The game's own can go far above what the display shows, which would
+            // darken the picture with the effects.
+            const float peak = framePeak(frames[0].hdr);
+            SharedPictures pictures;
+            pictures.autoHdr = tasks[0].autoHdr.has_value() && !frames[0].hdr.empty();
+            for (size_t i = 0; i < frames.size(); i++) {
+                const bool nativeHdr = !frames[i].hdr.empty() && !(i == 0 && pictures.autoHdr);
+                if (nativeHdr) frames[i].rgb = toneMapToSdr(frames[i].hdr, tasks[i].sdrWhitePointNits, peak);
+            }
+            pictures.sdr = encodeSdr(frames[0].rgb);
+            if (!frames[0].hdr.empty()) pictures.hdr = encodeHdr(frames[0]);
+            if (frames.size() > 1)
+                pictures.off = frames[1].hdr.empty() ? encodeSdr(frames[1].rgb) : encodeHdr(frames[1]);
+            tasks[0].receiver(pictures);
+        }
+
         void writeScreenshotsInBackground(std::vector<ScreenshotWriteTask> tasks)
         {
+            if (tasks[0].receiver) {
+                writeSharedPictures(tasks);
+                return;
+            }
             for (auto& task : tasks) {
                 if (writeImage(
                         task.path, task.width, task.height, task.pixels, task.format, task.quality, task.vkFormat,
-                        task.csm, task.sdrWhitePointNits, task.displayCodeNits)) {
+                        task.csm, task.sdrWhitePointNits, task.displayCodeNits, task.autoHdr, nullptr)) {
                     Logger::info("Screenshot saved: " + task.path);
                 } else {
                     Logger::err("Failed to write screenshot: " + task.path);
@@ -534,7 +630,9 @@ namespace vkBasalt
         const std::string& outputPath,
         const std::string& format,
         int quality,
-        float sdrWhitePointNits)
+        float sdrWhitePointNits,
+        const PictureReceiver& receiver,
+        const std::optional<AutoHdrCurve>& autoHdr)
     {
         if (!pDevice || !pSwapchain) return false;
         std::scoped_lock lock(g_mutex);
@@ -558,7 +656,7 @@ namespace vkBasalt
             }
         }
         std::error_code error;
-        std::filesystem::create_directories(dir, error);
+        if (!receiver) std::filesystem::create_directories(dir, error);
         if (error) {
             Logger::err("Screenshot: can't create the folder " + dir + ": " + error.message());
             return false;
@@ -632,6 +730,8 @@ namespace vkBasalt
             g_pending.cmdBufBefore        = g_before.cmdBuf;
             g_before                      = BeforeCopy{};
         }
+        g_pending.receiver   = receiver;
+        g_pending.autoHdr    = autoHdr;
         g_pending.outputDir  = dir;
         g_pending.format     = format;
         g_pending.quality    = quality;
@@ -686,6 +786,8 @@ namespace vkBasalt
                 std::memcpy(task.pixels.data(), mapped, size);
                 pDevice->vkd.UnmapMemory(pDevice->device, memory);
                 task.path              = generateScreenshotPath(g_pending.outputDir, suffix, g_pending.format);
+                task.receiver          = g_pending.receiver;
+                task.autoHdr           = g_pending.autoHdr;
                 task.format            = g_pending.format;
                 task.quality           = g_pending.quality;
                 task.width             = static_cast<int>(g_pending.width);
@@ -697,6 +799,7 @@ namespace vkBasalt
                 tasks.push_back(std::move(task));
             } else {
                 Logger::err("Screenshot: Failed to map memory for readback");
+                if (g_pending.receiver && tasks.empty()) g_pending.receiver({}), g_pending.receiver = {};
             }
         };
 

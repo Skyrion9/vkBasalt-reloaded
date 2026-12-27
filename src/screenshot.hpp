@@ -1,8 +1,11 @@
 #pragma once
 
+#include "auto_hdr_curve.hpp"
 #include "logical_device.hpp"
 #include "logical_swapchain.hpp"
+#include "share_page.hpp"
 
+#include <optional>
 #include <string>
 
 namespace vkBasalt
@@ -20,6 +23,8 @@ namespace vkBasalt
     // quality: JPEG quality 1-100 (ignored for other formats)
     // The copy waits on waitSemaphore and signals signalSemaphore, which the present has to wait on instead: the copy changes
     // the image's layout, so it must be done before the image is shown. Returns false when nothing was submitted.
+    // With a receiver the picture goes there as JPEG instead of into a file, for an HDR image as HDR and as SDR. autoHdr: what
+    // Auto HDR did to this image, so that the SDR one is the picture with Auto HDR off.
     bool captureScreenshot(
         LogicalDevice* pDevice,
         LogicalSwapchain* pSwapchain,
@@ -29,7 +34,9 @@ namespace vkBasalt
         const std::string& outputPath,
         const std::string& format,
         int quality,
-        float sdrWhitePointNits = 203.0f);
+        float sdrWhitePointNits                    = 203.0f,
+        const PictureReceiver& receiver            = {},
+        const std::optional<AutoHdrCurve>& autoHdr = {});
 
     // Returns true if a screenshot GPU copy is in flight.
     bool hasPendingScreenshot();

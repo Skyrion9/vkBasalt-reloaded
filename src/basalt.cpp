@@ -42,6 +42,7 @@
 #include "command_buffer.hpp"
 #include "config.hpp"
 #include "fake_swapchain.hpp"
+#include "hdr_output.hpp"
 #include "screenshot.hpp"
 #include "shader_sources.hpp"
 #include "fp16_benchmark.hpp"
@@ -1469,14 +1470,26 @@ namespace vkBasalt
             VkSemaphore& presentSemaphore = presentSemaphores[presentSemCount - 1];
             VkSemaphore freeSemaphore =
                 overlayDrawn ? pSwapchain->semaphores[index] : g_overlayManager.getOverlaySemaphore(swapchain, index);
+            const PictureReceiver receiver = takeSharePageRequest();
+            std::optional<AutoHdrCurve> autoHdr;
+            if (receiver) {
+                const Effect* effect =
+                    g_effectsEnabled.load() ? pSwapchain->nitCalibrationEffect : pSwapchain->defaultHdrEffect.get();
+                const HdrOutput* output = effect ? effect->getHdrOutput() : nullptr;
+                if (output) autoHdr = output->autoHdrCurve();
+            }
             if (freeSemaphore != VK_NULL_HANDLE
                 && captureScreenshot(
                     pLogicalDevice.get(), pSwapchain, index, presentSemaphore, freeSemaphore,
                     pConfig->getOption<std::string>("screenshotPath", ""),
-                    pConfig->getOption<std::string>("screenshotFormat", "png"),
-                    pConfig->getOption<int>("screenshotQuality", 95),
-                    resolveWhiteNits(pConfig.get(), !pSwapchain->autoHdrActive))) {
+                    receiver ? "jpg" : pConfig->getOption<std::string>("screenshotFormat", "png"),
+                    receiver ? 95 : pConfig->getOption<int>("screenshotQuality", 95),
+                    // A shared picture is as bright as the player saw it next to the desktop's white
+                    receiver ? automaticWhiteNits(false) : resolveWhiteNits(pConfig.get(), !pSwapchain->autoHdrActive),
+                    receiver, autoHdr)) {
                 presentSemaphore = freeSemaphore;
+            } else if (receiver) {
+                receiver({});
             }
             dropBeforeCopy(); // still there only when the capture failed
             g_overlayManager.reopenAfterScreenshot();
@@ -1644,7 +1657,7 @@ namespace vkBasalt
             const bool screenshotRequested = g_triggerScreenshot.load();
             VkCommandBuffer copyThenChain[2]; // only for the frame of a screenshot with a picture before the effects
             if (screenshotRequested && submitInfo.commandBufferCount == 1
-                && pConfig->getOption<bool>("screenshotBeforeAfter", false)) {
+                && (sharePageRequested() || pConfig->getOption<bool>("screenshotBeforeAfter", false))) {
                 copyThenChain[0] = copyBeforeEffects(pLogicalDevice.get(), pLogicalSwapchain, index);
                 copyThenChain[1] = submitInfo.pCommandBuffers[0];
                 if (copyThenChain[0] != VK_NULL_HANDLE) {

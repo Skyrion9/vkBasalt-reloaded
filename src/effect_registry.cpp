@@ -214,6 +214,11 @@ namespace vkBasalt
 
     } // namespace
 
+    bool isBuiltinEffect(const std::string& effectName)
+    {
+        return builtinEffects.contains(effectName);
+    }
+
     bool effectRequiresStorageBit(const std::string& name)
     {
         auto it = builtinEffects.find(name);

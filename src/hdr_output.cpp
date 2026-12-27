@@ -249,6 +249,19 @@ namespace vkBasalt
         return s;
     }
 
+    std::optional<AutoHdrCurve> HdrOutput::autoHdrCurve() const
+    {
+        using A = AutoHdrAnalyzer;
+        if (m_nativeHdr || (m_analyzer && !m_analyzer->status().ready)) return std::nullopt;
+        const A::Metrics& m = m_analyzer ? m_analyzer->metrics() : m_fixedMetrics;
+        return AutoHdrCurve{
+            .targetWhite     = m[A::TargetWhite],
+            .targetPeak      = m[A::TargetPeak],
+            .highlightGain   = m_expandsHighlights ? m[A::HighlightGain] : 0.0f,
+            .fastCompression = m[A::FastCompression],
+            .fast            = m_toneMapperMode == kToneMapperFast};
+    }
+
     VkDescriptorSetLayout HdrOutput::metricsSetLayout() const
     {
         return m_analyzer ? m_analyzer->getMetricsSetLayout() : m_fixedSetLayout;

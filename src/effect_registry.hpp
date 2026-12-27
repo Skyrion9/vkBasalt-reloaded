@@ -32,6 +32,9 @@ namespace vkBasalt
         VkColorSpaceKHR colorSpace,
         const OutputStages& stages);
 
+    // Whether there is a built in effect with that name
+    bool isBuiltinEffect(const std::string& effectName);
+
     // Whether the effect writes into an image that must carry VK_IMAGE_USAGE_STORAGE_BIT (compute effects such as CMAA2).
     bool effectRequiresStorageBit(const std::string& effectName);
 
