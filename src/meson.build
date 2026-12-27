@@ -168,6 +168,16 @@ conf_paths.set_quoted('DATADIR', join_paths(get_option('prefix'), get_option('da
 configure_file(output: 'config_paths.hpp',
                configuration : conf_paths)
 
+# The commit, for bug reports. A source archive has no .git, asking anyway could find the repository of a package around it.
+if import('fs').exists(meson.project_source_root() / '.git')
+    version_header = vcs_tag(input: 'version.hpp.in', output: 'version.hpp', fallback: 'unknown commit',
+        command: ['git', 'describe', '--always', '--dirty', '--tags', '--long', '--abbrev=10'])
+else
+    version_header = configure_file(input: 'version.hpp.in', output: 'version.hpp',
+        configuration: {'VCS_TAG': 'unknown commit, built without git'})
+endif
+vkBasalt_src += ['bug_report.cpp', 'report_privacy.cpp', version_header]
+
 # X11/X.h contains macro definitions (e.g. None) that conflict with the rest of the codebase when Meson --unity=on merges translation units.
 # Isolating it in a static_library prevents the collision.
 keyboard_input_x11_lib = static_library('keyboard_input_x11',

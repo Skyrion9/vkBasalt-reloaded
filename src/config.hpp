@@ -2,6 +2,7 @@
 #define CONFIG_HPP_INCLUDED
 #include <vector>
 #include <fstream>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <cstdlib>
@@ -38,6 +39,8 @@ namespace vkBasalt
         bool hasPerGameOption(const std::string& option) const;
         void removePerGameOption(const std::string& option);
         bool hasPerGameOverrides() const;
+        // As they apply right now, unsaved changes included
+        std::map<std::string, std::string> options(bool perGame) const;
         std::string getGlobalPath() const { return m_globalPath; }
         std::string getPerGamePath() const { return m_gamePath; }
         std::string getGamePath() const { return m_gamePath; }

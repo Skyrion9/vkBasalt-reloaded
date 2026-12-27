@@ -706,5 +706,8 @@ Ensure that you're using `ENABLE_VKBASALT_RELOADED=1` and NOT `ENABLE_VKBASALT=1
 ## Support
 
 - **GitHub Issues**: [vkBasalt-reloaded/issues](https://github.com/Skyrion9/vkBasalt-reloaded/issues)
+- **Bug reports**: Press **Save Bug Report** in the Stats tab of the overlay. It writes `~/Downloads/vkbasalt-report-<game>-<time>.txt` with GPU, driver, game, effects, settings and the log. Attach that file to the issue. User name, home folder and computer name are left out, but look through it first: everybody can read it on GitHub.
+  - The overlay doesn't open? Start the game with `VKBASALT_REPORT_AT_FRAME=300`, the file is then written after 300 frames.
+  - The game crashes or never shows a picture? Use the log file below, a report can't be written any more. It is not cleaned, so remove your user name yourself.
 - **Logging**: Set env flag `VKBASALT_LOG_LEVEL=debug` (trace, debug, info, warn, error, none). Output goes to stderr or `VKBASALT_LOG_FILE="vkBasalt.log"`.
 - **Contributions**: PRs for new shaders, optimizations, and features are highly welcome! You can also donate using addresses in **[Readme](README.md)**

@@ -9,6 +9,8 @@
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
 
+#include "bug_report.hpp"
+#include "test_hooks.hpp"
 #include "logical_device.hpp"
 #include "layer_globals.hpp"
 #include "logical_swapchain.hpp"
@@ -38,8 +40,52 @@ namespace vkBasalt
         return label;
     }
 
+    std::string runningEffects(const LogicalSwapchain& swapchain)
+    {
+        std::string names;
+        for (size_t i = 0; i < swapchain.effects.size(); i++)
+            names += (i > 0 ? " -> " : "") + effectLabel(swapchain, i);
+        return names.empty() ? "None" : names;
+    }
+
+    const char* displayServerName()
+    {
+        // The confirmed input backend, because Proton sets both variables even for native Wayland games
+        if (isWaylandBackend()) return "Wayland";
+        if (!getenv("DISPLAY")) return "Unknown";
+        return getenv("WAYLAND_DISPLAY") ? "XWayland" : "X11";
+    }
+
+    void ImGuiOverlay::drawBugReportSection()
+    {
+        if (ImGui::Button("Save Bug Report")) {
+            const BugReport report = saveBugReport(m_pDevice, m_pSwapchain, *m_pConfig);
+            m_reportSaved          = report.error.empty();
+            m_reportText           = m_reportSaved ? "Saved: " + report.path : "Not saved: " + report.error;
+        }
+        if (m_reportText.empty() && ImGui::IsItemHovered()) { // it would cover the result
+            ImGui::SetTooltip(
+                "Writes GPU, driver, game, effects, settings and the layer's own log into one text file.\n"
+                "Your user name, home folder and computer name are left out. Nothing is sent anywhere.");
+        }
+        logTestWidget("Save Bug Report");
+        if (m_reportText.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("Something looks wrong? This saves what a bug report needs.");
+        } else {
+            const ImVec4 color = m_reportSaved ? ImVec4(0.3f, 0.9f, 0.4f, 1.0f) : ImVec4(0.9f, 0.3f, 0.3f, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            ImGui::TextWrapped("%s", m_reportText.c_str());
+            ImGui::PopStyleColor();
+            if (m_reportSaved) ImGui::TextWrapped("Look through it, then attach it to a new issue: %s", kIssuesUrl);
+        }
+        ImGui::Spacing();
+        ImGui::Separator();
+    }
+
     void ImGuiOverlay::drawStatsTab()
     {
+        drawBugReportSection();
         drawPerformanceSection();
         ImGui::Text("System & Display Statistics");
         ImGui::Separator();
@@ -139,12 +185,7 @@ namespace vkBasalt
                 statRow("Effect Count", effectCountBuf);
 
                 // List active effect names
-                std::string effectNames;
-                for (size_t i = 0; i < m_pSwapchain->effects.size(); i++) {
-                    if (i > 0) effectNames += " -> ";
-                    effectNames += effectLabel(*m_pSwapchain, i);
-                }
-                statRow("Chain Order", effectNames.empty() ? "None" : effectNames.c_str());
+                statRow("Chain Order", runningEffects(*m_pSwapchain).c_str());
 
                 // Allocated Slices
                 uint32_t slices =
@@ -205,23 +246,7 @@ namespace vkBasalt
 
         ImGui::Spacing();
         if (ImGui::CollapsingHeader("Overlay & Environment", ImGuiTreeNodeFlags_DefaultOpen)) {
-            const char* waylandDisplay = getenv("WAYLAND_DISPLAY");
-            const char* x11Display     = getenv("DISPLAY");
-
-            std::string displayServer;
-            // Use the actual confirmed input backend instead of guessing from env vars (Proton sets both WAYLAND_DISPLAY and DISPLAY even for native Wayland games)
-            if (isWaylandBackend()) {
-                displayServer = "Wayland";
-            } else if (x11Display) {
-                if (waylandDisplay) {
-                    displayServer = "XWayland";
-                } else {
-                    displayServer = "X11";
-                }
-            } else {
-                displayServer = "Unknown";
-            }
-            statRow("Display Server", displayServer.c_str());
+            statRow("Display Server", displayServerName());
 
             char uiBuf[16], curBuf[16], fontBuf[16];
             snprintf(uiBuf, sizeof(uiBuf), "%.2f", m_uiScale);

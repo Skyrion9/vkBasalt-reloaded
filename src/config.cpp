@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <filesystem>
@@ -308,6 +309,13 @@ namespace vkBasalt
             return true;
         }
         return false;
+    }
+
+    std::map<std::string, std::string> Config::options(bool perGame) const
+    {
+        std::scoped_lock lock(m_mutex);
+        const auto& options = perGame ? m_game : m_global;
+        return {options.begin(), options.end()};
     }
 
     void Config::setOption(const std::string& option, const std::string& value)

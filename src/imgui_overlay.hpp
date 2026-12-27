@@ -23,6 +23,11 @@ namespace vkBasalt
     struct LogicalSwapchain;
     class Config;
 
+    // imgui_stats_tab.cpp, also for bug reports
+    // The chain for display, with what was merged into each shader
+    std::string runningEffects(const LogicalSwapchain& swapchain);
+    const char* displayServerName();
+
     class ImGuiOverlay
     {
     public:
@@ -133,6 +138,7 @@ namespace vkBasalt
         void drawPresetsTab();
         void drawStyleTab();
         void drawStatsTab();
+        void drawBugReportSection();
         void drawPerformanceSection();
         void sampleEffectTimings();
         void drawFp16EffectControl(Effect* effect);
@@ -294,6 +300,9 @@ namespace vkBasalt
 
         std::string m_presetStatusMsg;
         float m_presetStatusTime = 0.0f;
+
+        std::string m_reportText; // where the last bug report went, or why it could not be saved
+        bool m_reportSaved = false;
 
         // Static shared resources across all overlays
         static VkDescriptorPool s_descriptorPool;

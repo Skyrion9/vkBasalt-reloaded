@@ -8,7 +8,7 @@
 #include <unistd.h>
 #define VK_USE_PLATFORM_WAYLAND_KHR
 #include "vulkan_include.hpp"
-
+#include "bug_report.hpp"
 
 #include <cstdint>
 #include <iterator>
@@ -65,7 +65,7 @@
 
 namespace vkBasalt
 {
-    Logger Logger::s_instance;
+    Logger& Logger::s_instance = *new Logger(); // never destroyed, see deviceMap
     pid_t g_layer_init_pid = 0;
 
     static OverlayManager& g_overlayManager = *new OverlayManager(); // never destroyed, see deviceMap
@@ -101,6 +101,7 @@ namespace vkBasalt
             layerCreateInfo = (VkLayerInstanceCreateInfo*) layerCreateInfo->pNext;
         }
         Logger::trace("vkCreateInstance ENTERED");
+        if (pCreateInfo) rememberApplication(pCreateInfo->pApplicationInfo);
 
         if (pCreateInfo && pCreateInfo->pApplicationInfo) {
             Logger::info(
@@ -1444,6 +1445,9 @@ namespace vkBasalt
             for (uint32_t wi = 0; wi < pPresentInfo->waitSemaphoreCount; wi++)
                 waitStages[wi] = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         }
+
+        if (!localSwapchains.empty())
+            saveRequestedBugReport(pLogicalDevice.get(), localSwapchains.front().second.get(), pConfig.get());
 
         bool forceOutOfDate = false;
         // Nothing was submitted, so the present keeps the game's own wait semaphores

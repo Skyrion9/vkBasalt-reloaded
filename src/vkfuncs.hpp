@@ -9,6 +9,7 @@
     FORVKFUNC(GetPhysicalDeviceMemoryProperties) \
     FORVKFUNC(GetPhysicalDeviceQueueFamilyProperties) \
     FORVKFUNC(GetPhysicalDeviceProperties) \
+    FORVKFUNC(GetPhysicalDeviceProperties2) \
     FORVKFUNC(GetPhysicalDeviceSurfaceCapabilitiesKHR) \
     FORVKFUNC(GetPhysicalDeviceSurfaceFormatsKHR) \
     FORVKFUNC(GetPhysicalDeviceSurfacePresentModesKHR)

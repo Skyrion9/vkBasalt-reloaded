@@ -1,0 +1,7 @@
+#pragma once
+
+namespace vkBasalt
+{
+    // The commit this was built from, "-dirty" with changes on top
+    inline constexpr const char* kSourceVersion = "@VCS_TAG@";
+} // namespace vkBasalt
