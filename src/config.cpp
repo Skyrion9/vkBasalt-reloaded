@@ -42,6 +42,13 @@ namespace vkBasalt
     // What every game gets until the user picks something else
     static constexpr const char* kDefaultEffects = "crystalclear";
 
+    // readConfigLine drops blanks, tabs and "=" outside of quotes: a value with a blank would come back broken
+    static std::string configLine(const std::string& key, const std::string& value)
+    {
+        const bool quoted = value.find_first_of(" \t=") != std::string::npos && value.find('"') == std::string::npos;
+        return quoted ? key + "=\"" + value + "\"\n" : key + "=" + value + "\n";
+    }
+
     static bool writeConfigFile(
         const std::string& path, const std::string& header, const std::unordered_map<std::string, std::string>& data)
     {
@@ -49,7 +56,7 @@ namespace vkBasalt
         if (!out.good()) return false;
         out << header;
         for (auto& kv : data)
-            out << kv.first << "=" << kv.second << "\n";
+            out << configLine(kv.first, kv.second);
         return true;
     }
 
@@ -459,7 +466,7 @@ namespace vkBasalt
         }
 
         for (auto& kv : m_game) {
-            out << kv.first << "=" << kv.second << "\n";
+            out << configLine(kv.first, kv.second);
         }
         Logger::info("Saved preset: " + path);
         return true;
