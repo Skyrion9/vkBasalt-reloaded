@@ -112,6 +112,12 @@ khronos_validation.report_flags = error,warn
 khronos_validation.log_filename = $OUT/validation_errors.log
 khronos_validation.message_id_filter = 0x1e7883ea,0x84029a9f,0x2e2f4d65
 EOF
+# Newer validation layers (1.4.341 does) leave memory accesses by shaders out of the synchronization checks unless asked:
+# they guess them from the shader code. VKBASALT_TEST_STRICT_SYNC=1 asks. Read each report, a buffer that a shader declares but
+# never writes is reported as written.
+if [ "${VKBASALT_TEST_STRICT_SYNC:-0}" = 1 ]; then
+    echo "khronos_validation.syncval_shader_accesses_heuristic = true" >> "$VK_LAYER_SETTINGS_PATH"
+fi
 
 VAL_LOG="$OUT/validation_errors.log"
 STDERR_LOG="$OUT/vkcube_stderr.log"
