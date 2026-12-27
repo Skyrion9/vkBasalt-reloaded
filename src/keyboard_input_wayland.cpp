@@ -2,6 +2,7 @@
 
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
+#include <algorithm>
 #include <wayland-client-core.h>
 #include <wayland-client-protocol.h>
 #include <wayland-util.h>
@@ -15,7 +16,6 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <set>
 #include <map>
 #include <vector>
 #include <utility>
@@ -50,11 +50,39 @@ namespace vkBasalt
         struct wl_pointer* pointer    = nullptr;
         struct xkb_keymap* keymap_xkb = nullptr;
         struct xkb_state* state_xkb   = nullptr;
-        std::set<xkb_keysym_t> wl_pressed_keys;
+        // What each key that is held down means: with the modifiers it was pressed with (Shift, Caps Lock, Num Lock) and without
+        // any. Kept until the release, because the modifiers can change in between.
+        struct pressed_key
+        {
+            xkb_keysym_t keysym;
+            xkb_keysym_t plain;
+        };
+        std::map<xkb_keycode_t, pressed_key> wl_pressed_keys;
+
+        [[nodiscard]] bool holds(xkb_keysym_t keysym) const
+        {
+            return std::ranges::any_of(wl_pressed_keys, [keysym](const auto& entry) {
+                return entry.second.keysym == keysym || entry.second.plain == keysym;
+            });
+        }
+
+        xkb_keysym_t press(xkb_keycode_t keycode)
+        {
+            pressed_key key   = {.keysym = xkb_state_key_get_one_sym(state_xkb, keycode), .plain = XKB_KEY_NoSymbol};
+            const auto layout = xkb_state_key_get_layout(state_xkb, keycode);
+            const xkb_keysym_t* syms = nullptr;
+            if (layout != XKB_LAYOUT_INVALID
+                && xkb_keymap_key_get_syms_by_level(keymap_xkb, keycode, layout, 0, &syms) == 1)
+                key.plain = syms[0];
+            wl_pressed_keys[keycode] = key;
+            return key.keysym;
+        }
 
         float mouse_x = 0.0f, mouse_y = 0.0f;
         bool mouse_down[5] = {false, false, false, false, false};
         float mouse_wheel  = 0.0f;
+        float wheel_steps  = 0.0f; // of the current pointer frame, in notches
+        float wheel_axis   = 0.0f; // the same movement as a distance, all that touchpads send
         bool mouse_valid   = false;
 
         // Covers both a real pointer lock (no absolute coords at all) and
@@ -378,21 +406,28 @@ namespace vkBasalt
         .repeat_info = wl_keyboard_repeat_info};
 
     // wl_pointer v5-v9 events we don't need
-    static void wl_pointer_frame(void* data, struct wl_pointer* wl_pointer) {}
+    static void wl_pointer_frame(void* data, struct wl_pointer* /*wl_pointer*/)
+    {
+        // A mouse wheel is reported in both ways, so only one of them counts
+        auto* wayland = static_cast<wayland_display*>(data);
+        wayland->mouse_wheel += wayland->wheel_steps != 0.0f ? wayland->wheel_steps : wayland->wheel_axis;
+        wayland->wheel_steps = 0.0f;
+        wayland->wheel_axis  = 0.0f;
+    }
     static void wl_pointer_axis_source(void* data, struct wl_pointer* wl_pointer, uint32_t axis_source) {}
     static void wl_pointer_axis_stop(void* data, struct wl_pointer* wl_pointer, uint32_t time, uint32_t axis) {}
     static void wl_pointer_axis_discrete(void* data, struct wl_pointer* /*wl_pointer*/, uint32_t axis, int32_t discrete)
     {
         auto* wayland = static_cast<wayland_display*>(data);
         if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-            wayland->mouse_wheel += -static_cast<float>(discrete);
+            wayland->wheel_steps += -static_cast<float>(discrete);
         }
     }
     static void wl_pointer_axis_value120(void* data, struct wl_pointer* /*wl_pointer*/, uint32_t axis, int32_t value120)
     {
         auto* wayland = static_cast<wayland_display*>(data);
         if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-            wayland->mouse_wheel += -static_cast<float>(value120) / 120.0f;
+            wayland->wheel_steps += -static_cast<float>(value120) / 120.0f;
         }
     }
     static void
@@ -436,6 +471,7 @@ namespace vkBasalt
         if (wayland->keymap_xkb && wayland->state_xkb) {
             xkb_keymap_unref(wayland->keymap_xkb);
             xkb_state_unref(wayland->state_xkb);
+            wayland->state_xkb = nullptr;
         }
         wayland->keymap_xkb =
             xkb_keymap_new_from_string(context_xkb, map_shm, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
@@ -467,9 +503,7 @@ namespace vkBasalt
         uint32_t* key = nullptr;
         wl_array_for_each(key, keys)
         {
-            xkb_keycode_t keycode = *key + 8;
-            xkb_keysym_t keysym   = xkb_state_key_get_one_sym(wayland->state_xkb, keycode);
-            wayland->wl_pressed_keys.insert(keysym);
+            wayland->press(*key + 8);
         }
     }
 
@@ -479,8 +513,8 @@ namespace vkBasalt
         auto* wayland = static_cast<wayland_display*>(data);
         if (wayland) {
             // Queue release events for ordered processing via feedWaylandKeyEventsToImGui instead of calling ImGui directly. This prevents dropped key releases and ensures events are processed in the correct frame.
-            for (auto keysym : wayland->wl_pressed_keys) {
-                wayland->key_events.emplace_back(keysym, false);
+            for (const auto& [keycode, key] : wayland->wl_pressed_keys) {
+                wayland->key_events.emplace_back(key.keysym, false);
             }
             wayland->wl_pressed_keys.clear();
         }
@@ -511,19 +545,17 @@ namespace vkBasalt
         }
         if (!wayland->state_xkb) return;
         xkb_keycode_t keycode = key + 8;
-        xkb_keysym_t keysym   = xkb_state_key_get_one_sym(wayland->state_xkb, keycode);
 
         if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-            wayland->wl_pressed_keys.insert(keysym);
-            wayland->key_events.emplace_back(keysym, true);
+            wayland->key_events.emplace_back(wayland->press(keycode), true);
 
             uint32_t codepoint = xkb_state_key_get_utf32(wayland->state_xkb, keycode);
             if (codepoint >= 32 && codepoint != 0x7F) {
                 wayland->typed_chars.push_back(codepoint);
             }
-        } else {
-            wayland->wl_pressed_keys.erase(keysym);
-            wayland->key_events.emplace_back(keysym, false);
+        } else if (const auto held = wayland->wl_pressed_keys.find(keycode); held != wayland->wl_pressed_keys.end()) {
+            wayland->key_events.emplace_back(held->second.keysym, false);
+            wayland->wl_pressed_keys.erase(held);
         }
     }
 
@@ -602,11 +634,13 @@ namespace vkBasalt
     }
 
     static void
-    wl_pointer_axis(void* data, struct wl_pointer* /*wl_pointer*/, uint32_t /*time*/, uint32_t axis, wl_fixed_t value)
+    wl_pointer_axis(void* data, struct wl_pointer* wl_pointer, uint32_t /*time*/, uint32_t axis, wl_fixed_t value)
     {
         auto* wayland = static_cast<wayland_display*>(data);
         if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-            wayland->mouse_wheel += -wl_fixed_to_double(value) / 10.0;
+            wayland->wheel_axis += -wl_fixed_to_double(value) / 10.0;
+            // Older versions send no frame
+            if (wl_pointer_get_version(wl_pointer) < WL_POINTER_FRAME_SINCE_VERSION) wl_pointer_frame(data, wl_pointer);
         }
     }
 
@@ -802,7 +836,8 @@ namespace vkBasalt
         for (const auto& display : displays) {
             if (!display.second.queue) continue; // Queue not yet created so we skip
             wl_display_dispatch_queue_pending(display.first, display.second.queue);
-            if (display.second.wl_pressed_keys.count(static_cast<xkb_keysym_t>(ks))) {
+            // "F" in the config means the key, not Shift and the key
+            if (display.second.holds(ks) || display.second.holds(xkb_keysym_to_lower(ks))) {
                 pressed = true;
                 break;
             }
@@ -891,8 +926,7 @@ namespace vkBasalt
     {
         for (auto& display_pair : displays) {
             wayland_display& wayland = display_pair.second;
-            if (wayland.wl_pressed_keys.count(0x002F)) return true; // '/' and 'f'
-            if (wayland.wl_pressed_keys.count(0x0066)) return true;
+            if (wayland.holds(0x002F) || wayland.holds(0x0066)) return true; // '/' and 'f'
         }
         return false;
     }
