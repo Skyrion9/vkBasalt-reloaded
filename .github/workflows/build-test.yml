@@ -24,6 +24,8 @@ jobs:
         run: |
           shellcheck -x -S error ./*.sh tools/*.sh src/shader/*.sh
           shellcheck -x -S warning test_runtime_transitions.sh test_local.sh tools/ci_smoke_test.sh
+      - name: Check the user presets
+        run: python3 tools/user_presets.py check
 
   build:
     runs-on: ubuntu-latest

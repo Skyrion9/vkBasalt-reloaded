@@ -1,0 +1,49 @@
+name: Share a preset
+description: Send in your look for the Presets tab of the overlay
+title: "Preset: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **From the game:** open the overlay (`Home`), go to **Presets**, press **Share My Look** and open the file it writes in your browser. Its button fills in this form.
+  - type: input
+    id: preset-name
+    attributes:
+      label: Preset name
+      description: Up to 40 characters, English letters. To change a preset you shared before, use its name again.
+      placeholder: Clear night
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: The game you made it for. Empty it if the preset fits any game.
+  - type: input
+    id: about
+    attributes:
+      label: What makes it unique?
+      description: What does it change, for which kind of scenes, and why did you make it? Up to 240 characters.
+      placeholder: Darker nights without losing detail in shadows, and sharp edges without grain
+    validations:
+      required: true
+  - type: textarea
+    id: preset
+    attributes:
+      label: Preset
+      description: Begins with `effects=`. The button in the overlay writes it for you. LUT files and ReShade shaders can't be shared here.
+      render: ini
+    validations:
+      required: true
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Screenshots
+      description: Optional. The page of the overlay copied a picture with the preset on and off, click in here and press Ctrl+V. For HDR drag the .jpg files next to the page in here instead.
+  - type: checkboxes
+    id: licence
+    attributes:
+      label: Permission
+      options:
+        - label: I made this preset. It may be shipped with vkBasalt-reloaded under the project's licence, with my GitHub name.
+          required: true
