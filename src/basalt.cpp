@@ -362,8 +362,22 @@ namespace vkBasalt
         if (modifiedCreateInfo.pEnabledFeatures) {
             deviceFeatures = *(modifiedCreateInfo.pEnabledFeatures);
         }
-        deviceFeatures.shaderImageGatherExtended            = VK_TRUE;
-        deviceFeatures.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+        // Only what the GPU has: vkCreateDevice fails with VK_ERROR_FEATURE_NOT_PRESENT for anything else, and the game with it.
+        VkPhysicalDeviceVulkanMemoryModelFeatures memModelQuery{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
+        VkPhysicalDeviceFeatures2 supported{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &memModelQuery};
+        const bool canAsk = vkiPhys.GetPhysicalDeviceFeatures2 != nullptr;
+        if (canAsk) vkiPhys.GetPhysicalDeviceFeatures2(physicalDevice, &supported);
+        const bool supportsGather       = !canAsk || supported.features.shaderImageGatherExtended == VK_TRUE;
+        const bool supportsStorageWrite = !canAsk || supported.features.shaderStorageImageWriteWithoutFormat == VK_TRUE;
+        const bool supportsDeviceScope  = !canAsk || memModelQuery.vulkanMemoryModelDeviceScope == VK_TRUE;
+        if (!supportsGather) Logger::warn("the GPU has no shaderImageGatherExtended, some effects may not work");
+        if (!supportsStorageWrite)
+            Logger::warn("the GPU can't write images without a format, CMAA2 and Auto HDR may not work");
+        if (!supportsDeviceScope) Logger::warn("the GPU has no device scope atomics, CMAA2 and Auto HDR may not work");
+        if (supportsGather) deviceFeatures.shaderImageGatherExtended = VK_TRUE;
+        if (supportsStorageWrite) deviceFeatures.shaderStorageImageWriteWithoutFormat = VK_TRUE;
 
         // VUID-VkDeviceCreateInfo-pNext-00373: pEnabledFeatures must be NULL when Features2 is chained.
         // zink/Mesa chain Features2 with a long feature list, so patch it in place. Both bits we force
@@ -379,8 +393,8 @@ namespace vkBasalt
              s       = s->pNext) {
             if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
                 auto* f2 = reinterpret_cast<VkPhysicalDeviceFeatures2*>(s);
-                setAppField(f2->features.shaderImageGatherExtended);
-                setAppField(f2->features.shaderStorageImageWriteWithoutFormat);
+                if (supportsGather) setAppField(f2->features.shaderImageGatherExtended);
+                if (supportsStorageWrite) setAppField(f2->features.shaderStorageImageWriteWithoutFormat);
                 patchedFeatures2 = true;
                 break;
             }
@@ -424,24 +438,24 @@ namespace vkBasalt
         void** ppNext               = const_cast<void**>(&modifiedCreateInfo.pNext);
         VkBaseOutStructure* current = reinterpret_cast<VkBaseOutStructure*>(*ppNext);
 
-        while (current) {
+        while (supportsDeviceScope && current) {
             if (current->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES) {
                 auto* existing = reinterpret_cast<VkPhysicalDeviceVulkanMemoryModelFeatures*>(current);
                 setAppField(existing->vulkanMemoryModelDeviceScope);
-                foundMemModel                          = true;
+                foundMemModel = true;
                 break;
             }
             if (current->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) {
-                auto* existing                         = reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(current);
+                auto* existing = reinterpret_cast<VkPhysicalDeviceVulkan12Features*>(current);
                 setAppField(existing->vulkanMemoryModelDeviceScope);
-                foundMemModel                          = true;
+                foundMemModel = true;
                 break;
             }
             ppNext  = reinterpret_cast<void**>(&current->pNext);
             current = current->pNext;
         }
 
-        if (!foundMemModel) {
+        if (supportsDeviceScope && !foundMemModel) {
             // Safe to use static here because globalLock is held at the top of vkBasalt_CreateDevice
             static VkPhysicalDeviceVulkanMemoryModelFeatures s_memModelFeatures{};
             s_memModelFeatures.sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES;
