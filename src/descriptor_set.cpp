@@ -22,7 +22,7 @@ namespace vkBasalt
             setCount += poolSize.descriptorCount;
         }
 
-        VkDescriptorPool descriptorPool = nullptr;
+        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
         VkDescriptorPoolCreateInfo descriptorPoolCreateInfo;
         descriptorPoolCreateInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         descriptorPoolCreateInfo.pNext         = nullptr;
@@ -39,7 +39,7 @@ namespace vkBasalt
 
     VkDescriptorSetLayout createUniformBufferDescriptorSetLayout(LogicalDevice* pLogicalDevice)
     {
-        VkDescriptorSetLayout descriptorSetLayout = nullptr;
+        VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
 
         VkDescriptorSetLayoutBinding descriptorSetLayoutBinding;
         descriptorSetLayoutBinding.binding            = 0;
@@ -70,7 +70,7 @@ namespace vkBasalt
         VkDeviceSize offset,
         VkDeviceSize range)
     {
-        VkDescriptorSet descriptorSet = nullptr;
+        VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
 
         VkDescriptorSetAllocateInfo descriptorSetAllocateInfo;
         descriptorSetAllocateInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -109,7 +109,7 @@ namespace vkBasalt
 
     VkDescriptorSetLayout createImageSamplerDescriptorSetLayout(LogicalDevice* pLogicalDevice, uint32_t count)
     {
-        VkDescriptorSetLayout descriptorSetLayout = nullptr;
+        VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
 
         std::vector<VkDescriptorSetLayoutBinding> bindigs(count);
         for (uint32_t i = 0; i < count; i++) {

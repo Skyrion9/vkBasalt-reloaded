@@ -691,7 +691,8 @@ namespace vkBasalt
         auto* wayland = static_cast<wayland_display*>(data);
 
         if (strcmp(interface, wl_seat_interface.name) == 0 && !wayland->seat) {
-            uint32_t bind_version = (version < 9) ? version : 9;
+            // Also not newer than the system's libwayland: it closes the game's connection on an event it does not know
+            uint32_t bind_version = std::min({version, 9u, static_cast<uint32_t>(wl_seat_interface.version)});
             auto* seat =
                 static_cast<struct wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, bind_version));
             wl_proxy_set_queue(reinterpret_cast<struct wl_proxy*>(seat), wayland->queue);

@@ -2,6 +2,8 @@
 
 #include <vector>
 #include <algorithm>
+#include <string>
+#include <unordered_map>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -41,6 +43,23 @@
 
 namespace vkBasalt
 {
+    // Next function of each surface call, looked up while the instance is created. Loaders before about 1.3.275 answer a later
+    // vkGetInstanceProcAddr with the top of the layer chain, which is this layer again: the call never came back.
+    static std::unordered_map<void*, std::unordered_map<std::string, PFN_vkVoidFunction>> s_nextSurfaceFunctions;
+
+    void rememberSurfaceFunctions(VkInstance instance, PFN_vkGetInstanceProcAddr gipa)
+    {
+        auto& functions = s_nextSurfaceFunctions[GetKey(instance)];
+        functions.clear();
+        for (const char* name : {"vkCreateWaylandSurfaceKHR", "vkCreateXlibSurfaceKHR", "vkCreateXcbSurfaceKHR"})
+            functions[name] = gipa(instance, name);
+    }
+
+    static PFN_vkVoidFunction nextSurfaceFunction(VkInstance instance, const char* name)
+    {
+        return s_nextSurfaceFunctions[GetKey(instance)][name];
+    }
+
 #ifdef VK_USE_PLATFORM_XLIB_KHR
     static std::string getX11MonitorName(Display* dpy, Window win)
     {
@@ -122,10 +141,9 @@ namespace vkBasalt
             }
         }
 
-        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        auto fpCreateWaylandSurfaceKHR =
+            reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(nextSurfaceFunction(instance, "vkCreateWaylandSurfaceKHR"));
         l.unlock(); // see findInstanceFunction
-        auto fpCreateWaylandSurfaceKHR = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(
-            dispatchTable.GetInstanceProcAddr(instance, "vkCreateWaylandSurfaceKHR"));
 
         if (fpCreateWaylandSurfaceKHR) {
             const VkResult result = fpCreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
@@ -159,10 +177,9 @@ namespace vkBasalt
             initX11Input(
                 reinterpret_cast<void*>(pCreateInfo->dpy), (void*) static_cast<uintptr_t>(pCreateInfo->window));
         }
-        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        auto fpCreateXlibSurfaceKHR =
+            reinterpret_cast<PFN_vkCreateXlibSurfaceKHR>(nextSurfaceFunction(instance, "vkCreateXlibSurfaceKHR"));
         l.unlock(); // see findInstanceFunction
-        auto fpCreateXlibSurfaceKHR    = reinterpret_cast<PFN_vkCreateXlibSurfaceKHR>(
-            dispatchTable.GetInstanceProcAddr(instance, "vkCreateXlibSurfaceKHR"));
         if (fpCreateXlibSurfaceKHR) {
             VkResult res = fpCreateXlibSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
             l.lock();
@@ -192,10 +209,9 @@ namespace vkBasalt
         std::unique_lock l(globalLock);
         Logger::trace("vkCreateXcbSurfaceKHR");
 
-        InstanceDispatch dispatchTable = instanceDispatchMap[GetKey(instance)];
+        auto fpCreateXcbSurfaceKHR =
+            reinterpret_cast<PFN_vkCreateXcbSurfaceKHR>(nextSurfaceFunction(instance, "vkCreateXcbSurfaceKHR"));
         l.unlock(); // see findInstanceFunction
-        auto fpCreateXcbSurfaceKHR     = reinterpret_cast<PFN_vkCreateXcbSurfaceKHR>(
-            dispatchTable.GetInstanceProcAddr(instance, "vkCreateXcbSurfaceKHR"));
         if (!fpCreateXcbSurfaceKHR) return VK_ERROR_EXTENSION_NOT_PRESENT;
 
         VkResult res = fpCreateXcbSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);

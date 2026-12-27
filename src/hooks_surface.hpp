@@ -14,6 +14,9 @@ namespace vkBasalt
     // X11, XCB and Wayland headers (and their None/Bool/Status macros) stay in this one file.
     PFN_vkVoidFunction getSurfaceHook(const char* pName);
 
+    // Looks up what the surface hooks call next. Call it from vkCreateInstance, with globalLock held.
+    void rememberSurfaceFunctions(VkInstance instance, PFN_vkGetInstanceProcAddr gipa);
+
     // Monitor the surface's window is on now: for X11 the window may have moved since the surface was created, so the
     // position is looked up again; otherwise (or when that lookup fails) the name recorded at creation.
     std::string currentSurfaceMonitorName(const SurfacePlatformInfo& info);

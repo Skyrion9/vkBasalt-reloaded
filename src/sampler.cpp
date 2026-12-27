@@ -8,7 +8,7 @@ namespace vkBasalt
 {
     VkSampler createSampler(LogicalDevice* pLogicalDevice)
     {
-        VkSampler sampler = nullptr;
+        VkSampler sampler = VK_NULL_HANDLE;
 
         VkSamplerCreateInfo samplerCreateInfo;
         samplerCreateInfo.sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -38,7 +38,7 @@ namespace vkBasalt
 
     VkSampler createReshadeSampler(LogicalDevice* pLogicalDevice, const reshadefx::sampler_info& samplerInfo)
     {
-        VkSampler sampler = nullptr;
+        VkSampler sampler = VK_NULL_HANDLE;
 
         VkFilter minFilter;
         VkFilter magFilter;

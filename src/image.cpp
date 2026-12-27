@@ -149,8 +149,8 @@ namespace vkBasalt
         const unsigned char* writeData,
         uint32_t mipLevels)
     {
-        VkBuffer stagingBuffer       = nullptr;
-        VkDeviceMemory stagingMemory = nullptr;
+        VkBuffer stagingBuffer       = VK_NULL_HANDLE;
+        VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
 
         createBuffer(
             pLogicalDevice, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,

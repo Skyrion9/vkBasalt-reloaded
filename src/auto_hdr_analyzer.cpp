@@ -22,7 +22,7 @@ namespace vkBasalt
         info.size               = size;
         info.usage              = usage;
         info.sharingMode        = VK_SHARING_MODE_EXCLUSIVE;
-        VkBuffer buffer         = nullptr;
+        VkBuffer buffer         = VK_NULL_HANDLE;
         if (pLogicalDevice->vkd.CreateBuffer(pLogicalDevice->device, &info, nullptr, &buffer) != VK_SUCCESS) {
             return VK_NULL_HANDLE;
         }

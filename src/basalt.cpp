@@ -191,6 +191,7 @@ namespace vkBasalt
         // store the table by key
         {
             std::scoped_lock l(globalLock);
+            rememberSurfaceFunctions(*pInstance, gpa);
             instanceDispatchMap[GetKey(*pInstance)]   = dispatchTable;
             instanceMap[GetKey(*pInstance)]           = *pInstance;
             instanceVersionMap[GetKey(*pInstance)]    = appInfo.apiVersion;

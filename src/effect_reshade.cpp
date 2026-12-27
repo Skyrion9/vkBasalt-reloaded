@@ -516,7 +516,7 @@ namespace vkBasalt
             renderPassCreateInfo.dependencyCount = subpassDependencies.size();
             renderPassCreateInfo.pDependencies   = subpassDependencies.data();
 
-            VkRenderPass renderPass = nullptr;
+            VkRenderPass renderPass = VK_NULL_HANDLE;
             VkResult result         = pLogicalDevice->vkd.CreateRenderPass(
                 pLogicalDevice->device, &renderPassCreateInfo, nullptr, &renderPass);
             ASSERT_VULKAN(result);
@@ -765,7 +765,7 @@ namespace vkBasalt
             pipelineCreateInfo.basePipelineHandle  = VK_NULL_HANDLE;
             pipelineCreateInfo.basePipelineIndex   = -1;
 
-            VkPipeline pipeline = nullptr;
+            VkPipeline pipeline = VK_NULL_HANDLE;
             result              = pLogicalDevice->vkd.CreateGraphicsPipelines(
                 pLogicalDevice->device, pLogicalDevice->pipelineCache, 1, &pipelineCreateInfo, nullptr, &pipeline);
             ASSERT_VULKAN(result);

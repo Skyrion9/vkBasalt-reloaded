@@ -35,7 +35,7 @@ namespace vkBasalt
             pipelineLayoutCreateInfo.pPushConstantRanges    = nullptr;
         }
 
-        VkPipelineLayout pipelineLayout = nullptr;
+        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
         VkResult result                 = pLogicalDevice->vkd.CreatePipelineLayout(
             pLogicalDevice->device, &pipelineLayoutCreateInfo, nullptr, &pipelineLayout);
         ASSERT_VULKAN(result);
@@ -58,7 +58,7 @@ namespace vkBasalt
     {
         VkResult result;
 
-        VkPipeline pipeline = nullptr;
+        VkPipeline pipeline = VK_NULL_HANDLE;
 
         VkPipelineShaderStageCreateInfo shaderStageCreateInfoVert;
         shaderStageCreateInfoVert.sType               = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;

@@ -140,7 +140,7 @@ namespace vkBasalt
         smInfo.codeSize                 = spirv.size() * sizeof(uint32_t);
         smInfo.pCode                    = spirv.data();
 
-        VkShaderModule shaderModule = nullptr;
+        VkShaderModule shaderModule = VK_NULL_HANDLE;
         m_dev->vkd.CreateShaderModule(m_dev->device, &smInfo, nullptr, &shaderModule);
 
         VkComputePipelineCreateInfo cpInfo = {};
