@@ -27,6 +27,7 @@ esac
 MESON_ARGS=(
     --prefix=/usr
     --buildtype=release
+    -Dmanifest_dir=/etc/vulkan/implicit_layer.d
     -Db_lto=true
     -Db_lto_mode=thin
     -Doptimization=2
@@ -67,7 +68,8 @@ if meson compile -C build; then
             sudo meson install $INSTALL_ARGS
             sudo ldconfig
             
-            JSON_PATH="/usr/share/vulkan/implicit_layer.d/VkLayer_Basalt_reloaded.json"
+            JSON_PATH="/etc/vulkan/implicit_layer.d/VkLayer_Basalt_reloaded.json"
+            sudo rm -f /usr/share/vulkan/implicit_layer.d/VkLayer_Basalt_reloaded.json # earlier versions put it here
             INSTALLED_SO="/usr/lib/libVkLayer_Basalt_reloaded.so"
             OLD_JSON="/usr/share/vulkan/implicit_layer.d/vkBasalt.json"
             

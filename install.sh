@@ -8,7 +8,10 @@ set -euo pipefail
 # ============================================================================
 
 INSTALL_LIB_DIR="/usr/lib"
-INSTALL_MANIFEST_DIR="/usr/share/vulkan/implicit_layer.d"
+# The Vulkan loader searches /etc before ~/.local/share and /usr/share, and what it finds first runs closest to the game.
+# This keeps the effects before frame generation layers, so they run once per real frame.
+INSTALL_MANIFEST_DIR="/etc/vulkan/implicit_layer.d"
+OLD_MANIFEST_DIR="/usr/share/vulkan/implicit_layer.d"
 MANIFEST_NAME="VkLayer_Basalt_reloaded.json"
 LIB_NAME="libVkLayer_Basalt_reloaded.so"
 
@@ -70,6 +73,7 @@ if [ "$UNINSTALL" = true ]; then
             else
                 echo "  $INSTALL_MANIFEST_DIR/$MANIFEST_NAME not found, skipping."
             fi
+            $SUDO rm -f "$OLD_MANIFEST_DIR/$MANIFEST_NAME"
             $SUDO ldconfig
             echo "✓ ldconfig updated"
             echo ""
@@ -183,6 +187,7 @@ cat << MANIFEST | $SUDO tee "$INSTALL_MANIFEST_DIR/$MANIFEST_NAME" > /dev/null
 }
 MANIFEST
 echo "✓ Installed $INSTALL_MANIFEST_DIR/$MANIFEST_NAME"
+$SUDO rm -f "$OLD_MANIFEST_DIR/$MANIFEST_NAME"
 
 # Update linker cache
 $SUDO ldconfig

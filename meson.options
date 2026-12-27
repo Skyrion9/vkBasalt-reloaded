@@ -6,6 +6,8 @@ option('with_so', type: 'boolean', value: true,
        description: 'Build the shared library')
 option('with_json', type: 'boolean', value: true,
        description: 'Install the JSON manifest')
+option('manifest_dir', type: 'string', value: '',
+       description: 'Folder for the JSON manifest, empty for <datadir>/vulkan/implicit_layer.d. /etc/vulkan/implicit_layer.d makes effects run before frame generation layers')
 
 option('pgo', type: 'combo', choices: ['off', 'generate', 'use'], value: 'off',
        description: 'Profile-Guided Optimization mode')

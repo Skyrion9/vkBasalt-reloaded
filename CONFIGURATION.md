@@ -7,6 +7,7 @@ Complete documentation for configuring shaders, effect chains, and runtime param
 
 - [Config File System](#config-file-system)
 - [Effect Chains](#effect-chains)
+- [Frame Generation](#frame-generation)
 - [Global Configuration](#global-configuration)
 - [Shader Parameters](#shader-parameters)
   - [CrystalClear](#crystalclear)
@@ -120,6 +121,33 @@ effects = smaa:colorfulness:crystalclear
 - **CrystalClear's built-in FXAA** (`crystalclearEnableAA = 1`) reuses shader data for better performance than standalone FXAA.
 - **ClarityRCAS** is the lightest option, ideal for handheld/low-end systems.
 - Each additional effect adds ~0.1-0.3ms on modern GPUs.
+
+---
+
+## Frame Generation
+
+The Vulkan loader decides whether the effects run before or after frame generation layers like lsfg-vk and MAKO. It depends on the folder that holds `VkLayer_Basalt_reloaded.json`:
+
+| Folder | Effects run | Good for |
+|--------|-------------|----------|
+| `/etc/vulkan/implicit_layer.d` (`install.sh` and `build.sh`) | before frame generation, once per real frame | nearly everything, costs the least GPU time |
+| `/usr/share/vulkan/implicit_layer.d` | usually after it, on every shown frame | effects meant for the final picture: CRT filters, or `clarityrcas` against frame generation artifacts |
+
+To change the order, move the file from one folder to the other. Keep only one copy, the loader takes the first one it finds and looks in `/etc` first. Installing again moves it back to `/etc`. Packages may use `/usr/share`.
+
+**Check the order:** start a Vulkan program with `VK_LOADER_DEBUG=layer` and look at the printed list of layers. When the effects run first, `VK_LAYER_VKBASALT_RELOADED_post_processing` stands above the frame generation layer, closer to `<Application>`:
+
+```bash
+ENABLE_VKBASALT_RELOADED=1 VK_LOADER_DEBUG=layer vkcube
+```
+
+**MAKO:** its own launcher only loads the layers in its private folder, so vkBasalt-reloaded would be missing. Use the launch options instead:
+
+```bash
+ENABLE_MAKO=1 ENABLE_VKBASALT_RELOADED=1 %command%
+```
+
+Frame generation inside the game (DLSS, FSR, XeSS) is not affected by the folder.
 
 ---
 

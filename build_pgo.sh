@@ -25,7 +25,8 @@ fi
 
 CONFIG_DIR="$HOME/.config/vkBasalt-reloaded"
 CONFIG_PATH="$CONFIG_DIR/vkBasalt-reloaded.conf"
-MANIFEST_PATH="$HOME/.local/share/vulkan/implicit_layer.d/VkLayer_Basalt_reloaded.json"
+# ~/.config is searched before /etc, so the profiled build wins over an installed one
+MANIFEST_PATH="$HOME/.config/vulkan/implicit_layer.d/VkLayer_Basalt_reloaded.json"
 BACKUP_DIR=$(mktemp -d)
 
 cleanup() {
@@ -156,7 +157,7 @@ echo ""
 # Phase 2: Install layer temporarily for profiling
 echo "Phase 2: Installing layer for profiling..."
 LAYER_SO_PATH="$(pwd)/builddir-gen/src/libVkLayer_Basalt_reloaded.so"
-mkdir -p ~/.local/share/vulkan/implicit_layer.d
+mkdir -p ~/.config/vulkan/implicit_layer.d
 
 cat > "$MANIFEST_PATH" << MANIFEST
 {
@@ -366,6 +367,7 @@ echo ""
 MESON_ARGS_PGO=(
     --prefix=/usr
     --buildtype=release
+    -Dmanifest_dir=/etc/vulkan/implicit_layer.d
     -Db_lto=true
     -Db_lto_mode=thin
     -Doptimization=2
@@ -428,7 +430,8 @@ case "$confirm" in
         rm -f "$BACKUP_DIR/VkLayer_Basalt_reloaded.json.bak"
         touch "$BACKUP_DIR/manifest_did_not_exist"
 
-        JSON_PATH="/usr/share/vulkan/implicit_layer.d/VkLayer_Basalt_reloaded.json"
+        JSON_PATH="/etc/vulkan/implicit_layer.d/VkLayer_Basalt_reloaded.json"
+        sudo rm -f /usr/share/vulkan/implicit_layer.d/VkLayer_Basalt_reloaded.json # earlier versions put it here
         INSTALLED_SO="/usr/lib/libVkLayer_Basalt_reloaded.so"
         OLD_JSON="/usr/share/vulkan/implicit_layer.d/vkBasalt.json"
 
