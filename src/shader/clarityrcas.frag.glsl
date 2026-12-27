@@ -311,7 +311,7 @@ void main()
 
     // Encode back to target color space. Lower bound clamped, upper bound left to hardware/AutoHDR.
     vec3 encodedColor = encodeFromSpatial(finalColor);
-    vec3 outColor     = max(encodedColor, 0.0);
+    vec3 outColor     = max(encodedColor, lowestColor(centerColor.rgb));
     fragColor         = vec4(outColor, centerColor.a);
 }
 

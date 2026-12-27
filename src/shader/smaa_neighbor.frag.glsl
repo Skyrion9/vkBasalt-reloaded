@@ -34,7 +34,9 @@ void main()
 
     // Encode back to target color space. Lower bound clamped, upper bound left to hardware/AutoHDR.
     vec3 encodedColor = encodeFromSpatial(smaaColor.rgb);
-    vec3 outColor     = max(encodedColor, 0.0);
+    vec3 lowest       = vec3(0.0);
+    if (isLinearFormat(colorSpaceMode)) lowest = lowestColor(textureLod(colorImg, textureCoord, 0.0).rgb);
+    vec3 outColor = max(encodedColor, lowest);
 
     fragColor = vec4(outColor, smaaColor.a);
 }

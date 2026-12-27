@@ -39,7 +39,9 @@ void main()
     // Encode the linear light result back to the target swapchain color space.We only clamp the lower bound.
     // The GPU automatically clamps 8 bit UNORM formats to 1.0 on write, while preserving >1.0 benefits HDR.
     vec3 encodedColor = encodeFromSpatial(fxaaColor.rgb);
-    vec3 outColor     = max(encodedColor, 0.0);
+    vec3 lowest       = vec3(0.0);
+    if (isLinearFormat(colorSpaceMode)) lowest = lowestColor(textureLod(img, textureCoord, 0.0).rgb);
+    vec3 outColor = max(encodedColor, lowest);
 
     fragColor = vec4(outColor, fxaaColor.a);
 }

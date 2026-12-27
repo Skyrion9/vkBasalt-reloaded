@@ -27,9 +27,9 @@ vec3 applyLut(vec3 c)
 
     // LUTs are typically authored in sRGB/gamma space.  For HDR, we isolate the SDR white range [0, 1] in linear space.
     // Convert it to sRGB gamma for the LUT sampling, and preserve the HDR excess to add back later.
-    vec3 excess         = isHDR ? max(spatialColor - 1.0, 0.0) : vec3(0.0);
-    // Below 0 (colors outside of Rec.709 in scRGB) the sRGB curve has no value and would return NaN
+    // Negative parts, colors outside of Rec.709 in scRGB, are kept the same way: the sRGB curve has no value there.
     vec3 clampedSpatial = clamp(spatialColor, 0.0, 1.0);
+    vec3 excess         = isHDR ? spatialColor - clampedSpatial : vec3(0.0);
 
     vec3 lutInput = isHDR ? linear_to_srgb(clampedSpatial) : clampedSpatial;
 
@@ -48,7 +48,7 @@ vec3 applyLut(vec3 c)
     vec3 gradedSpatial = isHDR ? srgb_to_linear(graded) : graded;
 
     // Add back HDR excess to preserve highlight intensity. Lower bound clamped, upper bound left to hardware/AutoHDR.
-    return max(encodeFromSpatial(gradedSpatial + excess), 0.0);
+    return max(encodeFromSpatial(gradedSpatial + excess), lowestColor(c));
 }
 
 #endif

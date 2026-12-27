@@ -183,12 +183,12 @@ void main()
     vec3 encodedColor;
     if (isHDR && colorSpaceMode != CSP_HDR10_PQ && colorSpaceMode != CSP_HDR_HLG) {
         // Linear formats have no code values, a square root is close enough to how the eye sees steps
-        vec3 root    = sqrt(max(res, vec3(0.0))) + dither_shift_RGB;
-        encodedColor = root * root;
+        vec3 root    = sign(res) * sqrt(abs(res)) + dither_shift_RGB;
+        encodedColor = root * abs(root);
     } else {
         encodedColor = encodeFromSpatial(res) + dither_shift_RGB;
     }
-    vec3 finalColor   = max(encodedColor, 0.0);
+    vec3 finalColor   = max(encodedColor, lowestColor(ori_alpha.rgb));
     fragColor         = vec4(finalColor, ori_alpha.a);
 }
 

@@ -123,11 +123,15 @@ vec3 encodeFromLinear(vec3 c)
     return c; // scRGB/BT2020/P3 Linear are already linear
 }
 
+bool isLinearFormat(int csm)
+{
+    return csm == CSP_HDR_SCRGB || csm == CSP_HDR_BT2020_LINEAR || csm == CSP_HDR_DISPLAY_P3_LINEAR;
+}
+
 // Linear float formats have 1.0 = 80 nits, everything measured in nits uses 1.0 = 100 nits.
 float linearFormatScale(int csm)
 {
-    bool linearFormat = csm == CSP_HDR_SCRGB || csm == CSP_HDR_BT2020_LINEAR || csm == CSP_HDR_DISPLAY_P3_LINEAR;
-    return linearFormat ? 0.8 : 1.0;
+    return isLinearFormat(csm) ? 0.8 : 1.0;
 }
 
 // Perceptual grade (spatial) used by CAS, Clarity, CrystalClear, FXAA, SMAA, Deband, DLS, LUT etc.
@@ -152,6 +156,13 @@ vec3 encodeFromSpatial(vec3 c)
     if (colorSpaceMode == CSP_HDR_HLG) return linear_to_hlg(c);
     // SDR stays in gamma space. No OETF encode needed.
     return c;
+}
+
+// Lower limit for an effect's output. The linear formats store colors outside of their primaries as negative numbers: those
+// of the game stay, but an effect creates no new ones. raw = the pixel as the game made it.
+vec3 lowestColor(vec3 raw)
+{
+    return isLinearFormat(colorSpaceMode) ? min(raw, vec3(0.0)) : vec3(0.0);
 }
 
 // Gamut Mapping Matrices (Operate in Linear Light)

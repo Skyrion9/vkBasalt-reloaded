@@ -677,7 +677,7 @@ void main()
         // The sample blends this pixel with its neighbor, from the image before the source corrections. Add them back with the
         // weight this pixel has in it, or FXAA would undo the despeckle and the other corrections.
         aaColor       = decodeToSpatial(textureLod(img, finalUV, 0.0).rgb) + (e - eCenter) * (1.0 - abs(finalShift));
-        aaColor       = max(aaColor, vec3(0.0));
+        aaColor       = max(aaColor, lowestColor(centerColor.rgb));
         lumaAA        = getLuma(aaColor);
         neutralLumaAA = getNeutralLuma(aaColor);
 
@@ -866,6 +866,10 @@ void main()
                 max(vec3(0.03 * hdrNorm * overshootBoost * overshootScale), rgbRange * 0.15));
 
         finalColor = clamp(finalColor, trueMnRGB - overshoot, trueMxRGB + overshoot);
+
+        // The grade can't work with the negative parts of the linear formats, so they wait until it is done
+        vec3 outsideGamut = isLinearFormat(colorSpaceMode) ? clamp(finalColor, lowestColor(centerColor.rgb), vec3(0.0)) : vec3(0.0);
+        finalColor -= outsideGamut;
 
         // phase 10: Exposure (multiplicative gain in stops) + Brightness (additive lift)
         if (exposure != 0.0 || brightness != 0.0) {
@@ -1099,6 +1103,8 @@ void main()
             }
         }
 
+        finalColor += outsideGamut;
+
         // phase18: debug overlays
         if (enableAA == 1 && enableDebugAA == 1) {
             float intensity = clamp(length(aaColor - eCenter) * 8.0 * invHdrNorm, 0.0, 1.0);
@@ -1132,7 +1138,7 @@ void main()
 
     // Encode back to target color space. Lower bound clamped, upper bound left to hardware/AutoHDR.
     vec3 encodedColor = encodeFromSpatial(finalColor);
-    vec3 outColor     = max(encodedColor, 0.0);
+    vec3 outColor     = max(encodedColor, lowestColor(centerColor.rgb));
     fragColor         = vec4(outColor, centerColor.a);
 }
 

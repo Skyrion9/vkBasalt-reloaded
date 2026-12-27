@@ -136,7 +136,7 @@ vec3 maxRgbPeakClamp(vec3 c, float peakLinear)
 {
     float maxC  = max(c.r, max(c.g, c.b));
     float scale = min(peakLinear / max(maxC, 0.0001), 1.0);
-    return max(c * scale, vec3(0.0));
+    return c * scale; // the negative parts of scRGB are colors outside of sRGB, they stay
 }
 
 // Highlight roll off of ITU-R BT.2390 (the EETF without black level lift): unchanged up to a knee, then a Hermite spline
@@ -156,7 +156,7 @@ vec3 bt2390RollOff(vec3 c, float displayPeak)
     float t2     = t * t;
     float t3     = t2 * t;
     float mapped = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) + (3.0 * t2 - 2.0 * t3) * maxLum;
-    return max(c * (pq_to_linear(vec3(mapped * sourcePq)).r / maxC), vec3(0.0));
+    return c * (pq_to_linear(vec3(mapped * sourcePq)).r / maxC);
 }
 
 // PQ code of the brightest channel up to which a native HDR10 game is shown as it is: the knee of the roll off, or the

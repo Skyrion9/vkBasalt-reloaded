@@ -147,7 +147,11 @@ void main()
 
     // In linear light the filter turns a pixel black that is only 1.5 stops darker than its neighbors, or less with more
     // sharpness. In the gamma space of SDR that takes far more contrast, this limit keeps HDR close to it.
-    if (isHDR) sharpened = max(sharpened, trueMnRGB * 0.25);
+    if (isHDR) {
+        vec3 lowest = trueMnRGB * 0.25;
+        if (isLinearFormat(colorSpaceMode)) lowest = min(lowest, trueMnRGB); // can be negative there
+        sharpened = max(sharpened, lowest);
+    }
 
     float limitMask = 1.0;
     if (contrastLimit > 0.0) {
@@ -162,7 +166,7 @@ void main()
 
     // Encode back to target color space. Lower bound clamped, upper bound left to hardware/AutoHDR.
     vec3 encodedColor = encodeFromSpatial(outColor);
-    vec3 finalColor   = max(encodedColor, 0.0);
+    vec3 finalColor   = max(encodedColor, lowestColor(inputColor.rgb));
     fragColor         = vec4(finalColor, inputColor.a);
 }
 
