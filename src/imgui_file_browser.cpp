@@ -95,10 +95,10 @@ namespace vkBasalt
         m_listed    = false;
     }
 
-    void FileBrowser::drawButton(const std::string& startFolder)
+    void FileBrowser::drawButton(const std::string& startFolder, const char* label)
     {
-        const bool clicked = ImGui::Button(m_open ? "Close Browser" : "Browse...");
-        logTestWidget("Browse...");
+        const bool clicked = ImGui::Button(m_open ? "Close Browser" : label);
+        logTestWidget(label);
         if (!clicked) return;
         m_open = !m_open;
         if (!m_open) return;

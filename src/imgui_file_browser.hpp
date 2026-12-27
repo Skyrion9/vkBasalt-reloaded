@@ -28,7 +28,7 @@ namespace vkBasalt
         explicit FileBrowser(std::initializer_list<const char*> extensions = {}, Place ownPlace = {});
 
         // Button that shows or hides the browser. Opens at startFolder when that exists, otherwise where it was last.
-        void drawButton(const std::string& startFolder);
+        void drawButton(const std::string& startFolder, const char* label = "Browse...");
         // Call every frame below the button. Returns the path the user picked, once, and closes.
         std::optional<std::string> draw(float height);
         void refresh() { m_listed = false; }

@@ -14,6 +14,7 @@
 namespace vkBasalt
 {
     extern std::atomic<bool> g_configDirty;
+    struct UserPreset;
 
     // Always in a shared_ptr: a reload replaces the config while parts of the old effect chain still read it
     class Config : public std::enable_shared_from_this<Config>
@@ -49,8 +50,23 @@ namespace vkBasalt
         void resetToGlobal();
 
         bool savePreset(const std::string& name);
-        bool loadPreset(const std::string& name);
+        bool loadPreset(const std::string& name); // replaces all settings of this game
         bool deletePreset(const std::string& name);
+
+        // The ones the player saved, sorted by name. Reads all files, so not for every frame.
+        std::vector<UserPreset> ownPresets();
+
+        // Presets of other players replace the effects of this game and nothing else
+        bool useUserPreset(const UserPreset& preset);
+        // Before the first preset the player's settings go into a file, and stay there while more presets are tried
+        bool restoreOwnSettings();
+        bool canRestoreOwnSettings() const;
+
+        // kOwnPreset + name or kSharedPreset + id, empty = none
+        static constexpr const char* kOwnPreset    = "own:";
+        static constexpr const char* kSharedPreset = "shared:";
+        std::string presetInUse() const;
+        bool differsFromPreset(const UserPreset& preset);
 
         // An fxaa next to crystalclear is replaced by CrystalClear's built in FXAA (user decision), unless the option
         // fxaaWithCrystalClear allows both. Happens in memory for every config that is loaded, the file only changes when
@@ -68,7 +84,6 @@ namespace vkBasalt
         void acceptFxaaReplacement();
         // CrystalClear's preset must not turn the AA off again that took the place of fxaa
         bool crystalClearAaReplacesFxaa() const { return m_aaReplacesFxaa; }
-        std::vector<std::string> listPresets();
         // Folder for the user's LUT files, the overlay offers everything in it
         static std::string lutDir();
         static std::string presetDir();
@@ -83,12 +98,16 @@ namespace vkBasalt
 
         mutable std::mutex m_mutex;
 
+        std::string ownSettingsPath() const { return m_gamePath + ".before-preset"; }
+        bool keepOwnSettings(bool everything); // m_mutex must be held
+
         void ensureDirectories();
         void loadGlobal();
         void loadPerGame();
         void createDefaultGlobal();
-        void readConfigFile(std::ifstream& stream, std::unordered_map<std::string, std::string>& outMap);
-        void readConfigLine(const std::string& line, std::unordered_map<std::string, std::string>& outMap);
+        void
+        readConfigFile(std::ifstream& stream, std::unordered_map<std::string, std::string>& outMap, bool log = true);
+        void readConfigLine(const std::string& line, std::unordered_map<std::string, std::string>& outMap, bool log);
 
         // Per-game -> global lookup, returns false if not found.
         bool findOption(const std::string& option, std::string& outValue) const;

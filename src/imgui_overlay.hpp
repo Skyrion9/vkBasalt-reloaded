@@ -5,6 +5,7 @@
 #include "config.hpp"
 #include "effect.hpp"
 #include "imgui_file_browser.hpp"
+#include "user_presets.hpp"
 #include "imgui_hdr_pipeline.hpp"
 
 #include "imgui.h"
@@ -135,7 +136,19 @@ namespace vkBasalt
         void drawHdrStatus(const HdrStatus& s);
         void drawHdrHistory(const HdrStatus& s);
         void drawSpeedNote(const HdrStatus& s);
+        // Presets tab (imgui_presets_tab.cpp): the player's own ones and those of other players
         void drawPresetsTab();
+        void drawPresetToolbar();
+        void drawPresetInUse();
+        void drawPresetRow(const UserPreset& preset, bool own);
+        void refreshPresets();
+        void savePresetAs(const std::string& name);
+        void importPreset(const std::string& path);
+        void exportPreset(const std::string& name);
+        void applyPreset(bool loaded);
+        std::string describeLook(std::string& problem) const;
+        void shareLook();
+        void showPresetMessage(const std::string& text, bool failed = false);
         void drawStyleTab();
         void drawStatsTab();
         void drawBugReportSection();
@@ -298,8 +311,13 @@ namespace vkBasalt
         std::vector<FileBrowser::Entry> m_lutChoices; // of the dropdown, read when it opens
         void drawLutFileWidget(const EffectParamDesc& p);
 
-        std::string m_presetStatusMsg;
-        float m_presetStatusTime = 0.0f;
+        std::string m_presetMessage; // about the last action in the Presets tab
+        bool m_presetFailed = false;
+        std::vector<UserPreset> m_ownPresets; // read when the tab opens and after every change
+        std::vector<UserPreset> m_sharedPresets;
+        int m_presetsFrame = -2;      // last frame that showed the tab
+        std::string m_presetToDelete; // Delete was pressed once
+        char m_presetFilter[64] = {};
 
         std::string m_reportText; // where the last bug report went, or why it could not be saved
         bool m_reportSaved = false;

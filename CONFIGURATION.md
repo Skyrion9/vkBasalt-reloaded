@@ -47,6 +47,27 @@ This means you can set `effects = crystalclear` globally, then override specific
 
 Presets always include the active effect chain, making them fully self-contained and portable across different global configs.
 
+### The Presets Tab
+
+Your own presets and those of other players are in one list, with the same **Use** button. The line above the list always says what is in use and whether you changed it since.
+
+- **Save** keeps the current look under the name you type, or as "My look" without one. With the name of a preset you already have, the button says **Replace**.
+- **Use** on one of your own presets brings back everything you saved in it, also hotkeys and HDR settings if the game had its own.
+- **Use** on a preset of another player replaces the effects and their settings only. Hotkeys, HDR, folders and your global config stay as they are. These presets are built into the layer, those made for the running game come first.
+- **Back to My Settings** brings back what the game had before the first preset, also after trying several. It waits in `games/<identifier>.conf.before-preset`.
+- **Import...** adds a `.conf` file, **Export** copies one to `~/Downloads`.
+- **Share My Look** takes a picture without the overlay and writes a page to `~/Downloads`, with the picture, the running effects and all their settings. Open it in a browser, give the preset a name, say what makes it unique and send it in. The layer itself sends nothing.
+
+The pictures are JPEG files with quality 95, all of the same frame:
+
+- `-hdr.jpg`, in HDR games and with Auto HDR: the look in HDR. It has a gain map (Ultra HDR), browsers and programs without support for it show a normal picture.
+- `-sdr.jpg`: the look for everybody without an HDR screen. With Auto HDR it is exactly the picture with Auto HDR off.
+- `-off.jpg`: the game without the effects, to compare. In native HDR games it is an HDR picture too.
+
+A click on a picture in the page shows it fullscreen, the arrow keys switch between them. GitHub can't take pictures from a link, so the button in the page copies one picture with the preset on and off, and you paste it into the form with `Ctrl+V`. For HDR and full size, drag the files into the form instead, the answer there shows them in order.
+
+Only built-in effects can be shared, without `lut`, because LUT files and ReShade shaders are not on everybody's disk. A shared preset goes through a check and is added by hand. See `presets/README.md`.
+
 ### Per-Game Config Naming
 
 vkBasalt-reloaded automatically detects games and creates unique config files:

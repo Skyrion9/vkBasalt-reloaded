@@ -21,6 +21,8 @@
 #include <vector>
 #include <atomic>
 
+#include "user_presets.hpp"
+
 namespace vkBasalt
 {
 
@@ -38,6 +40,17 @@ namespace vkBasalt
         const char* home = std::getenv("HOME");
         std::string root = home ? home : ".";
         return root + "/.config/vkBasalt-reloaded";
+    }
+
+    // In the config of a game: the preset that was used last, and what "back to the own settings" brings back
+    static constexpr const char* kPresetInUseKey = "presetInUse";
+    static constexpr const char* kPresetBackKey  = "presetBack";
+    static constexpr const char* kBackEffects    = "effects";
+    static constexpr const char* kBackAll        = "all";
+
+    static bool isPresetMarker(const std::string& key)
+    {
+        return key == kPresetInUseKey || key == kPresetBackKey;
     }
 
     // What every game gets until the user picks something else
@@ -60,7 +73,8 @@ namespace vkBasalt
         out << header;
         for (auto& kv : data)
             out << configLine(kv.first, kv.second);
-        return true;
+        out.close(); // a full disk only shows up here
+        return out.good();
     }
 
     // Construction / paths
@@ -232,15 +246,15 @@ namespace vkBasalt
         Logger::info("created default global config at " + m_globalPath);
     }
 
-    void Config::readConfigFile(std::ifstream& stream, std::unordered_map<std::string, std::string>& outMap)
+    void Config::readConfigFile(std::ifstream& stream, std::unordered_map<std::string, std::string>& outMap, bool log)
     {
         std::string line;
         while (std::getline(stream, line)) {
-            readConfigLine(line, outMap);
+            readConfigLine(line, outMap, log);
         }
     }
 
-    void Config::readConfigLine(const std::string& line, std::unordered_map<std::string, std::string>& outMap)
+    void Config::readConfigLine(const std::string& line, std::unordered_map<std::string, std::string>& outMap, bool log)
     {
         std::string key;
         std::string value;
@@ -289,7 +303,7 @@ namespace vkBasalt
         // whose user unchecked everything. Other keys without a value count as not set, unless it says "" there.
         const bool emptyOnPurpose = quotedValue || (foundEquals && key == "effects");
         if (!key.empty() && (!value.empty() || emptyOnPurpose)) {
-            Logger::info(key + " = " + value);
+            if (log) Logger::info(key + " = " + value);
             outMap[key] = value;
         }
     }
@@ -482,10 +496,12 @@ namespace vkBasalt
         }
 
         for (auto& kv : m_game) {
+            if (isPresetMarker(kv.first)) continue;
             out << configLine(kv.first, kv.second);
         }
         out.close();
         if (!out.good()) return false;
+        m_game[kPresetInUseKey] = kOwnPreset + name;
         Logger::info("Saved preset: " + path);
         return true;
     }
@@ -498,8 +514,11 @@ namespace vkBasalt
         if (!f.good()) return false;
         {
             std::scoped_lock lock(m_mutex);
+            if (!keepOwnSettings(true)) return false;
             m_game.clear();
             readConfigFile(f, m_game);
+            m_game[kPresetInUseKey] = kOwnPreset + name;
+            m_game[kPresetBackKey]  = kBackAll;
             g_configDirty = true;
         }
         replaceFxaaNextToCrystalClear();
@@ -584,24 +603,128 @@ namespace vkBasalt
         return removed;
     }
 
-    std::vector<std::string> Config::listPresets()
+    static bool belongsToEffects(const std::string& key)
     {
-        std::vector<std::string> result;
-        try {
-            std::string dir = presetDir();
-            if (!std::filesystem::exists(dir)) return result;
-            for (auto& entry : std::filesystem::directory_iterator(dir)) {
-                if (entry.is_regular_file()) {
-                    std::string filename = entry.path().filename().string();
-                    if (filename.size() > 5 && filename.substr(filename.size() - 5) == ".conf") {
-                        result.push_back(filename.substr(0, filename.size() - 5));
-                    }
-                }
-            }
-            std::ranges::sort(result);
-        } catch (...) {
-            // Filesystem error, return empty list
+        return key == "effects" || isEffectSetting(key);
+    }
+
+    bool Config::keepOwnSettings(bool everything)
+    {
+        const auto back = m_game.find(kPresetBackKey);
+        const bool kept = back != m_game.end();
+        if (kept && (!everything || back->second == kBackAll)) return true;
+
+        std::unordered_map<std::string, std::string> own;
+        if (kept) {
+            // Only the effects were replaced until now. The player may have changed the other settings since.
+            std::ifstream f(ownSettingsPath());
+            if (!f.good()) return false;
+            readConfigFile(f, own, false);
+            std::erase_if(own, [](const auto& kv) { return !belongsToEffects(kv.first) && !isPresetMarker(kv.first); });
+            for (const auto& kv : m_game)
+                if (!belongsToEffects(kv.first) && !isPresetMarker(kv.first)) own.insert(kv);
+        } else {
+            own = m_game;
         }
+        // The file that is there stays whole when the disk is full
+        const std::string next = ownSettingsPath() + ".new";
+        std::error_code ec;
+        const bool written = writeConfigFile(next, "# This game's settings before a preset was used\n", own);
+        if (written) std::filesystem::rename(next, ownSettingsPath(), ec);
+        if (written && !ec) return true;
+        Logger::err("Could not keep the own settings, preset not used: " + ownSettingsPath());
+        return false;
+    }
+
+    bool Config::useUserPreset(const UserPreset& preset)
+    {
+        {
+            std::scoped_lock lock(m_mutex);
+            if (!keepOwnSettings(false)) return false;
+            std::erase_if(m_game, [](const auto& kv) { return belongsToEffects(kv.first); });
+            m_game["effects"] = preset.effects;
+            for (const auto& [key, value] : preset.settings)
+                m_game[key] = value;
+            m_game[kPresetInUseKey] = kSharedPreset + preset.id;
+            m_game.try_emplace(kPresetBackKey, kBackEffects);
+            g_configDirty = true;
+        }
+        replaceFxaaNextToCrystalClear();
+        Logger::info("Using user preset: " + preset.id);
+        return true;
+    }
+
+    bool Config::restoreOwnSettings()
+    {
+        {
+            std::scoped_lock lock(m_mutex);
+            std::ifstream f(ownSettingsPath());
+            if (!f.good()) {
+                Logger::err("Could not read the own settings: " + ownSettingsPath());
+                return false;
+            }
+            std::unordered_map<std::string, std::string> own;
+            readConfigFile(f, own, false);
+            const auto back       = m_game.find(kPresetBackKey);
+            const bool everything = back != m_game.end() && back->second == kBackAll;
+            std::erase_if(m_game, [&](const auto& kv) {
+                return everything || belongsToEffects(kv.first) || isPresetMarker(kv.first);
+            });
+            for (const auto& kv : own)
+                if (everything || belongsToEffects(kv.first) || kv.first == kPresetInUseKey) m_game.insert(kv);
+            g_configDirty = true;
+        }
+        replaceFxaaNextToCrystalClear();
+        Logger::info("Back to the own settings");
+        return true;
+    }
+
+    std::string Config::presetInUse() const
+    {
+        std::string preset;
+        findOption(kPresetInUseKey, preset);
+        return preset;
+    }
+
+    bool Config::canRestoreOwnSettings() const
+    {
+        return hasPerGameOption(kPresetBackKey);
+    }
+
+    bool Config::differsFromPreset(const UserPreset& preset)
+    {
+        if (getOption<std::string>("effects", "") != preset.effects) return true;
+        return std::ranges::any_of(preset.settings, [&](const auto& setting) {
+            const auto now = getOption<std::string>(setting.first, "");
+            char* nowEnd   = nullptr;
+            char* thenEnd  = nullptr;
+            const float a  = std::strtof(now.c_str(), &nowEnd);
+            const float b  = std::strtof(setting.second.c_str(), &thenEnd);
+            if (nowEnd == now.c_str() || thenEnd == setting.second.c_str()) return now != setting.second;
+            return a - b > 1e-4f || b - a > 1e-4f;
+        });
+    }
+
+    std::vector<UserPreset> Config::ownPresets()
+    {
+        std::vector<UserPreset> result;
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(presetDir(), ec)) {
+            if (entry.path().extension() != ".conf" || !entry.is_regular_file(ec)) continue;
+            UserPreset preset{.id = entry.path().stem().string()};
+            preset.name = preset.id;
+            std::unordered_map<std::string, std::string> options;
+            std::ifstream f(entry.path());
+            readConfigFile(f, options, false);
+            for (auto& [key, value] : options) {
+                if (key == "effects")
+                    preset.effects = value;
+                else if (!isPresetMarker(key))
+                    preset.settings.emplace_back(key, value);
+            }
+            result.push_back(std::move(preset));
+        }
+        std::ranges::sort(result, {}, &UserPreset::name);
         return result;
     }
 

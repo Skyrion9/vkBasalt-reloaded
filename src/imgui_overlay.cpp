@@ -199,8 +199,8 @@ namespace vkBasalt
         next.m_presetBrowser      = std::move(m_presetBrowser);
         next.m_presetImportFolder = std::move(m_presetImportFolder);
         next.m_screenshotBrowser  = std::move(m_screenshotBrowser);
-        next.m_presetStatusMsg    = std::move(m_presetStatusMsg);
-        next.m_presetStatusTime   = m_presetStatusTime;
+        next.m_presetMessage      = std::move(m_presetMessage);
+        next.m_presetFailed       = m_presetFailed;
         if (!m_isOpen) return;
         if (m_released)
             m_isOpen = false;
