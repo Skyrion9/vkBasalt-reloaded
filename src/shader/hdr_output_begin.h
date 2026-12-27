@@ -10,7 +10,7 @@
 #ifndef CLARITY_INPUT
 #define CLARITY_INPUT img
 #endif
-#define CLARITY_ID_BASE 65500
+#define CLARITY_ID_BASE 964
 #include "clarity_filter.h"
 #endif
 #ifdef VKB_LUT_OUTPUT

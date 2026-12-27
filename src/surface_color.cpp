@@ -279,12 +279,17 @@ namespace vkBasalt
             reader->info     = wp_image_description_v1_get_information(description);
             wp_image_description_info_v1_add_listener(reader->info, &infoListener, reader);
         }
-        void descriptionReady2(void* data, wp_image_description_v1* description, uint32_t, uint32_t)
+        [[maybe_unused]] void descriptionReady2(void* data, wp_image_description_v1* description, uint32_t, uint32_t)
         {
             descriptionReady(data, description, 0);
         }
         const wp_image_description_v1_listener descriptionListener = {
-            .failed = descriptionFailed, .ready = descriptionReady, .ready2 = descriptionReady2};
+            .failed = descriptionFailed,
+            .ready  = descriptionReady,
+#ifdef WP_IMAGE_DESCRIPTION_V1_READY2_SINCE_VERSION // wayland-protocols from version 2 of the protocol on
+            .ready2 = descriptionReady2,
+#endif
+        };
 
         void read(Reader& reader, wp_image_description_v1* description)
         {
@@ -436,12 +441,17 @@ namespace vkBasalt
         {
             readPreferred(*static_cast<Surface*>(data));
         }
-        void preferredChanged2(void* data, wp_color_management_surface_feedback_v1*, uint32_t, uint32_t)
+        [[maybe_unused]] void
+        preferredChanged2(void* data, wp_color_management_surface_feedback_v1*, uint32_t, uint32_t)
         {
             readPreferred(*static_cast<Surface*>(data));
         }
         const wp_color_management_surface_feedback_v1_listener feedbackListener = {
-            .preferred_changed = preferredChanged, .preferred_changed2 = preferredChanged2};
+            .preferred_changed = preferredChanged,
+#ifdef WP_COLOR_MANAGEMENT_SURFACE_FEEDBACK_V1_PREFERRED_CHANGED2_SINCE_VERSION
+            .preferred_changed2 = preferredChanged2,
+#endif
+        };
 
         void logDescription(const char* what, const Description& d)
         {

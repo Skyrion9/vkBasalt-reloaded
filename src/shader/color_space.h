@@ -1,6 +1,8 @@
 #ifndef COLOR_SPACE_GLSL
 #define COLOR_SPACE_GLSL
 
+// Specialization constants: the ones that every effect shares are 964 to 999, because glslang up to 16.2 refuses high numbers.
+// An effect of its own counts from 0.
 #define CSP_SDR_SRGB              0
 #define CSP_HDR10_PQ              1
 #define CSP_HDR_HLG               2
@@ -10,8 +12,8 @@
 #define CSP_DISPLAY_P3_NONLINEAR  6
 #define CSP_DISPLAY_GAMMA22       7 // output only: ready for the display, see displayCodeNits in hdr_output.h
 
-layout(constant_id = 65535) const int colorSpaceMode = CSP_SDR_SRGB;
-layout(constant_id = 65530) const int hdrFastPq =
+layout(constant_id = 999) const int colorSpaceMode = CSP_SDR_SRGB;
+layout(constant_id = 994) const int hdrFastPq =
     0; // 1 = approximate PQ decode in the spatial filters and the HDR output. PQ_ALWAYS_EXACT ignores it
 
 const bool isHDR = (colorSpaceMode != CSP_SDR_SRGB && colorSpaceMode != CSP_DISPLAY_P3_NONLINEAR);

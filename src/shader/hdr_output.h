@@ -27,13 +27,13 @@ metrics;
 #define HDR_TM_QUALITY 0
 #define HDR_TM_FAST    1
 
-// Shifted down to avoid collision with colorSpaceMode (65535) from color_space.h
-layout(constant_id = 65532) const int hdrToneMapperMode = HDR_TM_QUALITY;
-layout(constant_id = 65531) const int hdrHighlights     = 1; // 0 compiles the highlight expansion out
+// Shifted down to avoid collision with colorSpaceMode (999) from color_space.h
+layout(constant_id = 996) const int hdrToneMapperMode = HDR_TM_QUALITY;
+layout(constant_id = 995) const int hdrHighlights     = 1; // 0 compiles the highlight expansion out
 
 // 0: the output is HDR10. Otherwise the output is encoded for the display with a 2.2 gamma, and this is the level a code of 1
 // stands for (LogicalSwapchain::displayEncoded).
-layout(constant_id = 65524) const float displayCodeNits = 0.0;
+layout(constant_id = 988) const float displayCodeNits = 0.0;
 
 const mat3 MAT_709_TO_2020 = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956);
 
@@ -126,9 +126,9 @@ vec3 sdrToHdr10(vec3 c)
 }
 
 // Native HDR games: the calibration gain and fitting highlights to the display.
-layout(constant_id = 65527) const float hdrPeakNits = 1000.0;
-layout(constant_id = 65526) const int applyGain     = 1; // 0=the game as it is, 1=apply metrics.nativeGain
-layout(constant_id = 65525) const int highlightClip = 0; // above the display peak: 0=BT.2390 roll off, 1=clip
+layout(constant_id = 991) const float hdrPeakNits = 1000.0;
+layout(constant_id = 990) const int applyGain     = 1; // 0=the game as it is, 1=apply metrics.nativeGain
+layout(constant_id = 989) const int highlightClip = 0; // above the display peak: 0=BT.2390 roll off, 1=clip
 
 const float SDR_WHITE_LINEAR = 2.03; // 203 nits / 100
 

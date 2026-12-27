@@ -63,7 +63,7 @@ namespace vkBasalt
             {.constantID = 1, .offset = offsetof(AccumulateSpecData, height), .size = sizeof(uint32_t)},
             {.constantID = 2, .offset = offsetof(AccumulateSpecData, hardwareDecoded), .size = sizeof(int32_t)},
             {.constantID = 3, .offset = offsetof(AccumulateSpecData, stride), .size = sizeof(int32_t)},
-            {.constantID = 65535, .offset = offsetof(AccumulateSpecData, sourceColorSpace), .size = sizeof(int32_t)}};
+            {.constantID = 999, .offset = offsetof(AccumulateSpecData, sourceColorSpace), .size = sizeof(int32_t)}};
         m_accSpecInfo = {
             .mapEntryCount = static_cast<uint32_t>(m_accSpecMapEntries.size()),
             .pMapEntries   = m_accSpecMapEntries.data(),

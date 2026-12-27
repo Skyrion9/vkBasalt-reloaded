@@ -60,7 +60,7 @@ namespace vkBasalt
         mapEntries.push_back({.constantID = 3, .offset = offsetof(FxaaSpecData, screenWidth), .size = sizeof(float)});
         mapEntries.push_back({.constantID = 4, .offset = offsetof(FxaaSpecData, screenHeight), .size = sizeof(float)});
         mapEntries.push_back(
-            {.constantID = 65535, .offset = offsetof(FxaaSpecData, colorSpaceMode), .size = sizeof(int32_t)});
+            {.constantID = 999, .offset = offsetof(FxaaSpecData, colorSpaceMode), .size = sizeof(int32_t)});
 
         VkSpecializationInfo fragmentSpecializationInfo;
         fragmentSpecializationInfo.mapEntryCount = static_cast<uint32_t>(mapEntries.size());

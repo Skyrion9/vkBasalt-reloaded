@@ -59,7 +59,7 @@ namespace vkBasalt
 
         specData.colorSpaceMode = static_cast<int32_t>(csm);
         mapEntries.push_back(
-            {.constantID = 65535, .offset = offsetof(CasSpecData, colorSpaceMode), .size = sizeof(int32_t)});
+            {.constantID = 999, .offset = offsetof(CasSpecData, colorSpaceMode), .size = sizeof(int32_t)});
 
         VkSpecializationInfo specializationInfo;
         specializationInfo.mapEntryCount = static_cast<uint32_t>(mapEntries.size());

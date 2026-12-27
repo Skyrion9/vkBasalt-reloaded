@@ -169,10 +169,10 @@ namespace vkBasalt
         specDataLocal.extraSharpness          = extraSharpness ? 1 : 0;
         specDataLocal.colorSpaceMode          = static_cast<int32_t>(getColorSpaceMode(unormFormat, colorSpace));
         mapEntries.push_back(
-            {.constantID = 65535, .offset = offsetof(Cmaa2SpecData, colorSpaceMode), .size = sizeof(int32_t)});
+            {.constantID = 999, .offset = offsetof(Cmaa2SpecData, colorSpaceMode), .size = sizeof(int32_t)});
         specDataLocal.hdrFastPq = wantsFastPq(pConfig, unormFormat) ? 1 : 0;
         mapEntries.push_back(
-            {.constantID = 65530, .offset = offsetof(Cmaa2SpecData, hdrFastPq), .size = sizeof(int32_t)});
+            {.constantID = 994, .offset = offsetof(Cmaa2SpecData, hdrFastPq), .size = sizeof(int32_t)});
 
         VkFormat storageFormat = convertToUNORM(unormFormat);
         if (isFloatFormat(unormFormat)) {

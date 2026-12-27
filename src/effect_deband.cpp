@@ -64,7 +64,7 @@ namespace vkBasalt
         mapEntries.push_back(
             {.constantID = 3, .offset = offsetof(DebandSpecData, reverseScreenHeight), .size = sizeof(float)});
         mapEntries.push_back(
-            {.constantID = 65535, .offset = offsetof(DebandSpecData, colorSpaceMode), .size = sizeof(int32_t)});
+            {.constantID = 999, .offset = offsetof(DebandSpecData, colorSpaceMode), .size = sizeof(int32_t)});
 
         VkSpecializationInfo specializationInfo;
         specializationInfo.mapEntryCount = static_cast<uint32_t>(mapEntries.size());

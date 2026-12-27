@@ -10,9 +10,9 @@ layout(constant_id = 2) const int autoHdrEnabled  = 0;
 layout(constant_id = 4) const int hardwareDecoded = 0; // 1 = the input view is _SRGB, texels arrive linear
 layout(constant_id = 6) const int debugPattern    = 0; // 1 = the input is the HDR debug pattern, PQ in any format
 
-// Shifted down to avoid collision with colorSpaceMode (65535) from color_space.h
-layout(constant_id = 65533) const int sourceColorSpace = CSP_SDR_SRGB;
-layout(constant_id = 65534) const int destColorSpace   = CSP_SDR_SRGB;
+// Shifted down to avoid collision with colorSpaceMode (999) from color_space.h
+layout(constant_id = 997) const int sourceColorSpace = CSP_SDR_SRGB;
+layout(constant_id = 998) const int destColorSpace   = CSP_SDR_SRGB;
 
 layout(location = 0) in vec2 textureCoord;
 layout(location = 0) out vec4 fragColor;

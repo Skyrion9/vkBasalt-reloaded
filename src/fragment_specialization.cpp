@@ -39,12 +39,12 @@ namespace vkBasalt
         const float pixelWidth  = 1.0f / static_cast<float>(imageExtent.width);
         const float pixelHeight = 1.0f / static_cast<float>(imageExtent.height);
         const int32_t fastPq    = wantsFastPq(pConfig, format) ? 1 : 0;
-        addUnlessPresent(65528, &pixelWidth, sizeof(pixelWidth));
-        addUnlessPresent(65529, &pixelHeight, sizeof(pixelHeight));
-        addUnlessPresent(65530, &fastPq, sizeof(fastPq));
+        addUnlessPresent(992, &pixelWidth, sizeof(pixelWidth));
+        addUnlessPresent(993, &pixelHeight, sizeof(pixelHeight));
+        addUnlessPresent(994, &fastPq, sizeof(fastPq));
 
         if (stages.clarity) {
-            constexpr uint32_t kIdBase = 65500; // CLARITY_ID_BASE in hdr_output_begin.h
+            constexpr uint32_t kIdBase = 964; // CLARITY_ID_BASE in hdr_output_begin.h
             for (const EffectParamDesc& p : stages.clarity->getParamDescs()) {
                 const uint32_t id  = kIdBase + static_cast<uint32_t>(p.specId);
                 const double value = stages.clarity->getParam(p.key);
@@ -69,7 +69,7 @@ namespace vkBasalt
 
         if (stages.lut) {
             const int32_t lutSize = stages.lut->size();
-            addUnlessPresent(65523, &lutSize, sizeof(lutSize));
+            addUnlessPresent(987, &lutSize, sizeof(lutSize));
             for (const EffectParamDesc& p : LutStage::paramDescs()) {
                 if (p.specId < 0) continue;
                 const auto value = static_cast<float>(stages.lut->getParam(p.key));
@@ -80,17 +80,17 @@ namespace vkBasalt
         if (const HdrOutput* hdrOutput = stages.hdr.get()) {
             const int32_t toneMapper = hdrOutput->toneMapperMode();
             const int32_t highlights = hdrOutput->expandsHighlights() ? 1 : 0;
-            addUnlessPresent(65532, &toneMapper, sizeof(toneMapper));
-            addUnlessPresent(65531, &highlights, sizeof(highlights));
+            addUnlessPresent(996, &toneMapper, sizeof(toneMapper));
+            addUnlessPresent(995, &highlights, sizeof(highlights));
 
             const float peakNits        = hdrOutput->peakNits();
             const int32_t applyGain     = hdrOutput->appliesGain() ? 1 : 0;
             const int32_t highlightClip = hdrOutput->clipsHighlights() ? 1 : 0;
             const float displayCodeNits = hdrOutput->displayCodeNits();
-            addUnlessPresent(65524, &displayCodeNits, sizeof(displayCodeNits));
-            addUnlessPresent(65527, &peakNits, sizeof(peakNits));
-            addUnlessPresent(65526, &applyGain, sizeof(applyGain));
-            addUnlessPresent(65525, &highlightClip, sizeof(highlightClip));
+            addUnlessPresent(988, &displayCodeNits, sizeof(displayCodeNits));
+            addUnlessPresent(991, &peakNits, sizeof(peakNits));
+            addUnlessPresent(990, &applyGain, sizeof(applyGain));
+            addUnlessPresent(989, &highlightClip, sizeof(highlightClip));
         }
 
         m_info = {

@@ -119,7 +119,7 @@ layout(constant_id = 3) const int cmaa2FormatVariant             = 0; // 0=RGBA8
 layout(constant_id = 4) const int cmaa2DebugAA                   = 0;
 layout(constant_id = 5) const int cmaa2DebugEdges                = 0;
 layout(constant_id = 6) const int cmaa2ExtraSharpness            = 0;
-// constant_id 65535 reserved by colorSpaceMode color_space.h which we include
+// constant_id 999 reserved by colorSpaceMode color_space.h which we include
 
 // Screen resolution (baked at pipeline creation time, changes only on window resize)
 layout(constant_id = 7) const uint resX = 1920;

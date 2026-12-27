@@ -65,7 +65,7 @@ namespace vkBasalt
 
         specData.colorSpaceMode = static_cast<int32_t>(csm);
         mapEntries.push_back(
-            {.constantID = 65535, .offset = offsetof(ClaritySpecData, colorSpaceMode), .size = sizeof(int32_t)});
+            {.constantID = 999, .offset = offsetof(ClaritySpecData, colorSpaceMode), .size = sizeof(int32_t)});
 
         float texelSizeX = 1.0f / static_cast<float>(imageExtent.width);
         float texelSizeY = 1.0f / static_cast<float>(imageExtent.height);

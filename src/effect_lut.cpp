@@ -37,7 +37,7 @@ namespace vkBasalt
         this->pushConstantSize = 0;
 
         const auto colorSpaceMode               = static_cast<int32_t>(getColorSpaceMode(format, colorSpace));
-        const VkSpecializationMapEntry mapEntry = {.constantID = 65535, .offset = 0, .size = sizeof(colorSpaceMode)};
+        const VkSpecializationMapEntry mapEntry = {.constantID = 999, .offset = 0, .size = sizeof(colorSpaceMode)};
         VkSpecializationInfo specializationInfo = {
             .mapEntryCount = 1, .pMapEntries = &mapEntry, .dataSize = sizeof(colorSpaceMode), .pData = &colorSpaceMode};
 

@@ -60,7 +60,7 @@ namespace vkBasalt
             static_cast<int32_t>(getColorSpaceMode(format, colorSpace))};
         const VkSpecializationMapEntry entries[] = {
             {.constantID = 0, .offset = 0, .size = sizeof(float)},
-            {.constantID = 65535, .offset = sizeof(float), .size = sizeof(int32_t)}};
+            {.constantID = 999, .offset = sizeof(float), .size = sizeof(int32_t)}};
         VkSpecializationInfo specInfo = {
             .mapEntryCount = static_cast<uint32_t>(std::size(entries)),
             .pMapEntries   = entries,

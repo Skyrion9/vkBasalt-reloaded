@@ -167,7 +167,7 @@ namespace vkBasalt
              .dragSpeed  = kDragSpeed,
              .category   = "Color Grading",
              .tooltip = "How much of the LUT you see. 0 = the picture without it, 1 = the LUT as its author made it.",
-             .specId  = 65522},
+             .specId  = 986},
             {.key        = "lutColor",
              .label      = "Color Amount",
              .type       = ParamType::Float,
@@ -179,7 +179,7 @@ namespace vkBasalt
              .category   = "Color Grading",
              .tooltip = "How strongly the LUT changes hue and saturation. 0 = only its brightness and contrast, 1 = as "
                         "made, above 1 = exaggerated.",
-             .specId  = 65521},
+             .specId  = 985},
             {.key        = "lutBrightness",
              .label      = "Brightness Amount",
              .type       = ParamType::Float,
@@ -192,7 +192,7 @@ namespace vkBasalt
              .tooltip =
                  "How strongly the LUT changes brightness and contrast. 0 = only its colors, 1 = as made, above 1 "
                  "= exaggerated. Lower it when a LUT crushes shadows or makes the game too dark.",
-             .specId = 65520},
+             .specId = 984},
         };
         return params;
     }

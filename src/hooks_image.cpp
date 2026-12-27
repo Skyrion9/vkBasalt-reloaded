@@ -152,6 +152,7 @@ namespace vkBasalt
                         return r;
                     }
 
+#ifdef VK_KHR_extended_flags // Vulkan headers before 1.4.342 don't have it
                     if (base->sType == VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_2_CREATE_INFO_KHR) {
                         VkImageViewUsage2CreateInfoKHR patched =
                             *reinterpret_cast<const VkImageViewUsage2CreateInfoKHR*>(base);
@@ -169,6 +170,7 @@ namespace vkBasalt
                         if (prev) prev->pNext = savedPrevNext;
                         return r;
                     }
+#endif
 
                     prev  = base;
                     pNext = base->pNext;

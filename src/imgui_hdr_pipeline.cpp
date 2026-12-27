@@ -84,7 +84,7 @@ namespace vkBasalt
             float white;
         } const constants        = {.colorSpaceMode = m_colorSpaceMode, .white = m_white};
         const std::array entries = {
-            VkSpecializationMapEntry{.constantID = 65535, .offset = 0, .size = sizeof(int32_t)},
+            VkSpecializationMapEntry{.constantID = 999, .offset = 0, .size = sizeof(int32_t)},
             VkSpecializationMapEntry{.constantID = 0, .offset = sizeof(int32_t), .size = sizeof(float)}};
         const VkSpecializationInfo specialization = {
             .mapEntryCount = entries.size(),

@@ -249,7 +249,7 @@ namespace vkBasalt
             {.constantID = 5, .offset = offsetof(SpecData, topNits), .size = sizeof(float)},
             {.constantID = 6, .offset = offsetof(SpecData, codeNits), .size = sizeof(float)},
             {.constantID = 7, .offset = offsetof(SpecData, chromaZoom), .size = sizeof(float)},
-            {.constantID = 65535, .offset = offsetof(SpecData, colorSpaceMode), .size = sizeof(int32_t)}};
+            {.constantID = 999, .offset = offsetof(SpecData, colorSpaceMode), .size = sizeof(int32_t)}};
         const VkSpecializationInfo specInfo = {
             .mapEntryCount = static_cast<uint32_t>(std::size(entries)),
             .pMapEntries   = entries,

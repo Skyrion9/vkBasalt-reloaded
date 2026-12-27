@@ -7,12 +7,12 @@
 layout(set = LUT_SET, binding = 0) uniform sampler3D lut;
 
 // Only cubes, not cuboids
-layout(constant_id = 65523) const int lutSize = 32;
+layout(constant_id = 987) const int lutSize = 32;
 
 // How much of the LUT's change to use, all 1 = the LUT as it is, which compiles the blend out
-layout(constant_id = 65522) const float lutStrength   = 1.0; // of the whole change
-layout(constant_id = 65521) const float lutColor      = 1.0; // of the part that changes hue and saturation
-layout(constant_id = 65520) const float lutBrightness = 1.0; // of the part that changes brightness and contrast
+layout(constant_id = 986) const float lutStrength   = 1.0; // of the whole change
+layout(constant_id = 985) const float lutColor      = 1.0; // of the part that changes hue and saturation
+layout(constant_id = 984) const float lutBrightness = 1.0; // of the part that changes brightness and contrast
 
 // c: code values in the game's color space, as an effect writes them.
 vec3 applyLut(vec3 c)

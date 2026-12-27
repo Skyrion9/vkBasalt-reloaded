@@ -210,7 +210,7 @@ namespace vkBasalt
         mapEntries.push_back(
             {.constantID = 3, .offset = offsetof(SmaaOptions, reverseScreenHeight), .size = sizeof(float)});
         mapEntries.push_back(
-            {.constantID = 65535, .offset = offsetof(SmaaOptions, colorSpaceMode), .size = sizeof(int32_t)});
+            {.constantID = 999, .offset = offsetof(SmaaOptions, colorSpaceMode), .size = sizeof(int32_t)});
 
         // The passes compute their sampling offsets per pixel, so all three share the plain full screen triangle.
         createShaderModule(pLogicalDevice, full_screen_triangle_vert, &vertexModule);
