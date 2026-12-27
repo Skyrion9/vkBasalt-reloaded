@@ -67,7 +67,7 @@ float Square(float v)
 #define kSharpnessMin (-1.0 / 14.0)
 #define kSharpnessMax (-1.0 / 6.5)
 #define kDenoiseMin   (0.001)
-#define kDenoiseMax   (-0.1)
+#define kDenoiseMax   (0.1)
 
 void main()
 {
