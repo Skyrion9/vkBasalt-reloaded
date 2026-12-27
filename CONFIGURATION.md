@@ -708,6 +708,16 @@ Ensure that you're using `ENABLE_VKBASALT_RELOADED=1` and NOT `ENABLE_VKBASALT=1
 - **GitHub Issues**: [vkBasalt-reloaded/issues](https://github.com/Skyrion9/vkBasalt-reloaded/issues)
 - **Bug reports**: Press **Save Bug Report** in the Stats tab of the overlay. It writes `~/Downloads/vkbasalt-report-<game>-<time>.txt` with GPU, driver, game, effects, settings and the log. Attach that file to the issue. User name, home folder and computer name are left out, but look through it first: everybody can read it on GitHub.
   - The overlay doesn't open? Start the game with `VKBASALT_REPORT_AT_FRAME=300`, the file is then written after 300 frames.
-  - The game crashes or never shows a picture? Use the log file below, a report can't be written any more. It is not cleaned, so remove your user name yourself.
+  - The game crashes, does not start or never shows a picture? No report can be written then, because the layer may not even be loaded. Start the game once with these Steam launch options, they also log what happens before the layer:
+    ```bash
+    PROTON_LOG=1 VK_LOADER_DEBUG=error,warn,layer VKBASALT_LOG_LEVEL=debug ENABLE_VKBASALT_RELOADED=1 %command% > ~/vkbasalt-start.log 2>&1
+    ```
+    Attach `~/vkbasalt-start.log`, and for Windows games also `~/steam-<AppID>.log`. With Steam from Flatpak both are in `~/.var/app/com.valvesoftware.Steam`. Zip them if they are too big for GitHub. They are not cleaned: look through them and replace your user name, for example with `sed -i "s/$USER/user/g" ~/vkbasalt-start.log`.
+  - What these logs say about the layer (search both for `VKBASALT_RELOADED`):
+    | In the log | Meaning |
+    |---|---|
+    | `Insert instance layer "VK_LAYER_VKBASALT_RELOADED_post_processing"` | It was loaded. Lines with `vkBasalt` show how far it came |
+    | `ERROR:` and the path of `libVkLayer_Basalt_reloaded.so` | It is installed, but can't be loaded. The reason stands behind the path |
+    | neither | The game ended before Vulkan started, or the layer is not installed or not enabled |
 - **Logging**: Set env flag `VKBASALT_LOG_LEVEL=debug` (trace, debug, info, warn, error, none). Output goes to stderr or `VKBASALT_LOG_FILE="vkBasalt.log"`.
 - **Contributions**: PRs for new shaders, optimizations, and features are highly welcome! You can also donate using addresses in **[Readme](README.md)**

@@ -1,0 +1,53 @@
+name: Bug report
+description: Something looks wrong, does not work or crashes
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should happen instead?
+      description: Say which game and which effect, and add a screenshot if it is something you see.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      placeholder: |
+        1. Start the game with ...
+        2. Turn on ...
+  - type: textarea
+    id: report
+    attributes:
+      label: Report file, or logs if the game does not get that far
+      description: |
+        In the game, open the overlay (`Home`), go to the **Stats** tab and press **Save Bug Report** while the problem is there. Then drag the file `vkbasalt-report-...txt` from your Downloads folder into this box.
+
+        **Look through the file first, everybody can read it here.** User name, home folder and computer name are left out already.
+
+        - The overlay does not open? Start the game once with `VKBASALT_REPORT_AT_FRAME=300`, the file is then written by itself.
+        - The game crashes or does not even start? Then there is no report. Start it once with these Steam launch options, they also log what happens before the layer is loaded:
+          ```
+          PROTON_LOG=1 VK_LOADER_DEBUG=error,warn,layer VKBASALT_LOG_LEVEL=debug ENABLE_VKBASALT_RELOADED=1 %command% > ~/vkbasalt-start.log 2>&1
+          ```
+          Add `vkbasalt-start.log` from your home folder, and for Windows games also `steam-<AppID>.log` from there. With Steam from Flatpak they are in `~/.var/app/com.valvesoftware.Steam`. Zip them if they are too big. **They can contain your user name.**
+      placeholder: Drag the file or the logs here
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: Your system, if there is no report file
+      description: The report file already has all of this. Without it, say which GPU, driver version, distribution and Proton version you have, and whether Steam is from Flatpak.
+      placeholder: RX 6700, Mesa 26.1.0, Fedora 43, Proton 10
+  - type: dropdown
+    id: without
+    attributes:
+      label: Is it gone without vkBasalt-reloaded?
+      description: Start the game once without `ENABLE_VKBASALT_RELOADED=1`.
+      options:
+        - "Yes, only with vkBasalt-reloaded"
+        - "No, it also happens without"
+        - "Not tried"
+    validations:
+      required: true
